@@ -1,0 +1,60 @@
+import { AlertTriangle, Inbox } from "lucide-react";
+import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+
+import { ApiError, errorLines } from "../../api/client";
+import { Button } from "./Button";
+import { cn } from "./cn";
+
+export function Skeleton({ className }: { className?: string }) {
+  return <div aria-hidden className={cn("animate-pulse rounded-control bg-surface-2", className)} />;
+}
+
+/** Placeholder while a page loads: keeps the layout still and says "Loading" to screen readers. */
+export function LoadingBlock({ rows = 3 }: { rows?: number }) {
+  const { t } = useTranslation();
+  return (
+    <div role="status" className="space-y-3">
+      <span className="sr-only">{t("common.loading")}</span>
+      {Array.from({ length: rows }, (_, i) => (
+        <Skeleton key={i} className="h-10 w-full" />
+      ))}
+    </div>
+  );
+}
+
+export function EmptyState({ title, body, action }: { title: string; body?: string; action?: ReactNode }) {
+  return (
+    <div className="flex flex-col items-center gap-2 rounded-card border border-dashed border-line px-6 py-10 text-center">
+      <Inbox className="size-8 text-muted" strokeWidth={1.5} aria-hidden />
+      <p className="font-display text-base font-semibold">{title}</p>
+      {body && <p className="max-w-sm text-sm text-muted">{body}</p>}
+      {action && <div className="mt-2">{action}</div>}
+    </div>
+  );
+}
+
+/** An API error with what went wrong, the request ID (for support) and a retry. */
+export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+  const { t } = useTranslation();
+  const requestId = error instanceof ApiError ? error.requestId : null;
+  return (
+    <div role="alert" className="rounded-card border border-line bg-bad-bg px-5 py-4 text-sm">
+      <div className="flex items-center gap-2 font-semibold text-bad">
+        <AlertTriangle className="size-4" aria-hidden />
+        {t("common.error")}
+      </div>
+      <ul className="mt-1.5 space-y-0.5 text-ink">
+        {errorLines(error).map((line) => (
+          <li key={line}>{line}</li>
+        ))}
+      </ul>
+      {requestId && <p className="mt-1.5 text-xs text-muted">{t("common.requestId", { id: requestId })}</p>}
+      {onRetry && (
+        <Button variant="secondary" size="sm" className="mt-3" onClick={onRetry}>
+          {t("common.retry")}
+        </Button>
+      )}
+    </div>
+  );
+}

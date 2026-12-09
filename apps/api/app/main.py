@@ -1,0 +1,100 @@
+"""api app factory. Run: `uvicorn app.main:create_app --factory`."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+import httpx
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from redis.asyncio import Redis
+
+from app.api import internal, internal_calls, ops
+from app.api.v1.router import api_v1
+from app.common.email import create_email_sender
+from app.common.embeddings import create_embedder
+from app.common.llm import create_chat_model
+from app.common.storage import ObjectStorage
+from app.common.tasks import create_task_queue
+from app.core.errors import install_error_handlers
+from app.core.settings import ApiSettings, get_settings
+from app.database.session import create_engine, create_sessionmaker
+from app.middleware.request_id import RequestIdMiddleware
+from app.modules.agent_builder.llm import AnthropicBuilder
+from app.modules.campaigns import live
+from app.modules.knowledge.models import EMBEDDING_DIM
+from app.modules.knowledge.service import NoScanner
+from shared_schemas.logging import configure_logging
+from shared_schemas.observability import init_sentry
+
+log = logging.getLogger(__name__)
+
+
+def create_app(settings: ApiSettings | None = None) -> FastAPI:
+    settings = settings or get_settings()
+    configure_logging("api", settings.log_level, json_output=settings.log_json)
+    live.configure(settings.redis_url)  # Phase 8: live campaign publisher
+    init_sentry(settings, release=ops.API_VERSION)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        engine = create_engine(settings)
+        app.state.engine = engine
+        app.state.sessionmaker = create_sessionmaker(engine)
+        app.state.redis = Redis.from_url(
+            settings.redis_url, socket_timeout=settings.ready_timeout_s
+        )
+        app.state.http = httpx.AsyncClient(timeout=settings.ready_timeout_s)
+        log.info("api started", extra={"environment": settings.environment})
+        try:
+            yield
+        finally:
+            await app.state.http.aclose()
+            if getattr(app.state, "outbound_http", None) is not None:
+                await app.state.outbound_http.aclose()
+            await app.state.redis.aclose()
+            await engine.dispose()
+
+    app = FastAPI(
+        title="vkata API",
+        version=ops.API_VERSION,
+        docs_url="/api/v1/docs",
+        openapi_url="/api/v1/openapi.json",
+        redoc_url=None,
+        lifespan=lifespan,
+    )
+    app.state.settings = settings
+    app.state.email_sender = create_email_sender(settings)
+    # Clients are created lazily by their libraries: no network calls at startup.
+    app.state.storage = ObjectStorage.from_settings(settings)
+    app.state.embedder = create_embedder(settings, EMBEDDING_DIM)
+    app.state.chat_model = create_chat_model(settings)
+    app.state.agent_builder = AnthropicBuilder(settings)
+    app.state.task_queue = create_task_queue(settings)
+    app.state.file_scanner = NoScanner()
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origin_list,
+        allow_credentials=True,  # the refresh-token cookie
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "X-Org-Id",
+            "Idempotency-Key",
+            settings.request_id_header,
+        ],
+        expose_headers=[settings.request_id_header],
+    )
+    # Added last = outermost: every response, including CORS and errors, carries the ID.
+    app.add_middleware(RequestIdMiddleware, header_name=settings.request_id_header)
+    install_error_handlers(app)
+
+    app.include_router(ops.router)
+    app.include_router(api_v1)
+    app.include_router(internal.router)
+    app.include_router(internal_calls.router)
+    return app

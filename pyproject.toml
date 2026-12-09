@@ -1,0 +1,92 @@
+# uv workspace root (ADR 0004). One lockfile for every Python service; each app keeps its own
+# pyproject so its Docker image installs only its own dependencies.
+[project]
+name = "vkata"
+version = "0.1.0"
+description = "AI calling platform (monorepo root, not a package)"
+requires-python = ">=3.12,<3.13"
+dependencies = []
+
+[tool.uv]
+package = false
+# Pipecat 1.17's `anthropic` extra pins anthropic<2; the api needs >=2.14. Pipecat imports only
+# stable names (AsyncAnthropic, NOT_GIVEN, NotGiven, error classes), checked by the
+# voice-engine import test and a live browser-test conversation (ADR 0008).
+override-dependencies = ["anthropic>=2.14"]
+
+[tool.uv.workspace]
+members = ["apps/api", "apps/worker", "apps/voice-engine", "packages/shared-schemas"]
+
+[tool.uv.sources]
+vkata-shared = { workspace = true }
+vkata-api = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "ruff>=0.14",
+    "mypy>=1.18",
+    "pytest>=8.4",
+    "pytest-asyncio>=1.2",
+    "httpx>=0.28",
+    "moto[s3]>=5.1",
+    "boto3-stubs[s3]>=1.40",
+    "celery-types>=0.23",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["spikes", "apps/web"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "ASYNC", "RUF", "SIM", "PL", "TID"]
+ignore = [
+    "PLR0913", # FastAPI dependencies and settings constructors take many args
+    "PLR2004", # magic numbers are fine in tests and HTTP status codes
+]
+
+[tool.ruff.lint.per-file-ignores]
+# FastAPI handlers take their dependencies as parameters.
+"apps/api/app/modules/*/*router.py" = ["PLR0917"]
+"apps/api/app/api/internal.py" = ["PLR0917"]
+"**/tests/**" = ["S101", "S105", "S106", "PLR2004", "PLR0917"]  # fixtures are positional
+# Migrations build fixed DDL from constants (no user input).
+"**/migrations/**" = ["E501", "S608"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app", "worker", "voice_engine", "shared_schemas"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"spike".msg = "apps must never import spikes/ (repo-structure.md rules)"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+pretty = true
+plugins = ["pydantic.mypy"]
+explicit_package_bases = true
+mypy_path = "apps/api:apps/worker:apps/voice-engine:packages/shared-schemas/src"
+exclude = ["spikes/", "apps/web/", "migrations/"]
+
+[[tool.mypy.overrides]]
+module = ["pipecat.*", "moto.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# Pipecat's event_handler decorators and some constructors are untyped.
+module = ["voice_engine.conversation.session"]
+disallow_untyped_decorators = false
+disallow_untyped_calls = false
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+testpaths = ["apps/api/app/tests", "apps/worker/worker/tests", "apps/voice-engine/voice_engine/tests", "packages/shared-schemas/tests"]
+addopts = "-ra --strict-markers --import-mode=importlib"

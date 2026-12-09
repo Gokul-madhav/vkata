@@ -1,0 +1,10 @@
+# Project tunnels, merged with your personal ngrok config (which holds the authtoken).
+# Started by `make tunnel` (scripts/tunnel.py). Ports match docker-compose.yml defaults.
+version: "3"
+tunnels:
+  api:
+    proto: http
+    addr: 8000
+  voice:
+    proto: http
+    addr: 8001

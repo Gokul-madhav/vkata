@@ -1,0 +1,275 @@
+"""api settings. Every value comes from an environment variable (see .env.example)."""
+
+from __future__ import annotations
+
+from datetime import time
+from decimal import Decimal
+from functools import lru_cache
+from typing import Literal, Self
+
+from pydantic import SecretStr, model_validator
+
+from shared_schemas.settings import BaseServiceSettings
+
+
+class ApiSettings(BaseServiceSettings):
+    service_name: str = "api"
+
+    # The api connects as the non-owner role `app_user` so Row Level Security applies
+    # (docs/data-model.md section 6). Migrations connect as the owner.
+    database_url: str = "postgresql+asyncpg://app_user:vkata_app@localhost:5432/vkata"
+    database_migration_url: str = ""  # empty = database_url
+    database_pool_size: int = 5
+    database_echo: bool = False
+    redis_url: str = "redis://localhost:6379/0"
+
+    # Comma-separated, e.g. "http://localhost:5173,https://app.example.com".
+    cors_origins: str = "http://localhost:5173"
+
+    # Public HTTPS/WSS URLs (locally: the tunnel, docs/runbooks/local-tunnel.md). Used for the
+    # Plivo Answer URL, webhooks and the <Stream> URL from Phase 5 on.
+    public_api_url: str = ""
+    public_voice_ws_url: str = ""
+
+    # How the api reaches the voice-engine on the private network (status page; drain in Phase 6).
+    voice_engine_internal_url: str = "http://localhost:8001"
+
+    # S3-compatible object storage: MinIO locally, AWS S3 later (configuration only).
+    s3_endpoint_url: str = ""  # empty = AWS default endpoint for s3_region
+    s3_region: str = "ap-south-1"
+    s3_bucket: str = "vkata-local"
+    s3_access_key_id: str = ""
+    s3_secret_access_key: SecretStr = SecretStr("")
+    s3_force_path_style: bool = True  # MinIO needs path-style; AWS S3 accepts it too
+
+    ready_timeout_s: float = 2.0
+
+    # ---- auth (Phase 2) ----
+    jwt_secret: SecretStr = SecretStr("local-dev-only-jwt-secret-change-me-0000")
+    jwt_issuer: str = "vkata-api"
+    access_token_ttl_s: int = 900  # 15 min
+    refresh_token_ttl_days: int = 30
+    refresh_cookie_name: str = "vk_refresh"
+    # Browsers accept Secure cookies on http://localhost, so this stays true locally too.
+    cookie_secure: bool = True
+    email_verify_ttl_h: int = 48
+    password_reset_ttl_min: int = 60
+    invitation_ttl_days: int = 7
+
+    # Links in emails point at the web app.
+    web_base_url: str = "http://localhost:5173"
+    email_backend: Literal["console"] = "console"  # real provider: later phase
+    email_from: str = "vkata <no-reply@vkata.local>"
+
+    # Rate limits: "<max>/<window seconds>", counted in Redis per hashed IP or email.
+    rate_login_ip: str = "20/300"
+    rate_login_email: str = "5/300"
+    rate_signup_ip: str = "10/3600"
+    rate_reset_ip: str = "10/3600"
+    rate_reset_email: str = "3/3600"
+    rate_resend_user: str = "3/3600"
+
+    # ---- agents and knowledge (Phase 3, ADR 0006) ----
+    anthropic_api_key: SecretStr = SecretStr("")  # test console (conversation LLM)
+    openai_api_key: SecretStr = SecretStr("")  # embeddings
+    embedding_provider: Literal["openai", "fake"] = "openai"  # fake = tests only
+    embedding_model: str = "text-embedding-3-small"
+    embedding_batch_size: int = 128  # inputs per API request (OpenAI allows up to 2048)
+    llm_timeout_s: float = 20.0
+    knowledge_max_upload_mb: int = 10
+    knowledge_max_pages: int = 500
+    knowledge_max_chars: int = 2_000_000  # extracted text per document
+    # ~600 chars ≈ one topic (a project, an FAQ): small enough that one detail is not diluted
+    # by the rest of a long section (live check, ADR 0006), and k=4 still fits a phone turn.
+    knowledge_chunk_chars: int = 600
+    knowledge_chunk_overlap: int = 100
+    knowledge_top_k: int = 4
+    # Chunks scoring below this cosine similarity are not given to the LLM (still shown in
+    # the console). Tune per embedding model.
+    knowledge_min_score: float = 0.2
+    rate_test_chat_user: str = "60/600"
+    # Signs and verifies service tokens between voice-engine and api (`aud=vkata:internal`).
+    internal_service_secret: SecretStr = SecretStr("local-dev-only-internal-secret-change-me-00")
+    agent_config_cache_ttl_s: int = 3600  # versions are immutable; TTL only bounds memory
+
+    # ---- Phase 4: contacts, compliance, campaigns (compliance.md, ADR 0007) ----
+    # Platform-wide calling window (contact's local time). TRAI's 3rd Amendment sets no hours;
+    # this is a conservative cap that org and campaign windows can only narrow.
+    calling_window_start: time = time(9, 0)
+    calling_window_end: time = time(21, 0)
+    # Landlines for service/transactional calls by non-BFSI sectors outside the 1601 phase:
+    # not settled by the regulation text (legal review). Promotional from a landline is never
+    # allowed regardless.
+    allow_landline_commercial: bool = True
+    # TCCCPR 2(y): explicit consent counts once registered in the DLT Consent Register.
+    require_dlt_consent_registration: bool = True
+    consent_validity_promotional_days: int = 180  # D6, pending legal review
+    consent_validity_service_days: int = 7  # TCCCPR 2(bh)(ii)
+    consent_validity_transactional_minutes: int = 30
+    # Customer-preference (DND) checks for promotional calls. No sender-side lookup exists
+    # yet, so promotional dials fail closed.
+    dnd_mode: Literal["fail_closed"] = "fail_closed"
+    # fake = tests/local only (refused in staging/production); plivo = real calls (Phase 5).
+    telephony_provider: Literal["fake", "plivo"] = "fake"
+    # Per provider account; defaults are Plivo's India limits (verified 2026-11-25, ADR 0007).
+    provider_max_concurrent: int = 50  # calls in flight
+    provider_cps: int = 2  # call attempts per second
+    # Deployment cap per org, on top of the plan's own limit (Phase 9): the lower one wins.
+    org_default_max_concurrent: int = 2
+    call_slot_lease_s: int = 1800  # a slot is reclaimed if its call never reports an end
+    dispatch_batch: int = 20  # jobs one dispatcher pass may start per campaign
+    contact_import_max_mb: int = 10
+    contact_import_max_rows: int = 50_000
+    # FakeProvider only: seconds between simulated call events.
+    fake_call_step_s: float = 2.0
+
+    # ---- Phase 5: telephony (ADR 0002, docs/telephony.md) ----
+    plivo_auth_id: str = ""
+    plivo_auth_token: SecretStr = SecretStr("")
+    plivo_api_base: str = "https://api.plivo.com/v1"
+    plivo_timeout_s: float = 10.0
+    # Comma-separated E.164 numbers. When set, only these numbers are ever dialled (any
+    # provider). Outside staging/production a real provider refuses to dial without it, so a
+    # local mistake can't ring strangers.
+    dial_allowlist: str = ""
+    ring_timeout_s: int = 30
+    # Plivo time_limit = agent max call duration + this buffer (hard stop at the provider).
+    call_time_limit_buffer_s: int = 60
+    # Stream audio format (ADR 0001: mu-law 8 kHz is Plivo's recommended option).
+    stream_content_type: str = "audio/x-mulaw;rate=8000"
+    voice_session_ttl_s: int = 120  # the Answer URL's token for the voice-engine
+    # Phase 5 fallback: the Answer XML speaks the AI-identity and recording disclosures with
+    # Plivo <Speak> (en-US voice). Off from Phase 6: the voice pipeline speaks them in the
+    # agent's own voice and language (and then skips them if this is on).
+    answer_speak_disclosures: bool = False
+    # transfer_to_human: how long the <Dial> to the human rings.
+    transfer_ring_timeout_s: int = 30
+    # Browser voice test (agent console): where the browser opens the voice WebSocket, and how
+    # long its single-use ticket lives.
+    browser_voice_ws_url: str = "ws://localhost:8001"
+    voice_test_ticket_ttl_s: int = 60
+    # Record answered calls with Plivo's Record API (only when the agent has a recording
+    # disclosure line and it is spoken).
+    record_calls: bool = True
+    # Local development only: record every answered call (test calls and campaign calls) even
+    # when the agent has no recording line, so nothing extra is spoken. Locally a real provider
+    # only dials DIAL_ALLOWLIST and approved test numbers. Refused in staging/production: real
+    # customers must be told the call is recorded (compliance.md H, DPDP notice).
+    record_calls_silently: bool = False
+    # Per-call cost (calls/costs.py). Rupees per US dollar for dollar prices (Claude, Plivo's
+    # reported charge), the currency of the provider's TotalCost (it sends none: USD on this
+    # account), and the rough hosting share: monthly server + phone number rental (single
+    # server ≈ ₹3,700, ADR 0003, + ₹200 Plivo number) spread over the call minutes expected
+    # in a month (pilot: ~100 calls/day x 3 min).
+    cost_usd_inr: Decimal = Decimal("88")
+    cost_provider_currency: str = "USD"
+    cost_infra_inr_month: Decimal = Decimal("3900")
+    cost_infra_minutes_month: int = 9000
+    recording_max_s: int = 3600
+    recording_max_mb: int = 200
+    recording_fetch_attempts: int = 5
+    # Call intelligence (Phase 7): post-call analysis with structured JSON output. A separate
+    # model from the conversation one; an org can override it in organization settings
+    # ("analysis_model"). Opus 5.5 by default; Sonnet 5.5 / Haiku 5.5 cost less per call.
+    analysis_model: str = "claude-opus-5-5"
+    analysis_effort: str = "low"
+    # Server-side refusal fallbacks (beta) for the models that support them.
+    analysis_fallbacks: bool = True
+    analysis_timeout_s: float = 120.0
+    # Wait after a call ends before analysing it (the voice-engine's last transcript batch).
+    analysis_delay_s: int = 20
+    analysis_max_attempts: int = 3
+    analysis_max_transcript_chars: int = 60000
+
+    # Agent builder + assistant (describe an agent in a few words; change it by chat).
+    # Empty model = use ANALYSIS_MODEL (the model already known to work for this workspace).
+    agent_builder_model: str = ""
+    agent_builder_effort: str = "medium"
+    agent_builder_fallbacks: bool = True
+    agent_builder_timeout_s: float = 150.0
+    rate_agent_builder_user: str = "40/600"
+
+    # ---- Phase 9: usage, billing, integrations (ADR 0010) ----
+    # Fernet key(s) for secrets at rest (webhook signing secrets, OAuth tokens). Comma-separated:
+    # the first encrypts, all decrypt (rotation). Empty in development = derived from JWT_SECRET.
+    encryption_keys: SecretStr = SecretStr("")
+    # "manual" = plans changed by the owner (dev) or an operator; Razorpay comes later.
+    billing_provider: Literal["manual"] = "manual"
+    # Owners may switch plans themselves while billing_provider is manual (dev/pilot only).
+    billing_self_serve_plans: bool = True
+    webhook_timeout_s: float = 10.0
+    webhook_max_attempts: int = 6
+    # Local receivers (http://, localhost, private IPs). Never in staging/production.
+    webhook_allow_private_urls: bool = False
+    # Google Sheets (OAuth web client from Google Cloud console; empty = not offered).
+    google_oauth_client_id: str = ""
+    google_oauth_client_secret: SecretStr = SecretStr("")
+    google_oauth_redirect_url: str = (
+        "http://localhost:8000/api/v1/integrations/google-sheets/callback"
+    )
+    # Reconciliation (beat every 60 s): calls with no provider news for this long are polled.
+    reconcile_after_s: int = 120
+    # A dialled call with no provider id and no callback after this long is failed, never
+    # retried (the provider may have placed it: retrying could ring the person twice).
+    reconcile_lost_after_s: int = 900
+    # An answered call whose stream never started is hung up after this long.
+    reconcile_no_stream_s: int = 90
+
+    @property
+    def dial_allowlist_set(self) -> frozenset[str]:
+        return frozenset(n.strip() for n in self.dial_allowlist.split(",") if n.strip())
+
+    @property
+    def migration_url(self) -> str:
+        return self.database_migration_url or self.database_url
+
+    @model_validator(mode="after")
+    def _production_safety(self) -> Self:  # noqa: PLR0912 - one branch per rule
+        if self.environment not in ("staging", "production"):
+            return self
+        problems = []
+        secret = self.jwt_secret.get_secret_value()
+        if len(secret) < 32 or secret.startswith("local-dev-only"):
+            problems.append("JWT_SECRET must be set to a random value of 32+ characters")
+        internal = self.internal_service_secret.get_secret_value()
+        if len(internal) < 32 or internal.startswith("local-dev-only"):
+            problems.append(
+                "INTERNAL_SERVICE_SECRET must be set to a random value of 32+ characters"
+            )
+        if self.telephony_provider == "fake":
+            problems.append("TELEPHONY_PROVIDER=fake is for tests and local development only")
+        if self.calling_window_start < time(9, 0) or self.calling_window_end > time(21, 0):
+            problems.append(
+                "CALLING_WINDOW_START/END must stay within 09:00-21:00 IST (TRAI calling hours); "
+                "a wider window is for local testing only"
+            )
+        if self.telephony_provider == "plivo" and not self.public_api_url.startswith("https://"):
+            problems.append("PUBLIC_API_URL must be an https:// URL for Plivo callbacks")
+        if self.embedding_provider == "fake":
+            problems.append("EMBEDDING_PROVIDER=fake is for tests only")
+        if self.email_backend == "console":
+            problems.append("EMAIL_BACKEND=console is for local development only")
+        keys = self.encryption_keys.get_secret_value()
+        if not keys:
+            problems.append("ENCRYPTION_KEYS must be set (Fernet key: see .env.example)")
+        if self.webhook_allow_private_urls:
+            problems.append("WEBHOOK_ALLOW_PRIVATE_URLS is for local development only")
+        if self.record_calls_silently:
+            problems.append(
+                "RECORD_CALLS_SILENTLY is for local development only: real calls must say "
+                "they are recorded"
+            )
+        if not self.cookie_secure:
+            problems.append("COOKIE_SECURE must be true outside local development")
+        if problems:
+            raise ValueError("; ".join(problems))
+        return self
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+
+@lru_cache
+def get_settings() -> ApiSettings:
+    return ApiSettings()

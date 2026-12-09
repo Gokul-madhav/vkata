@@ -1,0 +1,30 @@
+## 14. Build phases: what is done and what is next
+
+The project is built **phase by phase**; each phase is finished and verified before the next.
+
+| Phase | Name | Status |
+|---|---|---|
+| 0 | Discovery and architecture | ✅ Done |
+| 0.5 | Voice spike (choose vendors) | ✅ Done: Sarvam + Claude Haiku chosen |
+| 1 | Foundation (Docker, CI, health) | ✅ Done |
+| 2 | Auth and multi-tenancy | ✅ Done |
+| 3 | Agents and knowledge | ✅ Done |
+| 4 | Contacts, compliance, campaigns | ✅ Done (fake phone provider) |
+| 5 | Telephony (Plivo) | ✅ Done: real calls verified |
+| 6 | Voice engine (production) | ✅ Done: real conversation verified (latency 1.74 s vs 1.0 s target) |
+| 7 | Call intelligence (AI analysis of each call) | ✅ Done: real call analysed (Sonnet 5.5) |
+| 8 | Dashboard and analytics | ✅ Done: checked against real call data |
+| 9 | Usage, billing, first CRM integration | ✅ Done: Google Sheets chosen; Razorpay waits for approval |
+| — | Local release gate | ⏳ Not started |
+| 10 | Hardening and AWS deployment (Mumbai) | ⏸ Set aside for now (your call, 2026-12-03); needs your approval |
+| 11 | Competitor benchmark + new web app (web-next, port 5174) | 🟠 Built, waiting for your approval: every screen now runs in web-next (:5174) with brand A and 3 languages. Waiting on: your approval of the gap table (`docs/benchmark/gap-analysis.md`), a check by eye in the browser, Telugu/Hindi for the longer help text |
+| 12 | Missing features from the benchmark (builder, instant leads, actions, voice library, wallet…) | ⏳ Not started |
+| 13 | Call tone + agent performance scoring (backend) | ⏳ Not started (tone off by default) |
+| 14 | Tone and performance screens + coaching | ⏳ Not started |
+| 15 | Switch to the new web app and deploy app.vakta | ⏳ Needs Phase 10 |
+
+The prompts for Phases 11–15 are in `docs/PHASE_PROMPTS_UI_AND_PERFORMANCE.md`. Another product (Outpero) is used only as a checklist of features; Vakta never copies its look, words or names.
+
+**Open items to remember:** Opus 5.5 is blocked by a 0 requests/min limit in your Anthropic workspace, so analysis runs on Sonnet 5.5 (`ANALYSIS_MODEL` in `.env`); latency target not met; recording not yet tried on a real call; the demo agent has no AI-identity disclosure line (decide before real customers); promotional calls blocked until a DND lookup exists; email is console-only (no real emails yet). Phase 9: every existing org is on the free **Trial** plan (100 minutes, 2 calls at once, 2 agents, 3 seats): switch plan in Billing & usage; Razorpay payments wait for your approval; Google Sheets needs your Google OAuth client in `.env`.
+
+Live status: `docs/progress.md`.

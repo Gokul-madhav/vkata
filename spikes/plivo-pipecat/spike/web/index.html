@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kavya web call</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f6f7f9,#111315);--card:light-dark(#ffffff,#1b1e21);--ink:light-dark(#16181b,#eceef0);--mute:light-dark(#62686f,#9aa1a8);--rule:light-dark(#e2e5e9,#2c3136);--accent:light-dark(#0f62fe,#4d8dff);--accent-ink:#ffffff;--end:light-dark(#d92d2d,#ef5350);--agent:light-dark(#eef3ff,#1c2740);--user:light-dark(#f1f2f4,#24282d);--ok:light-dark(#0a7d32,#3cc56b)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans","Noto Sans Telugu","Noto Sans Devanagari",sans-serif}
+main{max-width:1080px;margin:0 auto;padding:24px max(4vw,16px) 40px}
+h1{font-size:26px;line-height:1.15;margin:0 0 4px;letter-spacing:-.01em}
+.sub{color:var(--mute);margin:0 0 20px}
+.grid{display:grid;grid-template-columns:minmax(0,320px) minmax(0,1fr);gap:20px;align-items:start}
+.card{background:var(--card);border:1px solid var(--rule);border-radius:12px;padding:18px}
+label{display:block;font-size:13px;color:var(--mute);margin:0 0 4px}
+select{width:100%;font:inherit;font-size:15px;padding:9px 10px;border-radius:8px;border:1px solid var(--rule);background:var(--card);color:var(--ink);margin-bottom:14px}
+select:disabled,input:disabled{opacity:.6}
+input.txt{width:100%;font:inherit;font-size:15px;padding:9px 10px;border-radius:8px;border:1px solid var(--rule);background:var(--card);color:var(--ink);margin-bottom:14px}
+fieldset{border:1px solid var(--rule);border-radius:10px;padding:12px 12px 0;margin:0 0 16px}
+legend{font-size:13px;font-weight:600;padding:0 6px}
+.form-note{font-size:12px;color:var(--mute);margin:-6px 0 12px}
+.lead{align-self:stretch;border:1px solid var(--ok);border-radius:10px;padding:12px 14px;font-size:14px}
+.lead h3{margin:0 0 6px;font-size:14px;color:var(--ok)}
+.lead dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 12px;margin:0}
+.lead dt{color:var(--mute)}.lead dd{margin:0;overflow-wrap:anywhere}
+.check{display:flex;gap:8px;align-items:flex-start;font-size:14px;color:var(--ink);margin:4px 0 16px}
+.check input{margin-top:3px;width:16px;height:16px}
+.check small{display:block;color:var(--mute)}
+button.call{width:100%;font:600 16px system-ui,sans-serif;padding:13px;border:0;border-radius:10px;background:var(--accent);color:var(--accent-ink);cursor:pointer}
+button.call.live{background:var(--end)}
+button.call:disabled{opacity:.6;cursor:wait}
+.status{display:flex;justify-content:space-between;align-items:center;margin-top:14px;font-size:14px;color:var(--mute)}
+.status b{color:var(--ink);font-variant-numeric:tabular-nums}
+.meters{display:grid;gap:8px;margin-top:14px}
+.meter{display:grid;grid-template-columns:4.2em minmax(0,1fr);gap:8px;align-items:center;font-size:13px;color:var(--mute)}
+.bar{height:8px;border-radius:4px;background:var(--rule);overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--ok);transition:width .08s}
+.bar.agent i{background:var(--accent)}
+.err{color:var(--end);font-size:14px;margin-top:12px}
+.convo{display:flex;flex-direction:column;min-height:520px;padding:0}
+.convo header{display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid var(--rule)}
+.convo header h2{font-size:16px;margin:0}
+.combo{font-size:12px;color:var(--mute);overflow-wrap:anywhere;text-align:right;max-width:60%}
+#log{flex:1;overflow-y:auto;padding:18px;display:flex;flex-direction:column;gap:10px;max-height:66vh}
+.msg{max-width:82%;padding:10px 13px;border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.msg.agent{background:var(--agent);align-self:flex-start;border-top-left-radius:4px}
+.msg.user{background:var(--user);align-self:flex-end;border-top-right-radius:4px}
+.who{display:block;font-size:12px;color:var(--mute);margin-bottom:2px}
+.lat{font-size:12px;color:var(--mute);margin-left:6px;white-space:nowrap}
+.note{align-self:center;font-size:13px;color:var(--mute)}
+.rec{display:flex;flex-direction:column;align-items:center;gap:6px;width:100%}.rec audio{width:100%;max-width:420px}.rec a{color:inherit}
+.empty{margin:auto;text-align:center;color:var(--mute);max-width:34ch}
+.foot{color:var(--mute);font-size:13px;margin-top:16px}
+@media(max-width:760px){.grid{grid-template-columns:1fr}.convo{min-height:380px}#log{max-height:none}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Kavya web call</h1>
+  <p class="sub">Fill the enquiry form like a website visitor and Kavya calls you back in the browser. Same pipeline as a Plivo call, with your mic instead of a phone.</p>
+
+  <div class="grid">
+    <section class="card" aria-label="Call settings">
+      <label for="agent">Agent</label>
+      <select id="agent">
+        <option value="realestate">Real-estate callback (website lead)</option>
+        <option value="survey">Voice test survey (3 questions)</option>
+      </select>
+
+      <fieldset id="form">
+        <legend>Website enquiry form</legend>
+        <label for="fname">Your name</label>
+        <input class="txt" id="fname" maxlength="40" autocomplete="given-name" placeholder="e.g. Gokul">
+        <label for="bhk">Looking for</label>
+        <select id="bhk">
+          <option value="2BHK">2BHK</option>
+          <option value="3BHK">3BHK</option>
+          <option value="1BHK">1BHK</option>
+          <option value="">Not sure yet</option>
+        </select>
+        <label for="area">Preferred area in Hyderabad (optional)</label>
+        <input class="txt" id="area" maxlength="40" list="areas" placeholder="e.g. Kondapur">
+        <datalist id="areas"><option>Gachibowli</option><option>Kondapur</option><option>Kokapet</option><option>Narsingi</option><option>Miyapur</option><option>Kompally</option><option>Uppal</option><option>LB Nagar</option><option>Shamshabad</option></datalist>
+        <label for="budget">Budget (optional)</label>
+        <select id="budget">
+          <option value="">Not specified</option>
+          <option>Under 50 lakh</option>
+          <option>50 lakh to 1 crore</option>
+          <option>1 to 1.5 crore</option>
+          <option>1.5 to 2 crore</option>
+        </select>
+        <p class="form-note">Demo prices: 1BHK ₹20–30 L, 2BHK ₹0.8–1.5 Cr, 3BHK ₹1.0–1.8 Cr.</p>
+      </fieldset>
+
+      <label for="lang">Language</label>
+      <select id="lang">
+        <option value="en">English</option>
+        <option value="hi">Hindi</option>
+        <option value="te">Telugu</option>
+        <option value="te-en">Telugu + English mix</option>
+      </select>
+
+      <label for="model">Model</label>
+      <select id="model">
+        <option value="anthropic|claude-haiku-5-5">Claude Haiku 5.5 (fastest)</option>
+        <option value="anthropic|claude-sonnet-5-5">Claude Sonnet 5.5</option>
+        <option value="anthropic|claude-opus-5-5">Claude Opus 5.5 (raise workspace limit first)</option>
+        <option value="sarvam|sarvam-105b">Sarvam 105B</option>
+      </select>
+
+      <label for="voice">Voice (Sarvam Bulbul v4-flash)</label>
+      <select id="voice"></select>
+
+      <label for="turn">End-of-turn detection</label>
+      <select id="turn">
+        <option value="timeout">Fixed pause, 0.4 s (faster)</option>
+        <option value="smart">Smart turn model (slower, fewer cut-offs)</option>
+      </select>
+
+      <div class="check">
+        <input type="checkbox" id="phones">
+        <label for="phones" style="color:inherit;font-size:14px;margin:0">I'm using headphones
+          <small>Lets you interrupt Kavya. Without headphones your mic is muted while she speaks, so she doesn't hear herself.</small></label>
+      </div>
+
+      <button class="call" id="callBtn">Request a call back</button>
+      <div class="status"><span id="status">Ready</span><b id="timer">0:00</b></div>
+      <div class="meters">
+        <div class="meter"><span>You</span><div class="bar"><i id="micLvl"></i></div></div>
+        <div class="meter"><span>Kavya</span><div class="bar agent"><i id="agentLvl"></i></div></div>
+      </div>
+      <div class="err" id="err" hidden></div>
+    </section>
+
+    <section class="card convo" aria-label="Conversation">
+      <header><h2>Conversation</h2><span class="combo" id="combo"></span></header>
+      <div id="log"><p class="empty" id="empty">Fill the form and press Request a call back. Kavya opens with the AI and recording notice, then talks about the flat you're looking for.</p></div>
+    </section>
+  </div>
+  <p class="foot">Latency shown under each reply is from when you stopped speaking to Kavya's first audio leaving the server. Transcripts are saved to results/transcripts/ and every turn to results/turns.csv.</p>
+</main>
+
+<script>
+{
+const VOICES = {
+  en: [["simran_en_conversation","Simran, conversational (female)"],["ishita_en_customer","Ishita, customer care (female)"],["roopa_en_conversational","Roopa, conversational (female)"],["shalini_en_companion","Shalini, companion (female)"],["neha_en_customer","Neha, customer care (female)"],["dev_en_conversational","Dev, conversational (male)"],["shubh_en_narration_gentle","Shubh, gentle (male)"]],
+  hi: [["ritu_hi_conversation","Ritu, conversation (female)"],["ritu_hi_social_lively","Ritu, lively (female)"],["sanchita_hi_assistant","Sanchita, assistant (female)"],["simran_hi_conversation","Simran, conversation (female)"],["shreya_hi_conversational","Shreya, conversational (female)"],["kavya_hi_conversational","Kavya, conversational (female)"],["aditya_hi_conversational","Aditya, conversational (male)"],["rahul_hi_conversational","Rahul, conversational (male)"]],
+  te: [["kavitha_te_conversation","Kavitha, conversation (female)"],["pooja_te_conversation","Pooja, conversation (female)"],["kavitha_te_narration","Kavitha, narration (female)"],["tarun_te_narration","Tarun, narration (male)"]],
+};
+VOICES["te-en"] = VOICES.te;
+
+const $ = id => document.getElementById(id);
+const els = {lang:$("lang"),model:$("model"),voice:$("voice"),turn:$("turn"),phones:$("phones"),agent:$("agent"),fname:$("fname"),bhk:$("bhk"),area:$("area"),budget:$("budget")};
+const FORM_KEYS = ["agent","fname","bhk","area","budget"];
+function idleLabel(){return els.agent.value==="realestate"?"Request a call back":"Start call"}
+function syncAgent(){$("form").hidden=els.agent.value!=="realestate"; if(!ws) $("callBtn").textContent=idleLabel()}
+const key = new URLSearchParams(location.search).get("k") || "";
+let ws = null, ctx = null, micStream = null, worklet = null, sources = [], nextTime = 0;
+let t0 = 0, tick = null, pendingLatency = null, agentLevelTimer = null;
+
+function store(){try{const v={lang:els.lang.value,model:els.model.value,voice:els.voice.value,turn:els.turn.value,phones:els.phones.checked};for(const k of FORM_KEYS)v[k]=els[k].value;localStorage.setItem("kavya-web",JSON.stringify(v))}catch(e){}}
+function fillVoices(keep){
+  const list = VOICES[els.lang.value];
+  els.voice.innerHTML = "";
+  for (const [id,name] of list){const o=document.createElement("option");o.value=id;o.textContent=name;els.voice.append(o)}
+  if (keep && list.some(v=>v[0]===keep)) els.voice.value = keep;
+}
+(function restore(){
+  let s = {};
+  try{s = JSON.parse(localStorage.getItem("kavya-web")||"{}")}catch(e){}
+  if (s.lang) els.lang.value = s.lang;
+  if (s.model) els.model.value = s.model;
+  if (s.turn) els.turn.value = s.turn;
+  els.phones.checked = !!s.phones;
+  for (const k of FORM_KEYS) if (typeof s[k]==="string") els[k].value = s[k];
+  if (!els.agent.value) els.agent.value = "realestate";
+  fillVoices(s.voice); syncAgent();
+})();
+els.agent.addEventListener("change",()=>{syncAgent();store()});
+for (const k of ["fname","bhk","area","budget"]) els[k].addEventListener("change",store);
+els.lang.addEventListener("change",()=>{fillVoices();store()});
+for (const e of [els.model,els.voice,els.turn,els.phones]) e.addEventListener("change",store);
+
+function setStatus(t){$("status").textContent=t}
+function showErr(t){const e=$("err");e.textContent=t;e.hidden=!t}
+function add(kind,text,extra){
+  $("empty")?.remove();
+  const d=document.createElement("div");
+  if (kind==="note"){d.className="note";d.textContent=text}
+  else{
+    d.className="msg "+kind;
+    const w=document.createElement("span");w.className="who";w.textContent=kind==="agent"?"Kavya":"You";
+    if (extra){const l=document.createElement("span");l.className="lat";l.textContent=extra;w.append(l)}
+    d.append(w,document.createTextNode(text));
+  }
+  $("log").append(d);$("log").scrollTop=$("log").scrollHeight;
+}
+
+const WORKLET = `
+class Mic extends AudioWorkletProcessor{
+  constructor(){super();this.buf=[];this.pos=0;this.ratio=sampleRate/16000}
+  process(inputs){
+    const ch=inputs[0][0]; if(!ch) return true;
+    let peak=0;
+    for(;this.pos<ch.length;this.pos+=this.ratio){
+      const i=Math.floor(this.pos),f=this.pos-i,a=ch[i],b=ch[Math.min(i+1,ch.length-1)];
+      const v=a+(b-a)*f; this.buf.push(v); if(Math.abs(v)>peak) peak=Math.abs(v);
+    }
+    this.pos-=ch.length;
+    while(this.buf.length>=320){
+      const out=new Int16Array(320);
+      for(let i=0;i<320;i++){const s=Math.max(-1,Math.min(1,this.buf[i]));out[i]=s<0?s*32768:s*32767}
+      this.buf.splice(0,320);
+      this.port.postMessage({pcm:out.buffer,peak},[out.buffer]);
+    }
+    return true;
+  }
+}
+registerProcessor("mic",Mic);`;
+
+function agentPlaying(){return ctx && nextTime > ctx.currentTime + 0.03}
+
+function play(buf){
+  const pcm=new Int16Array(buf); if(!pcm.length) return;
+  const f=new Float32Array(pcm.length); let peak=0;
+  for(let i=0;i<pcm.length;i++){f[i]=pcm[i]/32768;peak=Math.max(peak,Math.abs(f[i]))}
+  const ab=ctx.createBuffer(1,f.length,16000); ab.copyToChannel(f,0);
+  const src=ctx.createBufferSource(); src.buffer=ab; src.connect(ctx.destination);
+  const at=Math.max(ctx.currentTime+0.02,nextTime); src.start(at); nextTime=at+ab.duration;
+  sources.push(src); src.onended=()=>{sources=sources.filter(s=>s!==src)};
+  $("agentLvl").style.width=Math.min(100,peak*160)+"%";
+  clearTimeout(agentLevelTimer); agentLevelTimer=setTimeout(()=>{$("agentLvl").style.width="0"},(nextTime-ctx.currentTime)*1000+100);
+}
+function clearPlayback(){for(const s of sources){try{s.stop()}catch(e){}}sources=[];nextTime=0;$("agentLvl").style.width="0"}
+
+async function start(){
+  showErr("");
+  const btn=$("callBtn"); btn.disabled=true; setStatus("Starting microphone…");
+  try{
+    micStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1}});
+  }catch(e){showErr("Microphone blocked. Allow mic access for this page and try again.");btn.disabled=false;setStatus("Ready");return}
+  ctx=new AudioContext();
+  await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET],{type:"application/javascript"})));
+  const srcNode=ctx.createMediaStreamSource(micStream);
+  worklet=new AudioWorkletNode(ctx,"mic"); srcNode.connect(worklet);
+  const silent=new Int16Array(320).buffer;
+  worklet.port.onmessage=e=>{
+    if(!ws||ws.readyState!==1) return;
+    // Speakers: keep the mic muted while Kavya plays and for 0.5 s after, so the room echo
+    // of her last word isn't heard as the caller speaking (it became a fake "ఆ" turn).
+    const gated=!els.phones.checked && ctx && ctx.currentTime < nextTime + 0.5;
+    ws.send(gated?silent:e.data.pcm);
+    $("micLvl").style.width=(gated?0:Math.min(100,e.data.peak*160))+"%";
+  };
+  const [llm,model]=els.model.value.split("|");
+  const q=new URLSearchParams({k:key,lang:els.lang.value,llm,model,voice:els.voice.value,turn:els.turn.value,hp:els.phones.checked?"1":"0",agent:els.agent.value});
+  if(els.agent.value==="realestate"){q.set("name",els.fname.value.trim());q.set("bhk",els.bhk.value);q.set("area",els.area.value.trim());q.set("budget",els.budget.value)}
+  ws=new WebSocket(`${location.protocol==="https:"?"wss":"ws"}://${location.host}/web/ws?${q}`);
+  ws.binaryType="arraybuffer";
+  setStatus("Connecting…");
+  ws.onopen=()=>{btn.disabled=false;btn.textContent="End call";btn.classList.add("live");setStatus("Connected");lock(true);
+    t0=Date.now();tick=setInterval(()=>{const s=Math.floor((Date.now()-t0)/1000);$("timer").textContent=Math.floor(s/60)+":"+String(s%60).padStart(2,"0")},500)};
+  ws.onmessage=e=>{
+    if(typeof e.data!=="string"){play(e.data);return}
+    let m; try{m=JSON.parse(e.data)}catch(x){return}
+    if(m.type==="clear") clearPlayback();
+    else if(m.type==="started"){$("combo").textContent=m.combo;callId=m.call_id;add("note","Call started")}
+    else if(m.type==="user") add("user",m.text);
+    else if(m.type==="agent"){add("agent",m.text,(pendingLatency!=null?pendingLatency+" ms":"")+(m.interrupted?" · interrupted":""));pendingLatency=null}
+    else if(m.type==="latency") pendingLatency=m.ms;
+    else if(m.type==="lead") addLead(m);
+    else if(m.type==="error") showErr(m.text);
+  };
+  ws.onclose=e=>{
+    const wait=agentPlaying()?(nextTime-ctx.currentTime)*1000:0;
+    setTimeout(()=>stop(e.code===1008?"Rejected: check the ?k= access key in the page URL.":""),wait+200);
+  };
+  ws.onerror=()=>{};
+}
+function lock(on){for(const e of [els.lang,els.model,els.voice,els.turn,els.agent,els.fname,els.bhk,els.area,els.budget]) e.disabled=on}
+const LEAD_LABELS={outcome:"Outcome",bhk:"Flat",area:"Area",budget:"Budget",timeline:"Buying",site_visit:"Site visit",call_back_at:"Call back",notes:"Notes"};
+function addLead(m){
+  const c=m.captured||{}; const box=document.createElement("div"); box.className="lead";
+  const h=document.createElement("h3"); h.textContent="Lead saved to results/leads.jsonl"; box.append(h);
+  const dl=document.createElement("dl");
+  for(const [k,label] of Object.entries(LEAD_LABELS)){ if(!c[k]) continue;
+    const dt=document.createElement("dt"); dt.textContent=label; const dd=document.createElement("dd"); dd.textContent=String(c[k]).replaceAll("_"," "); dl.append(dt,dd)}
+  box.append(dl); $("empty")?.remove(); $("log").append(box); $("log").scrollTop=$("log").scrollHeight;
+}
+function stop(msg){
+  if(tick){clearInterval(tick);tick=null}
+  if(ws){const w=ws;ws=null;w.onclose=null;try{w.close()}catch(e){}}
+  clearPlayback();
+  if(micStream){micStream.getTracks().forEach(t=>t.stop());micStream=null}
+  if(ctx){ctx.close();ctx=null}
+  const btn=$("callBtn"); btn.disabled=false; btn.textContent=idleLabel(); btn.classList.remove("live");
+  $("micLvl").style.width="0"; lock(false);
+  if(t0){add("note","Call ended");t0=0;if(callId)addRecording(callId);callId=null}
+  setStatus("Ready"); if(msg) showErr(msg);
+}
+let callId=null;
+function addRecording(id){
+  const p=document.createElement("p"); p.className="note rec"; p.textContent="Saving recording…";
+  $("log").appendChild(p);
+  const url=`/web/recording/${encodeURIComponent(id)}?k=${encodeURIComponent(key)}`;
+  let tries=0;
+  const check=()=>fetch(url,{method:"HEAD"}).then(r=>{
+    if(r.ok){p.textContent="";const a=document.createElement("audio");a.controls=true;a.src=url;
+      const d=document.createElement("a");d.href=url;d.download=id+".wav";d.textContent="Download WAV (left = you, right = Kavya)";
+      p.append(a,d)}
+    else if(++tries<15) setTimeout(check,1000); else p.textContent="Recording not found on the server.";
+  }).catch(()=>{if(++tries<15) setTimeout(check,1000)});
+  setTimeout(check,800);
+}
+$("callBtn").addEventListener("click",()=>{ws?stop():start()});
+if(!key) showErr("This page needs its access key: open the link printed by scripts/web_link.py.");
+}
+</script>
+</body>
+</html>

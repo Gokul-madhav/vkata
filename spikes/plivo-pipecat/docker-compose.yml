@@ -1,0 +1,12 @@
+services:
+  spike:
+    build: .
+    image: vkata-spike:dev
+    env_file: .env
+    environment:
+      RESULTS_DIR: /app/results
+    ports:
+      - "7860:7860"
+    volumes:
+      - ./results:/app/results
+    restart: unless-stopped

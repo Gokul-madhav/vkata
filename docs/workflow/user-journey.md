@@ -1,0 +1,30 @@
+## 7. The user journey, step by step
+
+```mermaid
+flowchart TD
+  A[1. Sign up<br/>creates user + organization] --> B[2. Verify email<br/>link in api log locally]
+  B --> C[3. Invite team<br/>roles: owner/admin/manager/agent/viewer]
+  C --> D[4. Compliance settings<br/>KYC, A2P, DLT, calling numbers]
+  D --> E[5. Create AI agent<br/>6-step wizard]
+  E --> F[6. Add knowledge<br/>FAQs, PDF, DOCX]
+  F --> G[7. Test console<br/>chat or talk in the browser]
+  G --> H[8. Publish agent<br/>frozen version v1, v2...]
+  H --> I[9. Import contacts<br/>+ record consent]
+  I --> J[10. Create campaign<br/>agent version, contacts, window, concurrency]
+  J --> K[11. Start campaign]
+  K --> L[12. Calls happen<br/>watch live]
+  L --> M[13. Review calls<br/>transcript, recording, follow-ups]
+```
+
+What happens behind each step:
+
+| Step | Behind the scenes |
+|---|---|
+| **Sign up** | api hashes the password (Argon2id), creates the user **and** an organization, you become owner |
+| **Verify email** | A signed link is "sent" (locally it's printed in `make logs S=api`, line `DEV EMAIL`) |
+| **Create agent** | Saved as a **draft** with a revision number (stops two people overwriting each other) |
+| **Upload a document** | api checks type/size, stores the file in MinIO, queues a job → worker extracts text, cuts it into ~600-char chunks, gets embeddings from OpenAI, stores them in pgvector. Status: uploaded → processing → ready / failed |
+| **Test console** | api searches the knowledge for your question, sends prompt + knowledge to Claude, shows the reply and which chunks were used |
+| **Publish** | The draft is copied into an **immutable agent_version** (database trigger blocks any change). Calls always use a fixed version, so you know exactly what the agent said |
+| **Import contacts** | File stored in MinIO, worker reads rows, validates phone numbers, de-duplicates |
+| **Start campaign** | Preflight checks (agent published, compliance OK, valid window). In one transaction, creates a `queued` call for each contact. Returns immediately (202) |

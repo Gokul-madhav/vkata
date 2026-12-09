@@ -1,0 +1,58 @@
+import { apiRequest } from "./client";
+
+/** Shapes of apps/api/app/modules/billing/router.py (Phase 9). */
+
+export interface Plan {
+  code: string;
+  name: string;
+  minutes_per_month: number;
+  max_concurrent_calls: number;
+  max_agents: number;
+  max_seats: number;
+  price_inr_month: string;
+}
+
+export interface Meter {
+  used: number;
+  limit: number;
+}
+
+export interface MetricUsage {
+  metric: string;
+  unit: string;
+  quantity: string;
+  calls: number;
+}
+
+export interface Billing {
+  plan: Plan;
+  status: "trialing" | "active" | "past_due" | "cancelled";
+  provider: string;
+  self_serve: boolean;
+  period_start: string;
+  period_end: string;
+  minutes: Meter;
+  concurrent_calls: Meter;
+  agents: Meter;
+  seats: Meter;
+  blocked: string | null;
+  blocked_message: string | null;
+  usage: MetricUsage[];
+  daily_minutes: { day: string; minutes: number }[];
+  aggregated_at: string | null;
+}
+
+export interface Invoice {
+  id: string;
+  issued_at: string;
+  amount: string;
+  currency: string;
+  status: string;
+  url: string | null;
+}
+
+export const getBilling = () => apiRequest<Billing>("GET", "/api/v1/billing");
+export const listPlans = () => apiRequest<Plan[]>("GET", "/api/v1/billing/plans");
+export const changePlan = (code: string) => apiRequest<Plan>("POST", "/api/v1/billing/plan", { body: { code } });
+export const refreshUsage = () => apiRequest<Billing>("POST", "/api/v1/billing/usage/refresh");
+export const listInvoices = () => apiRequest<Invoice[]>("GET", "/api/v1/billing/invoices");

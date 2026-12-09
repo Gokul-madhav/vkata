@@ -1,0 +1,99 @@
+"""/compliance (org profile, reference data) and /phone-numbers (calling numbers)."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+from fastapi import APIRouter, Request
+from sqlalchemy import select
+
+from app.api.deps import Admin, SessionDep, SettingsDep, Viewer
+from app.modules.compliance import service
+from app.modules.compliance.dnd import CONTENT_CATEGORIES
+from app.modules.compliance.gate import MESSAGES, SERIES_CATEGORIES
+from app.modules.compliance.models import PhoneNumber
+from app.modules.compliance.schemas import (
+    ContentCategory,
+    NumberCreate,
+    NumberOut,
+    NumberUpdate,
+    ProfileOut,
+    ProfileUpdate,
+)
+
+router = APIRouter(tags=["compliance"])
+
+
+@router.get("/compliance/profile", response_model=ProfileOut)
+async def get_profile(ctx: Viewer, session: SessionDep) -> ProfileOut:
+    row = await service.get_profile(session, ctx.organization_id)
+    return ProfileOut.model_validate(row) if row is not None else ProfileOut()
+
+
+@router.put("/compliance/profile", response_model=ProfileOut)
+async def put_profile(
+    body: ProfileUpdate, ctx: Admin, session: SessionDep, request: Request
+) -> ProfileOut:
+    row = await service.put_profile(session, ctx, body, request)
+    await session.commit()
+    await session.refresh(row)
+    return ProfileOut.model_validate(row)
+
+
+@router.get("/compliance/reference")
+async def reference(_: Viewer, settings: SettingsDep) -> dict[str, Any]:
+    """What the UI needs to explain the rules: categories, series, reasons, platform limits."""
+    return {
+        "content_categories": [
+            ContentCategory(key=k, code=code, label=label).model_dump()
+            for k, (code, label) in CONTENT_CATEGORIES.items()
+        ],
+        "series": {k: sorted(v) for k, v in SERIES_CATEGORIES.items()},
+        "reasons": {r.value: m for r, m in MESSAGES.items()},
+        "platform_window": {
+            "start": settings.calling_window_start.isoformat(timespec="minutes"),
+            "end": settings.calling_window_end.isoformat(timespec="minutes"),
+        },
+        "consent_validity": {
+            "promotional_days": settings.consent_validity_promotional_days,
+            "service_days": settings.consent_validity_service_days,
+            "transactional_minutes": settings.consent_validity_transactional_minutes,
+        },
+        "allow_landline_commercial": settings.allow_landline_commercial,
+        "require_dlt_consent_registration": settings.require_dlt_consent_registration,
+        "dnd_mode": settings.dnd_mode,
+    }
+
+
+@router.get("/phone-numbers", response_model=list[NumberOut])
+async def list_numbers(ctx: Viewer, session: SessionDep) -> list[NumberOut]:
+    rows = (
+        await session.execute(
+            select(PhoneNumber)
+            .where(PhoneNumber.organization_id == ctx.organization_id)
+            .order_by(PhoneNumber.created_at)
+        )
+    ).scalars()
+    return [service.number_out(r) for r in rows]
+
+
+@router.post("/phone-numbers", response_model=NumberOut, status_code=201)
+async def create_number(
+    body: NumberCreate, ctx: Admin, session: SessionDep, settings: SettingsDep, request: Request
+) -> NumberOut:
+    row = await service.create_number(session, ctx, body, settings, request)
+    await session.commit()
+    await session.refresh(row)
+    return service.number_out(row)
+
+
+@router.patch("/phone-numbers/{number_id}", response_model=NumberOut)
+async def update_number(
+    number_id: uuid.UUID, body: NumberUpdate, ctx: Admin, session: SessionDep, request: Request
+) -> NumberOut:
+    row = await service.get_number(session, ctx, number_id, lock=True)
+    await service.update_number(session, ctx, row, body, request)
+    await session.commit()
+    await session.refresh(row)
+    return service.number_out(row)

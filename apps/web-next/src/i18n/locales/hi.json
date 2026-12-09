@@ -1,0 +1,317 @@
+{
+  "brand": {
+    "tagline": "AI कॉलिंग, समझ के साथ"
+  },
+  "nav": {
+    "agents": "एजेंट",
+    "results": "नतीजे",
+    "calling": "कॉलिंग",
+    "workspace": "वर्कस्पेस",
+    "yourAgents": "आपके एजेंट",
+    "knowledge": "नॉलेज",
+    "overview": "ओवरव्यू",
+    "calls": "कॉल",
+    "followups": "फ़ॉलो-अप",
+    "analytics": "एनालिटिक्स",
+    "campaigns": "कैंपेन",
+    "contacts": "संपर्क",
+    "integrations": "इंटीग्रेशन",
+    "billing": "बिलिंग और उपयोग",
+    "team": "टीम",
+    "organization": "संगठन",
+    "compliance": "अनुपालन",
+    "kit": "कंपोनेंट किट",
+    "collapse": "साइडबार छोटा करें",
+    "expand": "साइडबार बड़ा करें",
+    "menu": "मेनू",
+    "main": "मुख्य"
+  },
+  "top": {
+    "search": "खोजें या सीधे जाएँ…",
+    "theme": "थीम",
+    "themeSystem": "सिस्टम",
+    "themeLight": "लाइट",
+    "themeDark": "डार्क",
+    "language": "भाषा",
+    "help": "मदद",
+    "oldApp": "पुराना ऐप खोलें",
+    "signOut": "साइन आउट",
+    "account": "खाता"
+  },
+  "org": {
+    "label": "संगठन",
+    "new": "नया संगठन"
+  },
+  "usage": {
+    "title": "इस महीने के मिनट",
+    "of": "{{limit}} में से {{used}} मिनट",
+    "plan": "{{plan}} प्लान",
+    "paused": "कॉल रुकी हुई हैं",
+    "manage": "बिलिंग और उपयोग"
+  },
+  "palette": {
+    "title": "कमांड पैलेट",
+    "placeholder": "पेज या काम टाइप करें…",
+    "empty": "“{{q}}” से कुछ नहीं मिला।",
+    "goTo": "जाएँ",
+    "actions": "काम",
+    "toggleTheme": "लाइट / डार्क बदलें",
+    "openOld": "यह पेज पुराने ऐप में खोलें",
+    "hint": "↑↓ चुनें · Enter खोलें · Esc बंद करें"
+  },
+  "login": {
+    "title": "Vakta में साइन इन करें",
+    "email": "ईमेल",
+    "password": "पासवर्ड",
+    "submit": "साइन इन",
+    "busy": "साइन इन हो रहा है…",
+    "forgot": "पासवर्ड भूल गए?",
+    "noAccount": "नए हैं? खाता बनाइए"
+  },
+  "overview": {
+    "title": "ओवरव्यू",
+    "subtitle": "पिछले 30 दिन, सभी कैंपेन",
+    "calls": "कॉल",
+    "answerRate": "जवाब दर",
+    "avgTalk": "औसत बातचीत का समय",
+    "minutes": "इस्तेमाल हुए मिनट",
+    "followupsDue": "आज के फ़ॉलो-अप",
+    "overdue": "{{count}} बाकी",
+    "outcomes": "नतीजे",
+    "noOutcomes": "अभी तक कोई कॉल विश्लेषित नहीं हुई।",
+    "campaigns": "कैंपेन",
+    "campaign": "कैंपेन",
+    "answered": "जवाब मिला",
+    "successful": "सफल",
+    "noCampaigns": "इस अवधि में कोई कैंपेन कॉल नहीं।",
+    "emptyTitle": "अभी तक कोई कॉल नहीं",
+    "emptyBody": "जब आपका एजेंट कॉल करेगा, आँकड़े यहाँ दिखेंगे।"
+  },
+  "notFound": {
+    "title": "पेज नहीं मिला",
+    "back": "ओवरव्यू पर वापस"
+  },
+  "onboarding": {
+    "title": "अपना संगठन बनाइए",
+    "create": "संगठन बनाएँ"
+  },
+  "common": {
+    "loading": "लोड हो रहा है…",
+    "retry": "फिर कोशिश करें",
+    "close": "बंद करें",
+    "cancel": "रद्द करें",
+    "confirm": "पक्का करें",
+    "error": "कुछ गड़बड़ हो गई",
+    "requestId": "रिक्वेस्ट ID: {{id}}",
+    "all": "सभी",
+    "back": "पीछे",
+    "continue": "जारी रखें",
+    "delete": "हटाएँ",
+    "edit": "बदलें",
+    "from": "से",
+    "hide": "छिपाएँ",
+    "loadMore": "और दिखाएँ",
+    "next": "आगे",
+    "remove": "हटाएँ",
+    "save": "सेव करें",
+    "saving": "सेव हो रहा है…",
+    "search": "खोजें",
+    "to": "तक",
+    "view": "देखें"
+  },
+  "status": {
+    "ok": "ठीक",
+    "warn": "ध्यान दें",
+    "bad": "रोका गया",
+    "neutral": "सामान्य",
+    "hot": "हॉट",
+    "title": "सिस्टम स्थिति"
+  },
+  "kit": {
+    "title": "कंपोनेंट किट",
+    "subtitle": "नए ऐप के सभी हिस्से, दोनों थीम में। फ़ेज़ 11, स्टेप 3।",
+    "buttons": "बटन",
+    "inputs": "इनपुट",
+    "status": "स्टेटस पिल",
+    "statusNote": "सिर्फ़ रंग से मतलब नहीं बताया जाता: हर पिल में आइकन और शब्द है।",
+    "cards": "कार्ड और स्टैट टाइल",
+    "tabs": "टैब",
+    "overlays": "डायलॉग, ड्रॉअर, टोस्ट",
+    "states": "लोडिंग, खाली और एरर",
+    "openDialog": "डायलॉग खोलें",
+    "openDrawer": "ड्रॉअर खोलें",
+    "showToast": "टोस्ट दिखाएँ",
+    "toastText": "सेव हो गया। अगली कॉल से आपका एजेंट नई स्क्रिप्ट इस्तेमाल करेगा।",
+    "dialogTitle": "कैंपेन रोकें?",
+    "dialogBody": "चल रही कॉल पूरी होंगी; नई कॉल शुरू नहीं होंगी।",
+    "drawerTitle": "रवि कुमार के साथ कॉल",
+    "drawerBody": "कॉल ड्रॉअर (रिकॉर्डिंग, सिंक ट्रांसक्रिप्ट, नतीजा) स्टेप 4 में बनेगा।"
+  },
+  "languages": {
+    "en-IN": "अंग्रेज़ी",
+    "hi-IN": "हिंदी",
+    "te-IN": "तेलुगु"
+  },
+  "roles": {
+    "viewer": "दर्शक",
+    "agent": "एजेंट",
+    "manager": "मैनेजर",
+    "admin": "एडमिन",
+    "owner": "मालिक"
+  },
+  "weekdays": {
+    "mon": "सोम",
+    "tue": "मंगल",
+    "wed": "बुध",
+    "thu": "गुरु",
+    "fri": "शुक्र",
+    "sat": "शनि",
+    "sun": "रवि"
+  },
+  "values": {
+    "completed": "पूरा हुआ",
+    "in_progress": "चल रहा है",
+    "ringing": "घंटी बज रही है",
+    "queued": "कतार में",
+    "no_answer": "जवाब नहीं",
+    "busy": "व्यस्त",
+    "failed": "विफल",
+    "blocked_compliance": "नियमों से रोका गया",
+    "cancelled": "रद्द",
+    "answered": "उठाया गया",
+    "interested": "रुचि है",
+    "not_interested": "रुचि नहीं",
+    "callback_requested": "वापस कॉल माँगी",
+    "meeting_scheduled": "मीटिंग तय",
+    "other": "अन्य",
+    "high": "ज़्यादा",
+    "medium": "मध्यम",
+    "low": "कम",
+    "unknown": "पता नहीं",
+    "positive": "सकारात्मक",
+    "neutral": "तटस्थ",
+    "negative": "नकारात्मक",
+    "mixed": "मिला-जुला",
+    "open": "खुला",
+    "done": "पूरा",
+    "active": "सक्रिय",
+    "inactive": "निष्क्रिय"
+  },
+  "filters": {
+    "label": "फ़िल्टर",
+    "agent": "एजेंट",
+    "campaign": "कैंपेन",
+    "status": "स्थिति",
+    "outcome": "नतीजा",
+    "intent": "खरीद की रुचि",
+    "sentiment": "भावना",
+    "clear": "फ़िल्टर हटाएँ"
+  },
+  "table": {
+    "columns": "कॉलम",
+    "empty": "दिखाने के लिए कुछ नहीं।",
+    "export": "CSV निर्यात",
+    "next": "आगे",
+    "previous": "पिछला",
+    "pages": "पेज",
+    "summary_one": "{{count}} पंक्ति · पेज {{page}}/{{pages}}",
+    "summary_other": "{{count}} पंक्तियाँ · पेज {{page}}/{{pages}}"
+  },
+  "calls": {
+    "title": "कॉल"
+  },
+  "agents": {
+    "title": "AI एजेंट",
+    "new": "नया एजेंट"
+  },
+  "knowledge": {
+    "title": "नॉलेज बेस"
+  },
+  "contacts": {
+    "title": "संपर्क",
+    "add": "संपर्क जोड़ें",
+    "import": "CSV / Excel आयात"
+  },
+  "import": {
+    "title": "संपर्क आयात करें"
+  },
+  "campaigns": {
+    "title": "कैंपेन",
+    "new": "नया कैंपेन",
+    "statuses": {
+      "draft": "ड्राफ़्ट",
+      "scheduled": "तय",
+      "running": "चल रहा है",
+      "paused": "रुका हुआ",
+      "stopping": "रुक रहा है",
+      "stopped": "बंद",
+      "completed": "पूरा हुआ"
+    }
+  },
+  "followups": {
+    "title": "फ़ॉलो-अप"
+  },
+  "analytics": {
+    "title": "एनालिटिक्स"
+  },
+  "integrations": {
+    "title": "इंटीग्रेशन"
+  },
+  "billing": {
+    "title": "बिलिंग और उपयोग"
+  },
+  "team": {
+    "title": "टीम"
+  },
+  "compliance": {
+    "title": "अनुपालन"
+  },
+  "test": {
+    "title": "टेस्ट कंसोल"
+  },
+  "phases": {
+    "title": "चरण के अनुसार जाँच",
+    "status": {
+      "done": "पूरा",
+      "awaiting_approval": "मंज़ूरी बाकी",
+      "in_progress": "चल रहा है",
+      "planned": "योजना में"
+    }
+  },
+  "agent": {
+    "tabs": {
+      "flow": "कॉल फ़्लो"
+    }
+  },
+  "builder": {
+    "hero": {
+      "title": "आपका अगला AI एजेंट क्या करे?",
+      "titleName": "{{name}}, आपका अगला AI एजेंट क्या करे?",
+      "in": "में",
+      "natural": "सहज बोलचाल",
+      "templates": "टेम्पलेट",
+      "speak": "बोलें",
+      "stopMic": "रोकें",
+      "continue": "आगे बढ़ें"
+    },
+    "mode": {
+      "bulk": "कैंपेन",
+      "instant": "तुरंत लीड",
+      "inbound": "आने वाली कॉल",
+      "soon": "जल्द आ रहा है"
+    },
+    "other": "अन्य…",
+    "skip": "छोड़ें",
+    "skipAll": "सब छोड़कर बनाएँ",
+    "build": "मेरा एजेंट बनाएँ",
+    "assistant": {
+      "open": "AI से बदलें",
+      "send": "भेजें",
+      "apply": "लागू करें",
+      "discard": "रद्द करें",
+      "undo": "पहले जैसा करें",
+      "before": "पहले",
+      "after": "बाद में"
+    }
+  }
+}

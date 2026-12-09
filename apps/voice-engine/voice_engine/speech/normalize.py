@@ -1,0 +1,474 @@
+"""Language-aware text normalization: written forms the voice may misread become spoken forms.
+
+Rules by the language of the text being spoken (its script decides: Devanagari = Hindi,
+Telugu script = Telugu, English letters only = English):
+
+- English: numbers, money, dates, times, percentages, units and ordinals become English words,
+  the Indian way ("₹1,50,000" -> "one lakh fifty thousand rupees", "10:30 AM" -> "ten thirty
+  AM", "08/12/2026" -> "eighth December twenty twenty-six", day first as in India).
+- Hindi / Telugu: digits stay digits. Sarvam's own preprocessing (always on for bulbul:v3 and
+  v4-flash) reads digits in the voice's language correctly; a hand-written Hindi or Telugu
+  number table would be worse. Only symbols around them get the native word
+  ("₹5000" -> "5000 रुपये" / "5000 రూపాయలు", "10%" -> "10 प्रतिशत" / "10 శాతం").
+  Hindi and Telugu words are never changed or transliterated.
+- Every language: phone numbers, OTPs, PINs, codes and long digit runs are read digit by digit
+  (the exact digits matter), ordinals ("2nd" -> "second") and common English abbreviations
+  ("Dr.", "No. 5", "Pvt. Ltd.") are expanded.
+
+Never changed: URLs, email addresses, and identifiers that mix letters and digits ("A1",
+"TS09AB1234", "v4") or chain digits with separators ("8-2-293/82"). They are swapped for
+placeholders first and put back unchanged at the end (`Protected`).
+
+All of this is regular expressions over one sentence: well under a millisecond, no network.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+
+from voice_engine.speech.numbers_en import (
+    MAX_WORDS,
+    ONES,
+    decimal_to_words,
+    digits_to_words,
+    number_to_words,
+    ordinal_words,
+    year_words,
+)
+
+ENGLISH, HINDI, TELUGU = "en-IN", "hi-IN", "te-IN"
+RUPEES = {HINDI: "रुपये", TELUGU: "రూపాయలు"}
+PERCENT = {HINDI: "प्रतिशत", TELUGU: "శాతం"}
+
+# ---------------------------------------------------------------- protected spans
+
+_PH_OPEN, _PH_CLOSE, _PH_BASE = "\ue000", "\ue001", 0xE100
+_PH_MAX = 0x1000
+PLACEHOLDER = re.compile(f"{_PH_OPEN}(.){_PH_CLOSE}")
+# Characters that may not touch a number for it to count as a standalone number.
+_NOT_NUM_EDGE = r"\w\ue000-\uf8ff"
+
+URL = re.compile(
+    r"(?:\bhttps?://|\bwww\.)\S+"
+    r"|\b[\w-]+(?:\.[\w-]+)*\.(?:com|in|org|net|co|io|ai|app|gov|edu|info|biz)\b(?:/\S*)?",
+    re.IGNORECASE,
+)
+EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b")
+IDENTIFIER = re.compile(
+    r"(?<![\w/-])(?=[\w/-]*\d)(?=[\w/-]*[A-Za-z])[A-Za-z0-9]+(?:[-/][A-Za-z0-9]+)*(?![\w/-])"
+    r"|(?<![\w/-])\d+(?:[-/]\d+){2,}(?![\w/-])"
+)
+
+
+class Protected:
+    """Spans that must reach the TTS exactly as written, held aside while rules run."""
+
+    def __init__(self) -> None:
+        self._spans: list[str] = []
+
+    def _hold(self, match: re.Match[str]) -> str:
+        if len(self._spans) >= _PH_MAX:
+            return match.group(0)
+        self._spans.append(match.group(0))
+        return f"{_PH_OPEN}{chr(_PH_BASE + len(self._spans) - 1)}{_PH_CLOSE}"
+
+    def protect(self, pattern: re.Pattern[str], text: str) -> str:
+        return pattern.sub(self._hold, text)
+
+    def protect_links(self, text: str) -> str:
+        return self.protect(URL, self.protect(EMAIL, text))
+
+    def restore(self, text: str) -> str:
+        return PLACEHOLDER.sub(lambda m: self._spans[ord(m.group(1)) - _PH_BASE], text)
+
+    def __len__(self) -> int:
+        return len(self._spans)
+
+
+def strip_placeholders(text: str) -> str:
+    """Defensive: never let a placeholder character reach the voice."""
+    return re.sub(f"[{_PH_OPEN}{_PH_CLOSE}\ue100-\uf0ff]", "", text)
+
+
+# ---------------------------------------------------------------- language of a piece of text
+
+
+def script_language(text: str, default: str) -> str:
+    """Hindi if it has Devanagari, Telugu if Telugu script, English if only English letters,
+    else `default` (the voice's current language: digits and symbols alone say nothing)."""
+    devanagari = telugu = latin = 0
+    for ch in text:
+        code = ord(ch)
+        if 0x0900 <= code <= 0x097F:
+            devanagari += 1
+        elif 0x0C00 <= code <= 0x0C7F:
+            telugu += 1
+        elif ch.isascii() and ch.isalpha():
+            latin += 1
+    if telugu and telugu >= devanagari:
+        return TELUGU
+    if devanagari:
+        return HINDI
+    if latin:
+        return ENGLISH
+    return default
+
+
+# ---------------------------------------------------------------- rules
+
+_AMOUNT = r"\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?"
+_SCALE = r"(?:\s?(lakhs?|crores?|thousand|k|L|Cr|cr)\b)?"
+CURRENCY_PREFIX = re.compile(
+    rf"(?:₹|\b(?i:rs)\.?|\bINR|(?<![\u0900-\u097F])रु\.?|(?<![\u0C00-\u0C7F])రూ\.?)"
+    rf"\s?({_AMOUNT}){_SCALE}(?:\s?/-)?"
+)
+CURRENCY_SUFFIX = re.compile(
+    rf"(?<![{_NOT_NUM_EDGE}.,])({_AMOUNT}){_SCALE}"
+    r"(?:\s?/-|\s?(?i:rs)\b(?:\.(?=\s+[a-z\d]))?)"
+)
+DOLLARS = re.compile(rf"\$\s?({_AMOUNT}){_SCALE}")
+_SCALE_WORDS = {
+    "k": "thousand",
+    "thousand": "thousand",
+    "l": "lakh",
+    "lakh": "lakh",
+    "lakhs": "lakh",
+    "cr": "crore",
+    "crore": "crore",
+    "crores": "crore",
+}
+
+PERCENTAGE = re.compile(rf"(?<![{_NOT_NUM_EDGE}.])(\d+(?:\.\d+)?)\s?%")
+
+TIME_AMPM = re.compile(
+    rf"(?<![{_NOT_NUM_EDGE}:.])(\d{{1,2}})(?:[:.]([0-5]\d))?\s?([AaPp])\.?\s?[Mm]\b(\.?)"
+)
+TIME_24H = re.compile(rf"(?<![{_NOT_NUM_EDGE}:.])([01]?\d|2[0-3]):([0-5]\d)(?![\w:])")
+
+MONTHS = {
+    "jan": "January",
+    "feb": "February",
+    "mar": "March",
+    "apr": "April",
+    "may": "May",
+    "jun": "June",
+    "jul": "July",
+    "aug": "August",
+    "sep": "September",
+    "sept": "September",
+    "oct": "October",
+    "nov": "November",
+    "dec": "December",
+}
+MONTH_NAMES = list(dict.fromkeys(MONTHS.values()))
+
+
+def _month_name(token: str) -> str:
+    """ "Dec" / "December" -> "December"."""
+    key = token.rstrip(".").lower()
+    return MONTHS.get(key) or MONTHS.get(key[:3], token)
+
+
+_MONTH = (
+    r"(January|February|March|April|May|June|July|August|September|October|November|December"
+    r"|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept|Sep|Oct|Nov|Dec)\b(?:\.(?=\s+[a-z\d]))?"
+)
+_ORD = r"(?:st|nd|rd|th)?"
+DATE_DAY_MONTH = re.compile(rf"\b(\d{{1,2}}){_ORD}(?:\s+of)?\s+{_MONTH}(?:,?\s+(\d{{4}})\b)?")
+DATE_MONTH_DAY = re.compile(rf"\b{_MONTH}\s+(\d{{1,2}}){_ORD}\b(?:,?\s+(\d{{4}})\b)?")
+DATE_NUMERIC = re.compile(r"(?<![\w/.-])(\d{1,2})([/.-])(\d{1,2})\2(\d{4}|\d{2})(?![\w/-]|\.\d)")
+DATE_ISO = re.compile(r"(?<![\w/-])(\d{4})-(\d{2})-(\d{2})(?![\w/-])")
+
+PHONE_MOBILE = re.compile(r"(?<![\w+])(\+91[\s-]?|0)?([6-9]\d{4})[\s-]?(\d{5})(?!\w)")
+PHONE_TOLL_FREE = re.compile(r"(?<!\w)(1800|1860)[\s-]?(\d{3})[\s-]?(\d{4})(?!\w)")
+PHONE_LANDLINE = re.compile(r"(?<![\w+])(0\d{2,4})[\s-](\d{6,8})(?!\w)")
+CODE_AFTER_KEYWORD = re.compile(
+    r"\b((?i:otp|pin|pin\s?code|pincode|code|id|ref|reference|order|booking|account|a/c)\b"
+    r"(?:\s*(?i:no\.?|number|is|was|:|#|-))*\s*)(\d{3,6})(?![\w]|[.,]\d)"
+)
+# Six or more digits in one run (pincodes, IDs, account numbers) are digits, not an amount.
+LONG_DIGITS = re.compile(rf"(?<![{_NOT_NUM_EDGE}.,])(\d{{6,}})(?![\w]|[.,]\d)")
+
+UNIT = re.compile(
+    r"(?<![\w.])(\d[\d,]*(?:\.\d+)?)\s?(sq\.?\s?ft|sqft|sft|kms?|kgs?|hrs?|mins?|secs?|ml|cm|mm|gm)"
+    r"(?!\w)",
+    re.IGNORECASE,
+)
+_UNIT_WORDS = {
+    "sqft": ("square foot", "square feet"),
+    "sft": ("square foot", "square feet"),
+    "km": ("kilometre", "kilometres"),
+    "kg": ("kilogram", "kilograms"),
+    "hr": ("hour", "hours"),
+    "min": ("minute", "minutes"),
+    "sec": ("second", "seconds"),
+    "ml": ("millilitre", "millilitres"),
+    "cm": ("centimetre", "centimetres"),
+    "mm": ("millimetre", "millimetres"),
+    "gm": ("gram", "grams"),
+}
+
+ORDINAL = re.compile(r"(?<![\w.])(\d{1,4})(st|nd|rd|th)\b", re.IGNORECASE)
+RANGE = re.compile(r"(?<![\w/.-])(\d{1,4})\s?[-\u2013]\s?(\d{1,4})(?![\w/-]|\.\d)")
+NUMBER = re.compile(
+    rf"(?<![{_NOT_NUM_EDGE}.,/:+-])(\d{{1,3}}(?:,\d{{2,3}})+|\d+)(\.\d+)?"
+    rf"(?![{_NOT_NUM_EDGE}/:]|[.,]\d)"
+)
+_YEAR_CUE = re.compile(
+    r"\b(?:in|since|year|of|by|until|till|from|to|before|after|during)\s*$", re.IGNORECASE
+)
+
+# Abbreviations in English letters, expanded in every language (they turn up in Hindi and
+# Telugu replies too). Those that can end a sentence ("... etc.") keep its full stop there.
+_TITLES: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"\bDr\.(?=\s*[A-Z])"), "Doctor"),
+    (re.compile(r"\bMrs\.(?=\s*[A-Z])"), "Missus"),
+    (re.compile(r"\bMr\.(?=\s*[A-Z])"), "Mister"),
+    (re.compile(r"\b[Nn]os\.(?=\s*\d)"), "numbers"),
+    (re.compile(r"\b[Nn]o\.(?=\s*\d)"), "number"),
+]
+_ABBREVIATIONS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"\bPvt\.?\s?Ltd\b\.?"), "Private Limited"),
+    (re.compile(r"\bapprox\."), "approximately"),
+    (re.compile(r"\betc\."), "et cetera"),
+    (re.compile(r"\be\.g\."), "for example"),
+    (re.compile(r"\bi\.e\."), "that is"),
+    (re.compile(r"\bvs\.?(?=\s)"), "versus"),
+    (re.compile(r"\bLtd\b\.?"), "Limited"),
+    (re.compile(r"\bPvt\b\.?"), "Private"),
+    (re.compile(r"\bGovt\b\.?"), "Government"),
+    (re.compile(r"\bDept\b\.?"), "Department"),
+    (re.compile(r"\bRd\."), "Road"),
+    (re.compile(r"\bApt\."), "Apartment"),
+    (re.compile(r"\bOpp\."), "Opposite"),
+]
+_ABBREVIATIONS_EN: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"(?<=\s)&(?=\s)"), "and"),
+    (re.compile(r"(?<!\S)#\s?(?=\d)"), "number "),
+]
+
+
+def _ends_sentence(match: re.Match[str]) -> bool:
+    """True when the text after `match` starts a new sentence (or there is none)."""
+    rest = match.string[match.end() :]
+    stripped = rest.lstrip(" ")
+    return not stripped or stripped[0].isupper() or stripped[0] == "\n"
+
+
+class Normalizer:
+    """Applies the rules to one piece of text. Not shared between threads (it counts)."""
+
+    def __init__(self, language: str, protected: Protected) -> None:
+        self.language = language
+        self.english = language == ENGLISH
+        self.protected = protected
+        self.count = 0
+
+    def _sub(self, pattern: re.Pattern[str], fn: Callable[[re.Match[str]], str], text: str) -> str:
+        def wrapped(m: re.Match[str]) -> str:
+            out = fn(m)
+            if out != m.group(0):
+                self.count += 1
+            return out
+
+        return pattern.sub(wrapped, text)
+
+    # ---- money
+
+    def _money(
+        self, amount: str, scale: str | None, unit: tuple[str, str], sub: tuple[str, str]
+    ) -> str:
+        scale_word = _SCALE_WORDS.get((scale or "").lower())
+        if scale_word:
+            return f"{decimal_to_words(amount)} {scale_word} {unit[1]}"
+        whole, _, frac = amount.replace(",", "").partition(".")
+        n = int(whole)
+        words = f"{number_to_words(n)} {unit[0] if n == 1 else unit[1]}"
+        cents = int(frac.ljust(2, "0")) if frac else 0
+        if cents:
+            words += f" and {number_to_words(cents)} {sub[0] if cents == 1 else sub[1]}"
+        return words
+
+    def _rupees(self, m: re.Match[str]) -> str:
+        amount, scale = m.group(1), m.group(2)
+        if self.english:
+            return self._money(amount, scale, ("rupee", "rupees"), ("paisa", "paise"))
+        native = RUPEES.get(self.language, "rupees")
+        return f"{amount}{f' {scale}' if scale else ''} {native}"
+
+    def _dollars(self, m: re.Match[str]) -> str:
+        if not self.english:
+            return m.group(0)
+        return self._money(m.group(1), m.group(2), ("dollar", "dollars"), ("cent", "cents"))
+
+    def _percent(self, m: re.Match[str]) -> str:
+        if self.english:
+            return f"{decimal_to_words(m.group(1))} percent"
+        return f"{m.group(1)} {PERCENT.get(self.language, 'percent')}"
+
+    # ---- dates and times (English only: Sarvam reads them natively in Hindi and Telugu)
+
+    @staticmethod
+    def _date(day: int, month: str, year: str | None, *, month_first: bool = False) -> str | None:
+        if not 1 <= day <= 31:
+            return None
+        spoken = f"{month} {ordinal_words(day)}" if month_first else f"{ordinal_words(day)} {month}"
+        if year:
+            y = int(year)
+            spoken += f" {year_words(2000 + y if len(year) == 2 else y)}"
+        return spoken
+
+    def _date_day_month(self, m: re.Match[str]) -> str:
+        return self._date(int(m.group(1)), _month_name(m.group(2)), m.group(3)) or m.group(0)
+
+    def _date_month_day(self, m: re.Match[str]) -> str:
+        month = _month_name(m.group(1))
+        return self._date(int(m.group(2)), month, m.group(3), month_first=True) or m.group(0)
+
+    def _date_numeric(self, m: re.Match[str]) -> str:
+        day, month = int(m.group(1)), int(m.group(3))
+        if not 1 <= month <= 12:
+            return m.group(0)
+        return self._date(day, MONTH_NAMES[month - 1], m.group(4)) or m.group(0)
+
+    def _date_iso(self, m: re.Match[str]) -> str:
+        month = int(m.group(2))
+        if not 1 <= month <= 12:
+            return m.group(0)
+        return self._date(int(m.group(3)), MONTH_NAMES[month - 1], m.group(1)) or m.group(0)
+
+    @staticmethod
+    def _clock(hour: int, minute: int, ampm: str | None) -> str:
+        if ampm is None and hour > 12:
+            hour, ampm = hour - 12, "PM"
+        elif ampm is None and hour == 0:
+            hour, ampm = 12, "AM"
+        words = number_to_words(hour)
+        if minute == 0:
+            words += "" if ampm else " o'clock"
+        elif minute < 10:
+            words += f" oh {ONES[minute]}"
+        else:
+            words += f" {number_to_words(minute)}"
+        return f"{words} {ampm}" if ampm else words
+
+    def _time_ampm(self, m: re.Match[str]) -> str:
+        hour = int(m.group(1))
+        if not self.english or not 1 <= hour <= 12:
+            return m.group(0)
+        spoken = self._clock(hour, int(m.group(2) or 0), f"{m.group(3).upper()}M")
+        # "at 5 p.m." ending the sentence keeps its full stop.
+        return spoken + ("." if m.group(4) and _ends_sentence(m) else "")
+
+    def _time_24h(self, m: re.Match[str]) -> str:
+        if not self.english:
+            return m.group(0)
+        return self._clock(int(m.group(1)), int(m.group(2)), None)
+
+    # ---- digits that must stay exact
+
+    def _digit_groups(self, *groups: str | None) -> str:
+        parts = [re.sub(r"\D", "", g) for g in groups if g and re.sub(r"\D", "", g)]
+        if self.english:
+            return ", ".join(digits_to_words(p) for p in parts)
+        return ", ".join(" ".join(p) for p in parts)
+
+    def _mobile(self, m: re.Match[str]) -> str:
+        spoken = self._digit_groups(m.group(1), m.group(2), m.group(3))
+        plus = self.english and (m.group(1) or "").startswith("+")
+        return f"plus {spoken}" if plus else spoken
+
+    def _phone(self, m: re.Match[str]) -> str:
+        return self._digit_groups(*m.groups())
+
+    def _code(self, m: re.Match[str]) -> str:
+        return m.group(1) + self._digit_groups(m.group(2))
+
+    # ---- English words around numbers
+
+    def _unit(self, m: re.Match[str]) -> str:
+        key = re.sub(r"[\s.]", "", m.group(2).lower())
+        words = _UNIT_WORDS.get(key) or _UNIT_WORDS.get(key.removesuffix("s"))
+        if not words:
+            return m.group(0)
+        return f"{m.group(1)} {words[0] if m.group(1) == '1' else words[1]}"
+
+    def _ordinal(self, m: re.Match[str]) -> str:
+        return ordinal_words(int(m.group(1)))
+
+    def _range(self, m: re.Match[str]) -> str:
+        return f"{m.group(1)} to {m.group(2)}"
+
+    def _number(self, m: re.Match[str]) -> str:
+        whole, frac = m.group(1), m.group(2) or ""
+        plain = whole.replace(",", "")
+        if len(plain) > 1 and plain.startswith("0"):
+            return digits_to_words(plain) + (f" point {digits_to_words(frac[1:])}" if frac else "")
+        value = int(plain)
+        if value >= MAX_WORDS:
+            return digits_to_words(plain)
+        if not frac and "," not in whole and 1100 <= value <= 2099:
+            before = m.string[: m.start()]
+            if _YEAR_CUE.search(before):
+                return year_words(value)
+        return decimal_to_words(whole + frac)
+
+    # ---- run
+
+    def _abbreviations(self, text: str) -> str:
+        for pattern, plain in _TITLES + (_ABBREVIATIONS_EN if self.english else []):
+
+            def replace(_m: re.Match[str], plain: str = plain) -> str:
+                return plain
+
+            text = self._sub(pattern, replace, text)
+        for pattern, word in _ABBREVIATIONS:
+
+            def expand(m: re.Match[str], word: str = word) -> str:
+                dotted = m.group(0).endswith(".")
+                return word + ("." if dotted and _ends_sentence(m) else "")
+
+            text = self._sub(pattern, expand, text)
+        return text
+
+    def run(self, text: str) -> str:
+        text = self._sub(CURRENCY_PREFIX, self._rupees, text)
+        text = self._sub(CURRENCY_SUFFIX, self._rupees, text)
+        text = self._sub(DOLLARS, self._dollars, text)
+        if self.english:
+            text = self._sub(DATE_ISO, self._date_iso, text)
+            text = self._sub(DATE_NUMERIC, self._date_numeric, text)
+            text = self._sub(DATE_DAY_MONTH, self._date_day_month, text)
+            text = self._sub(DATE_MONTH_DAY, self._date_month_day, text)
+        text = self._sub(TIME_AMPM, self._time_ampm, text)
+        text = self._sub(TIME_24H, self._time_24h, text)
+        text = self._sub(PERCENTAGE, self._percent, text)
+        text = self._sub(PHONE_MOBILE, self._mobile, text)
+        text = self._sub(PHONE_TOLL_FREE, self._phone, text)
+        text = self._sub(PHONE_LANDLINE, self._phone, text)
+        text = self._sub(CODE_AFTER_KEYWORD, self._code, text)
+        text = self._sub(LONG_DIGITS, self._phone, text)
+        text = self._sub(ORDINAL, self._ordinal, text)
+        text = self._abbreviations(text)
+        if self.english:
+            text = self._sub(UNIT, self._unit, text)
+        text = self.protected.protect(IDENTIFIER, text)
+        if self.english:
+            text = self._sub(RANGE, self._range, text)
+            text = self._sub(NUMBER, self._number, text)
+        return text
+
+
+def normalize(text: str, language: str, protected: Protected | None = None) -> tuple[str, int]:
+    """Normalize `text` (spoken in `language`). Returns (text, number of changes). Links and
+    identifiers are held in `protected`; pass your own to keep them held for later steps."""
+    own = protected is None
+    held = protected or Protected()
+    if own:
+        text = held.protect_links(text)
+    normalizer = Normalizer(language, held)
+    text = normalizer.run(text)
+    if own:
+        text = held.restore(text)
+    return text, normalizer.count

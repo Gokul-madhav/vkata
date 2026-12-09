@@ -1,0 +1,95 @@
+"""Webhook signatures and URL safety (Phase 9).
+
+Every webhook request carries:
+    X-Vkata-Event:      call.completed
+    X-Vkata-Event-Id:   the event id (the same on retries and replays: de-duplicate on it)
+    X-Vkata-Delivery:   this delivery's id
+    X-Vkata-Timestamp:  unix seconds when it was signed
+    X-Vkata-Signature:  v1=<hex HMAC-SHA256(secret, f"{timestamp}.{raw body}")>
+
+A receiver recomputes the HMAC over the raw body with its secret, compares in constant time,
+and rejects timestamps older than 5 minutes (replay protection). See docs/integrations.md.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import ipaddress
+import secrets
+import socket
+from urllib.parse import urlsplit
+
+SECRET_PREFIX = "whsec_"  # noqa: S105  (a prefix, not a secret)
+TOLERANCE_S = 300
+
+
+def new_secret() -> str:
+    return SECRET_PREFIX + secrets.token_urlsafe(32)
+
+
+def hint(secret: str) -> str:
+    return "…" + secret[-4:]
+
+
+def sign(secret: str, timestamp: int, body: bytes) -> str:
+    mac = hmac.new(secret.encode(), f"{timestamp}.".encode() + body, hashlib.sha256)
+    return "v1=" + mac.hexdigest()
+
+
+def verify(secret: str, timestamp: int, body: bytes, signature: str, now: int) -> bool:
+    """What a receiver does (used by the tests and documented for customers)."""
+    if abs(now - timestamp) > TOLERANCE_S:
+        return False
+    return hmac.compare_digest(sign(secret, timestamp, body), signature)
+
+
+class UnsafeUrl(ValueError):
+    pass
+
+
+def check_url_shape(url: str, *, allow_private: bool) -> str:
+    """Shape rules at save time: https (http only for local receivers), a host, no
+    credentials in the URL."""
+    parts = urlsplit(url.strip())
+    if parts.scheme not in ("https", "http") or not parts.hostname:
+        raise UnsafeUrl("Use a full https:// URL.")
+    if parts.scheme == "http" and not allow_private:
+        raise UnsafeUrl("Use https://. Plain http is allowed only for local testing.")
+    if parts.username or parts.password:
+        raise UnsafeUrl("Don't put a username or password in the URL.")
+    if not allow_private:
+        host = parts.hostname
+        if host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
+            raise UnsafeUrl("This address is not reachable from the internet.")
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            ip = None  # a host name: checked again after DNS, when sending
+        if ip is not None:
+            _check_ip(ip)
+    return url.strip()
+
+
+def _check_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> None:
+    if (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_reserved
+        or ip.is_multicast
+        or ip.is_unspecified
+    ):
+        raise UnsafeUrl("This address is private and can't receive webhooks.")
+
+
+async def check_resolves_public(url: str, *, allow_private: bool) -> None:
+    """At send time: every address the host resolves to must be public (no SSRF into the
+    private network, including through DNS that changed after the URL was saved)."""
+    if allow_private:
+        return
+    host = urlsplit(url).hostname or ""
+    infos = await asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    for info in infos:
+        _check_ip(ipaddress.ip_address(info[4][0]))

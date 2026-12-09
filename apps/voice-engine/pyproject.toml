@@ -1,0 +1,22 @@
+[project]
+name = "vkata-voice-engine"
+version = "0.1.0"
+description = "vkata voice-engine: Pipecat real-time conversation service"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "vkata-shared",
+    "fastapi>=0.120",
+    "uvicorn[standard]>=0.38",
+    # Same pin as the Phase 0.5 spike (ADR 0001); upgrade deliberately with tests (risk R6).
+    "pipecat-ai[websocket,silero,sarvam,anthropic]==1.17.0",
+    "sentry-sdk>=3.0",
+    "httpx>=0.28",
+    "pyjwt>=2.10",  # signs the internal service token for the api
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["voice_engine"]

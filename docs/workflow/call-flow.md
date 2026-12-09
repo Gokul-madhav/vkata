@@ -1,0 +1,127 @@
+## 8. The life of one phone call (the most important part)
+
+### 8.1 Story version
+
+1. **Queued.** Campaign start (or a test call) creates a call row with status `queued`.
+2. **Dispatcher wakes up.** Every 2 seconds, beat tells the worker "dispatch". The worker picks due calls from the database (`FOR UPDATE SKIP LOCKED`, so two workers never pick the same call).
+3. **Validating.** The **compliance gate** checks consent, DND, suppression list, calling window, KYC, number series… If anything fails → `blocked_compliance` (with every reason listed).
+4. **Capacity check.** Redis counters make sure we don't exceed calls-per-second or the campaign's concurrency. If full → back to `queued`.
+5. **Initiating.** The worker asks **Plivo** to dial, giving it signed callback URLs that contain our call ID.
+6. **Ringing.** Plivo calls the phone and sends a signed **ring webhook** to the api. The api stores the raw webhook, checks the signature, ignores duplicates, and moves the call to `ringing`.
+7. **Answered.** The person picks up. Plivo asks the api's **Answer URL** "what should I do?". The api replies with XML: speak the disclosures, then `<Stream>` audio to `wss://…/ws/plivo` with a **short-lived per-call token**.
+8. **In progress.** Plivo opens a WebSocket to the **voice-engine**. The voice-engine checks the token, fetches the agent version's config from the api (cached in Redis), and starts the AI pipeline. It tells the api "stream started" → `in_progress`.
+9. **Conversation.** The AI talks (section 9). Transcript lines, per-turn latency and follow-ups are posted to the api.
+10. **End.** The AI calls `end_call` (or the person hangs up). The voice-engine sends final usage (STT seconds, LLM tokens, TTS characters).
+11. **Hangup webhook.** Plivo sends duration, hangup cause and cost → `completed` (or `no_answer`, `busy`, `failed`).
+12. **Recording**: normally only if the agent has a recording disclosure line, and recording starts after that line is spoken. **Local development:** with `RECORD_CALLS_SILENTLY=true` in `.env`, every answered call (test and campaign) is recorded from the moment it is answered, without saying anything. The app refuses to start with this switch in staging/production, because real customers must be told. The worker downloads the recording from Plivo into MinIO/S3.
+12b. **Cost.** When the call ends, its cost is worked out in rupees (`apps/api/app/modules/calls/costs.py`) and shown on the call page and in the call list: Plivo's own charge (it reports US dollars with no currency, converted at `COST_USD_INR`) + speech-to-text seconds + conversation AI tokens + voice characters + call-analysis tokens, each at the vendor's list price, + a rough hosting share (`COST_INFRA_INR_MONTH` spread over `COST_INFRA_MINUTES_MONTH`). Only the Plivo line is a real bill; the rest are estimates (no GST or discounts). A 2.5-minute Telugu call costs about ₹7.8 (≈ ₹3.2/min).
+13. **Retry?** For `no_answer` / `busy`, a new attempt is scheduled if attempts remain and consent is still valid.
+14. **Safety net.** Every 60 s, `telephony.reconcile` finds calls stuck too long (for example ringing > 90 s) and asks Plivo what really happened.
+15. **Analysis** (Phase 7). When a call reaches a final status it is put in `analysis_queue` in the same database step. About 20 s later (so the last transcript lines have arrived) the worker analyses it:
+    - no answer / busy / failed / cancelled → the outcome is a **fact from the phone network**, no AI is used;
+    - answered but the person never spoke → outcome "other" **by rule**, no AI;
+    - otherwise the **AI reads the transcript** and returns outcome, intent, sentiment, satisfaction, engagement, qualification, next action, objections and a summary. Every value has a confidence and quotes; quotes that are not really in the transcript are thrown away. If the AI's answer has the wrong shape it is asked once more; rate limits are retried later (up to 3 tries).
+    - **Follow-up rules** in code (not the AI) then add tasks: callback requested → `callback`; send information → `send_information`; meeting → `book_slot`; transfer to a human → `human_callback` (never a duplicate of one the agent already made).
+    - The AI's tokens are saved as usage (`analysis_input_tokens`, `analysis_output_tokens`).
+16. **Live view** (Phase 8). Every status change of a campaign call is published on Redis channel `campaign-live:<id>` **after the database commit** (ids only, no personal data). The campaign page holds a WebSocket (`/api/v1/ws/campaigns/<id>`, opened with a 60-second single-use ticket from `POST /campaigns/<id>/live-ticket`, origin checked) and receives a fresh snapshot: queued / ringing / in progress / completed / not connected, calls on the phone now, and calls just finished. Another org's campaign is refused (close code 4403).
+17. **Callbacks** (Phase 8). A manager can schedule a callback on a follow-up. It becomes a new `queued` call on the same campaign contact, due at that time, and goes through the **campaign dispatcher** like any attempt, so the compliance gate (consent, DND, suppression, KYC) and the calling window are checked again when it is dialled. A finished campaign is reopened for it. Test calls can't be called back automatically.
+18. **Outbound events** (Phase 9). In the same database transaction as the change, vkata writes an "outbox" row for every subscribed webhook endpoint and connected integration: `call.completed` when a dialled call ends, `call.analyzed` when its analysis is stored, `followup.created` when a follow-up is made. The worker sends them within seconds (signed `X-Vkata-Signature`), retries failures for about 9 hours, and keeps a delivery log that admins can replay from. The body is built at send time, so an erased contact is never sent.
+19. **Plan limits** (Phase 9). Before a campaign dials, the dispatcher checks the org's plan: if this period's minutes are used up (or the subscription is cancelled) the calls **wait in the queue** instead of failing. The concurrent-call limit is the lower of the plan's and `ORG_DEFAULT_MAX_CONCURRENT`. Test calls are refused with a message; creating an agent or inviting a person beyond the plan's limit is refused too.
+
+### 8.2 Call status diagram
+
+```mermaid
+stateDiagram-v2
+  [*] --> queued
+  queued --> validating : dispatcher picks it
+  validating --> blocked_compliance : gate says no
+  validating --> queued : no capacity
+  validating --> initiating : gate OK
+  initiating --> ringing : Plivo accepted
+  initiating --> failed
+  ringing --> answered : person picked up
+  ringing --> no_answer
+  ringing --> busy
+  ringing --> failed
+  answered --> in_progress : voice-engine connected
+  in_progress --> completed : hangup
+  in_progress --> failed : engine error
+  queued --> cancelled
+  completed --> [*]
+```
+
+**Rules that keep it correct** (`apps/api/app/modules/calls/state.py`):
+- All status changes go through **one function**, which locks the row and writes a history row (`call_events`) in the same transaction.
+- **Final states never change** (completed, no_answer, busy, failed, cancelled, blocked_compliance).
+- Webhooks can arrive **late or out of order**; older events are stored but ignored.
+- **Never driven by the AI.** Only the dispatcher, Plivo webhooks, the voice-engine lifecycle and reconciliation can move a call.
+- A dial that might have gone through (timeout) is **never re-dialled**, so nobody gets called twice.
+
+### 8.3 Sequence diagram
+
+```mermaid
+sequenceDiagram
+  participant W as worker
+  participant P as Plivo
+  participant C as 📱 Person
+  participant A as api
+  participant V as voice-engine
+  participant AI as Sarvam + Claude
+
+  W->>P: Make call (signed callback URLs)
+  P->>C: ring ring
+  P->>A: ring webhook → ringing
+  C-->>P: answers
+  P->>A: Answer URL → answered
+  A-->>P: XML: disclosures + Stream (token)
+  P->>V: WebSocket audio + token
+  V->>A: get agent config, "stream started" → in_progress
+  loop every turn
+    C->>V: speech (via Plivo)
+    V->>AI: STT → LLM → TTS
+    AI-->>V: voice
+    V-->>C: reply (via Plivo)
+    V->>A: transcript + latency
+  end
+  V->>A: completed + usage
+  P->>A: hangup webhook → completed
+  W->>P: fetch recording → S3
+```
+
+### 8.4 Testing without a real phone
+
+- **`TELEPHONY_PROVIDER=fake`** (the default): no real calls. The result depends on the **last digit** of the number: 0–5 completed, 6 no answer, 7 busy, 8 failed, 9 rejected.
+- **Browser Voice console:** talk to your agent through the microphone, same pipeline as a phone call.
+- **Real test calls:** `TELEPHONY_PROVIDER=plivo`, `make tunnel`, add your phone under *Calls → Test numbers* (with consent tick) or `DIAL_ALLOWLIST`. Locally a real provider **only** dials approved numbers. Guide: `docs/runbooks/plivo-test-call.md`.
+
+---
+
+## 9. How the AI conversation works inside the call
+
+The voice-engine runs a **pipeline**: audio flows through steps like water through pipes.
+
+```
+Caller audio ─► VAD ─► STT ─► LLM (+ tools) ─► TTS ─► audio back to caller
+             (is someone   (Sarvam:      (Claude Haiku:     (Sarvam Bulbul:
+              speaking?)   speech→text)   decides reply)     text→speech)
+```
+
+| Step | Meaning |
+|---|---|
+| **VAD** (Silero) | Voice Activity Detection: notices when the person starts and stops talking |
+| **STT** | Speech-to-text: turns their words into text (English/Hindi/Telugu/mixed) |
+| **LLM** | Reads the system prompt (persona, goal, rules) + conversation so far and writes the reply |
+| **Tools** | The LLM can call: `retrieve_knowledge` (search the knowledge base), `book_slot` (creates a follow-up), `send_information`, `transfer_to_human`, `record_opt_out`, `end_call` |
+| **Speech preparation** | Just before the TTS, each sentence is tidied for the voice: markdown and emoji removed, numbers, money, dates and times written out the way people say them (English), ₹ and % given their Hindi/Telugu word (digits stay for Sarvam to read), phone numbers and OTPs read digit by digit, acronyms from the pronunciation dictionary. Hindi and Telugu words are never changed. Only the voice gets this version: the transcript and the AI's memory keep the original. Under 0.2 ms a sentence, no extra AI or network call |
+| **TTS** | Text-to-speech: turns the reply into a natural voice |
+
+**Conversation rules:**
+- **Sound like a person, not an IVR:** at call time the voice-engine adds natural phone-conversation rules to the agent's prompt (short replies that match the caller, one question at a time, greet once, no "umm" fillers, answer an interruption instead of restarting, reply in the caller's language and mirror Hindi/Telugu-English mixing, never invent facts).
+- **Disclosures first** (fixed text, not AI-generated, cannot be interrupted): "I am an AI assistant…", "this call is recorded…" (if configured).
+- **Barge-in:** if the person interrupts, the agent stops talking immediately.
+- **Silence:** no answer → "Are you still there?" → then a polite goodbye.
+- **Max duration:** near the limit the AI is told to wrap up.
+- **Opt-out:** "don't call me" → recorded in the suppression list, call ends.
+- **Provider failure:** fallback phrase, never more than ~3 s of dead air, then end politely.
+- **Latency measured per turn** (STT, LLM first token, TTS first byte, total). Current p50 ≈ **1.74 s** (target 1.0 s, not yet met).
+- **Privacy:** no transcript text or full phone numbers in logs.

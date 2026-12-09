@@ -1,0 +1,36 @@
+## 10. Security and multi-tenancy (keeping customers apart)
+
+**Multi-tenant** = many businesses ("organizations") share one database. The big danger is business A seeing business B's data. vkata protects against it in **layers**:
+
+1. **Login tokens.** A 15-minute access token (JWT) plus a 30-day refresh token in a secure httpOnly cookie, rotated on every use. If a stolen refresh token is reused, the whole session family is killed.
+2. **Org on every request.** The website sends `X-Org-Id`. The api checks you are really a member of that org **on every request** (so removing someone works instantly).
+3. **Roles.** owner > admin > manager > agent > viewer. Too low a role → 403.
+4. **Row Level Security (RLS) in PostgreSQL**, the strongest layer. The api connects as `app_user`, which **cannot bypass RLS**. Each transaction sets `app.current_org_id`, and the database itself hides every row from other orgs. If the code forgets a filter, the database still blocks it. If the org is missing, **no rows** are visible.
+5. **Cross-org access returns 404** (as if the thing doesn't exist).
+6. **Plivo webhooks are signature-checked** (V3 signatures).
+7. **voice-engine ↔ api** uses a service token with the org inside, plus a per-call token that expires in minutes.
+8. **Rate limits** (Redis) on login, sign-up, password reset, test chat.
+9. **Audit log** (append-only, the app cannot edit or delete it).
+10. **Passwords** hashed with Argon2id.
+11. **Secrets at rest** (Phase 9): webhook signing secrets and Google tokens are encrypted (Fernet, `ENCRYPTION_KEYS`). No stored credential is ever sent to the browser: a webhook secret is shown once, Google tokens never.
+12. **Outbound webhooks** (Phase 9) are HMAC-signed, go only to public `https://` addresses (checked again after DNS at every send, so they can't be pointed into the private network), and follow no redirects.
+
+Details: `docs/decisions/0005-auth-and-tenancy.md`.
+
+---
+
+## 11. India compliance rules (why calls get blocked)
+
+India (TRAI rules + DPDP data law) is strict about automated calls. Before **every** dial, the **compliance gate** (`apps/api/app/modules/compliance/gate.py`) runs. It is plain code (never AI) and returns **all** reasons that fail:
+
+- Organization **KYC approved**
+- **A2P declaration** confirmed and the number declared
+- Number series fits the call type (e.g. 1600/1601 series, 140 for promotional)
+- **DLT** entity ID and an approved header
+- Contact is active and **not on the do-not-call list**
+- **Promotional** calls need a DND check → currently **always blocked** (no DND lookup yet)
+- **Valid consent** for that purpose (not revoked, not expired)
+- Inside the **calling window** in the contact's time zone
+
+So if a campaign "doesn't call anyone", check *Settings → Compliance* and the contacts' consent first.
+Details: `docs/compliance.md`, `docs/decisions/0007-contacts-compliance-campaigns.md`.

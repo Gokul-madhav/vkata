@@ -1,0 +1,94 @@
+@import "tailwindcss";
+
+/* Dark mode follows data-theme="dark" when set, else the OS preference (see ThemeProvider). */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* Design tokens. Components use these semantic names only (bg-surface, text-muted, ...),
+   so a rebrand or theme change touches this file alone. */
+:root {
+  --vk-bg: #f6f7f9;
+  --vk-surface: #ffffff;
+  --vk-surface-2: #f1f3f5;
+  --vk-ink: #16181b;
+  --vk-muted: #5f666d;
+  --vk-line: #e2e5e9;
+  --vk-accent: #2557d6;
+  --vk-accent-ink: #ffffff;
+  --vk-ok: #0a7a35;
+  --vk-ok-bg: #e6f4ea;
+  --vk-bad: #c22a2a;
+  --vk-bad-bg: #fbe9e9;
+  --vk-warn: #8a5a00;
+  --vk-warn-bg: #fdf3dc;
+  /* Chart series: dataviz reference palette slots 1-2 (validated light/dark). */
+  --vk-series-1: #257de0;
+  --vk-series-2: #f47230;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --vk-bg: #111315;
+    --vk-surface: #1a1d20;
+    --vk-surface-2: #22262a;
+    --vk-ink: #eceef0;
+    --vk-muted: #9aa1a8;
+    --vk-line: #2d3237;
+    --vk-accent: #5b8cff;
+    --vk-accent-ink: #0b1020;
+    --vk-ok: #4cc777;
+    --vk-ok-bg: #143222;
+    --vk-bad: #f06464;
+    --vk-bad-bg: #3a1a1a;
+    --vk-warn: #e6b450;
+    --vk-warn-bg: #33280f;
+    --vk-series-1: #338ced;
+    --vk-series-2: #e76624;
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme="dark"] {
+  --vk-bg: #111315;
+  --vk-surface: #1a1d20;
+  --vk-surface-2: #22262a;
+  --vk-ink: #eceef0;
+  --vk-muted: #9aa1a8;
+  --vk-line: #2d3237;
+  --vk-accent: #5b8cff;
+  --vk-accent-ink: #0b1020;
+  --vk-ok: #4cc777;
+  --vk-ok-bg: #143222;
+  --vk-bad: #f06464;
+  --vk-bad-bg: #3a1a1a;
+  --vk-warn: #e6b450;
+  --vk-warn-bg: #33280f;
+  --vk-series-1: #338ced;
+  --vk-series-2: #e76624;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-bg: var(--vk-bg);
+  --color-surface: var(--vk-surface);
+  --color-surface-2: var(--vk-surface-2);
+  --color-ink: var(--vk-ink);
+  --color-muted: var(--vk-muted);
+  --color-line: var(--vk-line);
+  --color-accent: var(--vk-accent);
+  --color-accent-ink: var(--vk-accent-ink);
+  --color-ok: var(--vk-ok);
+  --color-ok-bg: var(--vk-ok-bg);
+  --color-bad: var(--vk-bad);
+  --color-bad-bg: var(--vk-bad-bg);
+  --color-warn: var(--vk-warn);
+  --color-warn-bg: var(--vk-warn-bg);
+  --color-series-1: var(--vk-series-1);
+  --color-series-2: var(--vk-series-2);
+  --font-sans:
+    system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+}
+
+body {
+  @apply bg-bg text-ink font-sans antialiased;
+}

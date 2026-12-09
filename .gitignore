@@ -1,0 +1,53 @@
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+
+# Node
+node_modules/
+dist/
+
+# Spike outputs (may contain call metadata)
+spikes/**/results/
+spikes/**/recordings/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Private keys / certificates
+*.pem
+*.key
+*.p12
+
+# Python build / test output
+*.egg-info/
+build/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# Node / Vite build output
+*.tsbuildinfo
+.vite/
+coverage/
+*.local
+
+# Logs and local temp files
+*.log
+logs/
+tmp/
+
+# Claude Code personal settings (shared settings.json stays committed)
+.claude/settings.local.json

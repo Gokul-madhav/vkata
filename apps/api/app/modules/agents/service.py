@@ -1,0 +1,435 @@
+"""Agent drafts, publishing, version restore and the text test console."""
+
+from __future__ import annotations
+
+import time
+import uuid
+from typing import Any
+
+from fastapi import Request
+from pydantic import ValidationError
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import OrgContext
+from app.common.embeddings import EmbeddingError, EmbeddingProvider
+from app.common.llm import ChatModel, ChatTurn, LLMError
+from app.core.errors import AppError
+from app.core.settings import ApiSettings
+from app.modules.agents.catalog import DEFAULT_TTS, TEST_CHAT_PROVIDERS, default_voice
+from app.modules.agents.config import AgentConfig, publish_problems
+from app.modules.agents.models import Agent, AgentVersion
+from app.modules.agents.prompt import (
+    TEMPLATE_VERSION,
+    KnowledgeSnippet,
+    build_system_prompt,
+    knowledge_block,
+)
+from app.modules.agents.schemas import (
+    AgentOut,
+    AgentSummary,
+    AgentVersionOut,
+    RetrievedChunkOut,
+    TestChatRequest,
+    TestChatResponse,
+    TestChatUsage,
+    VersionSummary,
+)
+from app.modules.audit import actions
+from app.modules.audit.service import record
+from app.modules.knowledge.service import relevant, retrieve
+
+CALL_CONNECTED = "(The call has connected.)"
+TEST_REPLY_MAX_TOKENS = 300
+
+
+def agent_not_found() -> AppError:
+    return AppError("agent_not_found", "Agent not found", 404)
+
+
+# ---------- config ----------
+
+
+def prepare_config(raw: dict[str, Any]) -> AgentConfig:
+    """Validate a config dict. Voices are filled with the default voice for any language that
+    has none, and dropped for languages that were removed, so switching languages just works."""
+    data = dict(raw)
+    langs = data.get("languages", ["en-IN"])
+    providers = data.get("providers")
+    tts = providers.get("tts") if isinstance(providers, dict) else None
+    tts_model = tts.get("model", DEFAULT_TTS[1]) if isinstance(tts, dict) else DEFAULT_TTS[1]
+    voices = data.get("voices") or {}
+    if isinstance(langs, list) and isinstance(voices, dict):
+        voices = {lang: v for lang, v in voices.items() if lang in langs}
+        for lang in langs:
+            voice = default_voice(str(tts_model), str(lang))
+            if lang not in voices and voice:
+                voices[lang] = voice
+        data["voices"] = voices
+    try:
+        return AgentConfig.model_validate(data)
+    except ValidationError as e:
+        details = [
+            {"loc": ["body", "config", *e_["loc"]], "msg": e_["msg"], "type": e_["type"]}
+            for e_ in e.errors(include_url=False, include_context=False, include_input=False)
+        ]
+        raise AppError(
+            "validation_error", "The agent configuration is invalid", 422, details
+        ) from e
+
+
+def config_of(agent: Agent) -> AgentConfig:
+    return AgentConfig.model_validate(agent.draft_config)
+
+
+# ---------- reads ----------
+
+
+async def get_agent(
+    session: AsyncSession, ctx: OrgContext, agent_id: uuid.UUID, *, lock: bool = False
+) -> Agent:
+    stmt = select(Agent).where(
+        Agent.id == agent_id,
+        Agent.organization_id == ctx.organization_id,
+        Agent.deleted_at.is_(None),
+    )
+    if lock:
+        stmt = stmt.with_for_update()
+    agent = (await session.execute(stmt)).scalar_one_or_none()
+    if agent is None:
+        raise agent_not_found()
+    return agent
+
+
+async def get_version(session: AsyncSession, agent: Agent, version_id: uuid.UUID) -> AgentVersion:
+    version = (
+        await session.execute(
+            select(AgentVersion).where(
+                AgentVersion.id == version_id,
+                AgentVersion.agent_id == agent.id,
+                AgentVersion.organization_id == agent.organization_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if version is None:
+        raise AppError("version_not_found", "Agent version not found", 404)
+    return version
+
+
+def version_summary(v: AgentVersion) -> VersionSummary:
+    return VersionSummary(
+        id=v.id,
+        version_no=v.version_no,
+        name=v.name,
+        languages=list(v.languages),
+        llm_model=v.llm_model,
+        prompt_template_version=v.prompt_template_version,
+        note=v.note,
+        published_at=v.published_at,
+        published_by=v.published_by,
+    )
+
+
+def version_out(v: AgentVersion) -> AgentVersionOut:
+    return AgentVersionOut(
+        **version_summary(v).model_dump(),
+        agent_id=v.agent_id,
+        config=AgentConfig.model_validate(v.config),
+        system_prompt=v.system_prompt,
+        stt_provider=v.stt_provider,
+        stt_model=v.stt_model,
+        llm_provider=v.llm_provider,
+        tts_provider=v.tts_provider,
+        tts_model=v.tts_model,
+    )
+
+
+def _unpublished(agent: Agent) -> bool:
+    return agent.current_version_id is None or agent.published_revision != agent.draft_revision
+
+
+def agent_summary(agent: Agent, version_no: int | None) -> AgentSummary:
+    config = config_of(agent)
+    return AgentSummary(
+        id=agent.id,
+        name=agent.name,
+        description=config.description,
+        languages=list(config.languages),
+        status="published" if agent.current_version_id else "draft",
+        has_unpublished_changes=_unpublished(agent),
+        current_version_no=version_no,
+        created_at=agent.created_at,
+        updated_at=agent.updated_at,
+    )
+
+
+async def agent_out(session: AsyncSession, agent: Agent) -> AgentOut:
+    version = (
+        await session.get(AgentVersion, agent.current_version_id)
+        if agent.current_version_id
+        else None
+    )
+    config = config_of(agent)
+    return AgentOut(
+        **agent_summary(agent, version.version_no if version else None).model_dump(),
+        config=config,
+        draft_revision=agent.draft_revision,
+        current_version=version_summary(version) if version else None,
+        publish_problems=publish_problems(agent.name, config),
+    )
+
+
+# ---------- writes ----------
+
+
+async def create_agent(
+    session: AsyncSession, ctx: OrgContext, name: str, config: AgentConfig, request: Request
+) -> Agent:
+    config = prepare_config(config.model_dump())
+    agent = Agent(
+        organization_id=ctx.organization_id,
+        name=name,
+        draft_config=config.model_dump(mode="json"),
+        draft_revision=1,
+        created_by=ctx.user.id,
+    )
+    session.add(agent)
+    await session.flush()
+    record(
+        session,
+        action=actions.AGENT_CREATED,
+        entity_type="agent",
+        entity_id=agent.id,
+        organization_id=ctx.organization_id,
+        actor_user_id=ctx.user.id,
+        after={"name": name},
+        request=request,
+    )
+    return agent
+
+
+async def update_draft(
+    session: AsyncSession,
+    ctx: OrgContext,
+    agent: Agent,
+    *,
+    name: str | None,
+    config_patch: dict[str, Any] | None,
+    expected_revision: int | None,
+    request: Request,
+) -> Agent:
+    if expected_revision is not None and expected_revision != agent.draft_revision:
+        raise AppError(
+            "draft_conflict",
+            "Someone else changed this agent. Reload to see their changes.",
+            409,
+            {"current_revision": agent.draft_revision},
+        )
+    changed: list[str] = []
+    if config_patch:
+        merged = {**agent.draft_config, **config_patch}
+        config = prepare_config(merged)
+        new = config.model_dump(mode="json")
+        changed = sorted(k for k in new if new[k] != agent.draft_config.get(k))
+        agent.draft_config = new
+    if name is not None and name != agent.name:
+        agent.name = name
+        changed.append("name")
+    if changed:
+        agent.draft_revision += 1
+        record(
+            session,
+            action=actions.AGENT_UPDATED,
+            entity_type="agent",
+            entity_id=agent.id,
+            organization_id=ctx.organization_id,
+            actor_user_id=ctx.user.id,
+            after={"fields": changed, "revision": agent.draft_revision},
+            request=request,
+        )
+    return agent
+
+
+async def publish(
+    session: AsyncSession, ctx: OrgContext, agent: Agent, note: str | None, request: Request
+) -> AgentVersion:
+    """Snapshot the draft into a new immutable version. The agent row is locked by the caller,
+    so two concurrent publishes get consecutive version numbers (and the unique index backs it)."""
+    config = config_of(agent)
+    problems = publish_problems(agent.name, config)
+    if problems:
+        raise AppError("agent_incomplete", "The agent isn't ready to publish", 422, problems)
+    if not _unpublished(agent):
+        raise AppError("no_changes", "Nothing has changed since the last published version", 409)
+    last = (
+        await session.execute(
+            select(func.max(AgentVersion.version_no)).where(AgentVersion.agent_id == agent.id)
+        )
+    ).scalar_one()
+    p = config.providers
+    version = AgentVersion(
+        organization_id=agent.organization_id,
+        agent_id=agent.id,
+        version_no=(last or 0) + 1,
+        name=agent.name,
+        config=config.model_dump(mode="json"),
+        system_prompt=build_system_prompt(agent.name, config),
+        prompt_template_version=TEMPLATE_VERSION,
+        languages=list(config.languages),
+        stt_provider=p.stt.provider,
+        stt_model=p.stt.model,
+        llm_provider=p.llm.provider,
+        llm_model=p.llm.model,
+        tts_provider=p.tts.provider,
+        tts_model=p.tts.model,
+        note=note or None,
+        published_by=ctx.user.id,
+    )
+    session.add(version)
+    await session.flush()
+    agent.current_version_id = version.id
+    agent.published_revision = agent.draft_revision
+    record(
+        session,
+        action=actions.AGENT_PUBLISHED,
+        entity_type="agent",
+        entity_id=agent.id,
+        organization_id=ctx.organization_id,
+        actor_user_id=ctx.user.id,
+        after={"version_no": version.version_no, "version_id": version.id},
+        request=request,
+    )
+    return version
+
+
+async def restore_version(
+    session: AsyncSession, ctx: OrgContext, agent: Agent, version: AgentVersion, request: Request
+) -> Agent:
+    """Copy a published version back into the draft (the version itself is untouched)."""
+    agent.draft_config = dict(version.config)
+    agent.name = version.name
+    agent.draft_revision += 1
+    record(
+        session,
+        action=actions.AGENT_RESTORED,
+        entity_type="agent",
+        entity_id=agent.id,
+        organization_id=ctx.organization_id,
+        actor_user_id=ctx.user.id,
+        after={"version_no": version.version_no, "revision": agent.draft_revision},
+        request=request,
+    )
+    return agent
+
+
+# ---------- test console ----------
+
+
+def _turns(greeting: str, messages: list[ChatTurn]) -> list[ChatTurn]:
+    """The conversation as the model sees it on a call: the call connects, the agent greets,
+    then the console's messages. Consecutive turns of one role are merged."""
+    turns = [ChatTurn("user", CALL_CONNECTED)]
+    if greeting:
+        turns.append(ChatTurn("assistant", greeting))
+    for m in messages:
+        if turns[-1].role == m.role:
+            turns[-1] = ChatTurn(m.role, f"{turns[-1].content}\n{m.content}")
+        else:
+            turns.append(m)
+    return turns
+
+
+async def test_chat(
+    session: AsyncSession,
+    ctx: OrgContext,
+    agent: Agent,
+    body: TestChatRequest,
+    *,
+    embedder: EmbeddingProvider,
+    chat: ChatModel,
+    settings: ApiSettings,
+) -> TestChatResponse:
+    if body.messages[-1].role != "user":
+        raise AppError("last_message_not_user", "The last message must be from the caller", 422)
+    if body.version_id is not None:
+        version = await get_version(session, agent, body.version_id)
+        config = AgentConfig.model_validate(version.config)
+        system, template, version_no = (
+            version.system_prompt,
+            version.prompt_template_version,
+            version.version_no,
+        )
+    else:
+        config = config_of(agent)
+        system, template, version_no = (
+            build_system_prompt(agent.name, config),
+            TEMPLATE_VERSION,
+            None,
+        )
+    llm = config.providers.llm
+    if llm.provider not in TEST_CHAT_PROVIDERS:
+        raise AppError(
+            "provider_not_supported",
+            f"The text console can't run {llm.provider} models yet. Switch the agent's LLM to "
+            "Claude or a GPT model to test it here; other models are tested in the voice console.",
+            422,
+        )
+
+    query = body.messages[-1].content
+    retrieval_error: str | None = None
+    try:
+        found = await retrieve(
+            session,
+            embedder,
+            organization_id=ctx.organization_id,
+            agent_id=agent.id,
+            query=query,
+            k=settings.knowledge_top_k,
+        )
+    except EmbeddingError as e:
+        found, retrieval_error = [], str(e)
+    used = relevant(found, settings.knowledge_min_score)
+    used_ids = {c.chunk_id for c in used}
+
+    turns = _turns(config.greeting, [ChatTurn(m.role, m.content) for m in body.messages])
+    block = knowledge_block([KnowledgeSnippet(c.document_title, c.content) for c in used])
+    if block:
+        turns[-1] = ChatTurn("user", f"{block}\n\n{turns[-1].content}")
+
+    started = time.perf_counter()
+    try:
+        reply = await chat.reply(
+            model=llm.model, system=system, turns=turns, max_tokens=TEST_REPLY_MAX_TOKENS
+        )
+    except LLMError as e:
+        raise AppError("llm_error", str(e), 503 if e.retryable else 502) from e
+    latency_ms = round((time.perf_counter() - started) * 1000)
+    text = reply.text
+    if reply.stop_reason == "refusal" and not text:
+        text = "(The model declined to answer this message.)"
+    return TestChatResponse(
+        reply=text,
+        stop_reason=reply.stop_reason,
+        model=reply.model,
+        prompt_template_version=template,
+        version_no=version_no,
+        retrieved=[
+            RetrievedChunkOut(
+                chunk_id=c.chunk_id,
+                document_id=c.document_id,
+                document_title=c.document_title,
+                seq=c.seq,
+                content=c.content,
+                score=c.score,
+                used=c.chunk_id in used_ids,
+            )
+            for c in found
+        ],
+        retrieval_error=retrieval_error,
+        usage=TestChatUsage(
+            input_tokens=reply.input_tokens,
+            output_tokens=reply.output_tokens,
+            cache_read_tokens=reply.cache_read_tokens,
+        ),
+        latency_ms=latency_ms,
+    )

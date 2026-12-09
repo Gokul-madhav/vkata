@@ -1,0 +1,90 @@
+import { lazy, Suspense, type ComponentType } from "react";
+import { createBrowserRouter, Outlet } from "react-router";
+
+import { LoadingBlock } from "../components/kit";
+
+import { AuthProvider } from "../auth/AuthProvider";
+import { AnonymousOnly, RequireAuth, RequireOrg } from "../auth/guards";
+import { KitPage } from "../pages/KitPage";
+import { NotFoundPage } from "../pages/NotFoundPage";
+import { OverviewPage } from "../pages/OverviewPage";
+import { Shell } from "./Shell";
+
+/** Each screen is its own chunk, loaded on first visit. */
+function page<K extends string>(load: () => Promise<{ [P in K]: ComponentType }>, name: K) {
+  const C = lazy(async (): Promise<{ default: ComponentType }> => ({ default: (await load())[name] }));
+  return (
+    <Suspense fallback={<LoadingBlock rows={5} />}>
+      <C />
+    </Suspense>
+  );
+}
+
+export const routes = [
+  {
+    element: (
+      <AuthProvider>
+        <Outlet />
+      </AuthProvider>
+    ),
+    children: [
+      {
+        element: <AnonymousOnly />,
+        children: [
+          { path: "login", element: page(() => import("../pages/auth/AuthPages"), "LoginPage") },
+          { path: "register", element: page(() => import("../pages/auth/AuthPages"), "RegisterPage") },
+          { path: "forgot-password", element: page(() => import("../pages/auth/AuthPages"), "ForgotPasswordPage") },
+        ],
+      },
+      { path: "reset-password", element: page(() => import("../pages/auth/AuthPages"), "ResetPasswordPage") },
+      { path: "verify-email", element: page(() => import("../pages/auth/AuthPages"), "VerifyEmailPage") },
+      { path: "invite", element: page(() => import("../pages/auth/AuthPages"), "AcceptInvitePage") },
+      {
+        element: <RequireAuth />,
+        children: [
+          { path: "onboarding", element: page(() => import("../pages/auth/AuthPages"), "OnboardingPage") },
+          {
+            element: <RequireOrg />,
+            children: [
+              {
+                path: "/",
+                element: <Shell />,
+                children: [
+                  { index: true, element: <OverviewPage /> },
+                  { path: "kit", element: <KitPage /> },
+                  { path: "calls", element: page(() => import("../pages/calls/CallsPage"), "CallsPage") },
+                  { path: "calls/:callId", element: page(() => import("../pages/calls/CallPage"), "CallPage") },
+                  { path: "agents", element: page(() => import("../pages/agents/AgentsPage"), "AgentsPage") },
+                  { path: "agents/build", element: page(() => import("../pages/agents/BuildAgentPage"), "BuildAgentPage") },
+                  { path: "agents/new", element: page(() => import("../pages/agents/AgentsPage"), "AgentWizardPage") },
+                  { path: "agents/:agentId", element: page(() => import("../pages/agents/AgentPage"), "AgentPage") },
+                  { path: "agents/:agentId/test", element: page(() => import("../pages/agents/AgentTestPage"), "AgentTestPage") },
+                  { path: "knowledge", element: page(() => import("../pages/agents/KnowledgePage"), "KnowledgePage") },
+                  { path: "contacts", element: page(() => import("../pages/contacts/ContactsPage"), "ContactsPage") },
+                  { path: "contacts/import", element: page(() => import("../pages/contacts/ImportPage"), "ImportPage") },
+                  { path: "contacts/:contactId", element: page(() => import("../pages/contacts/ContactPage"), "ContactPage") },
+                  { path: "campaigns", element: page(() => import("../pages/campaigns/CampaignsPage"), "CampaignsPage") },
+                  { path: "campaigns/new", element: page(() => import("../pages/campaigns/CampaignsPage"), "CampaignFormPage") },
+                  { path: "campaigns/:campaignId", element: page(() => import("../pages/campaigns/CampaignPage"), "CampaignPage") },
+                  { path: "campaigns/:campaignId/edit", element: page(() => import("../pages/campaigns/CampaignsPage"), "CampaignFormPage") },
+                  { path: "followups", element: page(() => import("../pages/followups/FollowUpsPage"), "FollowUpsPage") },
+                  { path: "analytics", element: page(() => import("../pages/analytics/AnalyticsPage"), "AnalyticsPage") },
+                  { path: "integrations", element: page(() => import("../pages/settings/IntegrationsPage"), "IntegrationsPage") },
+                  { path: "billing", element: page(() => import("../pages/settings/BillingPage"), "BillingPage") },
+                  { path: "settings/team", element: page(() => import("../pages/settings/TeamPage"), "TeamPage") },
+                  { path: "settings/org", element: page(() => import("../pages/settings/OrgSettingsPage"), "OrgSettingsPage") },
+                  { path: "settings/compliance", element: page(() => import("../pages/settings/CompliancePage"), "CompliancePage") },
+                  { path: "status", element: page(() => import("../pages/StatusPages"), "StatusPage") },
+                  { path: "phases", element: page(() => import("../pages/StatusPages"), "PhasesPage") },
+                  { path: "*", element: <NotFoundPage /> },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+];
+
+export const router = createBrowserRouter(routes);

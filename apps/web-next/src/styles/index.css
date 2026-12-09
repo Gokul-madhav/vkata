@@ -1,0 +1,151 @@
+@import "tailwindcss";
+
+/* Dark mode follows data-theme="dark" when set, else the OS preference (see ThemeProvider). */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* Design tokens: brand direction A "Ink & Peacock" (docs/ui/brand.md).
+   Components use only the semantic names below (bg-surface, text-muted, bg-ok-bg, ...),
+   so a theme change touches this file alone.
+   Status colours (ok / warn / bad / neutral / hot) are fixed meanings and are never used for
+   decoration; the accent is never used for status. Every status also shows an icon and a word. */
+:root {
+  --vk-bg: #faf7f2;
+  --vk-surface: #ffffff;
+  --vk-surface-2: #f3eee5;
+  --vk-ink: #1f1b16;
+  --vk-muted: #6b6257;
+  --vk-line: #e6dfd3;
+  --vk-accent: #0f6e6e;
+  --vk-accent-ink: #ffffff;
+  --vk-accent-soft: #e2f0ef;
+  --vk-hot: #8a5d00; /* turmeric, darkened for text contrast */
+  --vk-hot-bg: #fbf1d6;
+  --vk-hot-dot: #c98a00;
+  --vk-ok: #1e7b3a;
+  --vk-ok-bg: #e5f3e8;
+  --vk-warn: #8a5a00;
+  --vk-warn-bg: #fbf0d9;
+  --vk-bad: #b42318;
+  --vk-bad-bg: #fbe8e6;
+  --vk-neutral: #55606b;
+  --vk-neutral-bg: #eceff2;
+  --vk-series-1: #0f6e6e;
+  --vk-series-2: #c98a00;
+  --vk-shadow: 0 1px 2px rgb(31 27 22 / 0.06), 0 1px 1px rgb(31 27 22 / 0.04);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --vk-bg: #15130f;
+    --vk-surface: #1e1b17;
+    --vk-surface-2: #27231e;
+    --vk-ink: #efe9df;
+    --vk-muted: #a99f92;
+    --vk-line: #36312a;
+    --vk-accent: #4fc1b8;
+    --vk-accent-ink: #0b1b1a;
+    --vk-accent-soft: #163331;
+    --vk-hot: #e8b53c;
+    --vk-hot-bg: #3a2e10;
+    --vk-hot-dot: #e8b53c;
+    --vk-ok: #5cc982;
+    --vk-ok-bg: #16301f;
+    --vk-warn: #e6b450;
+    --vk-warn-bg: #33280f;
+    --vk-bad: #f2766b;
+    --vk-bad-bg: #3a1a17;
+    --vk-neutral: #a7b0b9;
+    --vk-neutral-bg: #262b30;
+    --vk-series-1: #4fc1b8;
+    --vk-series-2: #e8b53c;
+    --vk-shadow: none;
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme="dark"] {
+  --vk-bg: #15130f;
+  --vk-surface: #1e1b17;
+  --vk-surface-2: #27231e;
+  --vk-ink: #efe9df;
+  --vk-muted: #a99f92;
+  --vk-line: #36312a;
+  --vk-accent: #4fc1b8;
+  --vk-accent-ink: #0b1b1a;
+  --vk-accent-soft: #163331;
+  --vk-hot: #e8b53c;
+  --vk-hot-bg: #3a2e10;
+  --vk-hot-dot: #e8b53c;
+  --vk-ok: #5cc982;
+  --vk-ok-bg: #16301f;
+  --vk-warn: #e6b450;
+  --vk-warn-bg: #33280f;
+  --vk-bad: #f2766b;
+  --vk-bad-bg: #3a1a17;
+  --vk-neutral: #a7b0b9;
+  --vk-neutral-bg: #262b30;
+  --vk-series-1: #4fc1b8;
+  --vk-series-2: #e8b53c;
+  --vk-shadow: none;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-bg: var(--vk-bg);
+  --color-surface: var(--vk-surface);
+  --color-surface-2: var(--vk-surface-2);
+  --color-ink: var(--vk-ink);
+  --color-muted: var(--vk-muted);
+  --color-line: var(--vk-line);
+  --color-accent: var(--vk-accent);
+  --color-accent-ink: var(--vk-accent-ink);
+  --color-accent-soft: var(--vk-accent-soft);
+  --color-hot: var(--vk-hot);
+  --color-hot-bg: var(--vk-hot-bg);
+  --color-hot-dot: var(--vk-hot-dot);
+  --color-ok: var(--vk-ok);
+  --color-ok-bg: var(--vk-ok-bg);
+  --color-warn: var(--vk-warn);
+  --color-warn-bg: var(--vk-warn-bg);
+  --color-bad: var(--vk-bad);
+  --color-bad-bg: var(--vk-bad-bg);
+  --color-neutral: var(--vk-neutral);
+  --color-neutral-bg: var(--vk-neutral-bg);
+  --color-series-1: var(--vk-series-1);
+  --color-series-2: var(--vk-series-2);
+  --shadow-card: var(--vk-shadow);
+  --radius-card: 10px;
+  --radius-control: 8px;
+  --font-display: "Fraunces Variable", "Noto Serif", Georgia, serif;
+  --font-sans: "Noto Sans", "Noto Sans Telugu", "Noto Sans Devanagari", system-ui, sans-serif;
+  --ease-calm: cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+
+html {
+  background: var(--vk-bg);
+  color: var(--vk-ink);
+  font-family: var(--font-sans);
+  font-feature-settings: "tnum" 1; /* tabular figures: numbers line up in tables */
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Telugu and Devanagari need a taller line to keep vowel signs from clipping. */
+html:lang(te),
+html:lang(hi) {
+  line-height: 1.65;
+}
+
+:focus-visible {
+  outline: 2px solid var(--vk-accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

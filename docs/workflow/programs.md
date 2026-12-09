@@ -1,0 +1,188 @@
+## 4. The 5 programs, one by one
+
+All of them run as Docker containers (see `docker-compose.yml`).
+
+### 4.1 `web`: the website (`apps/web`)
+
+- **Tech:** React + Vite + TypeScript + Tailwind CSS. TanStack Query for loading data.
+- **What it does:** every screen the business user sees: sign up/login, AI agents, knowledge base, contacts, campaigns, calls, compliance settings, team, status page.
+- **How it talks to the backend:** only through the api's REST endpoints (`apps/web/src/api/*.ts`).
+- **Locally:** built to static files and served by nginx on **http://localhost:5173**.
+- **How the screens are laid out (same on every page):**
+  - **Left menu** with icons, in groups: *Home, Analytics* · *Build* (AI agents, Knowledge base) · *Calling* (Contacts, Campaigns, Calls, Follow-ups) · *Settings* (Team, Organization, Compliance, Integrations, Billing & usage) · *Project* (Test by phase, System status). The organization switcher is at the top; theme (System/Light/Dark) and sign-out are at the bottom. On a phone the menu slides in from the **Menu** button.
+  - **Page header**: back link, title, status badges, a one-line description, and the page's main buttons on the right.
+  - **Panels**: every block is a card with a title row (and its buttons) on top. Lists are tables inside a panel with the filters above and the Previous/Next buttons below.
+  - **Detail pages use two columns**: the main work on the left, facts on the right. Call page: recording, transcript, AI analysis, cost and latency on the left; details, status history, follow-ups, webhooks and usage on the right. Campaign page: progress and live calls on the left, settings on the right. Contact page: consent and timeline on the left, details and "stop calling or remove" on the right.
+  - Dates are shown short ("3 Dec, 5:55 pm"; the year only when it is not this year).
+  - The shared building blocks live in `apps/web/src/components/ui/` (`Page.tsx`: PageHeader, Panel, EmptyState, DetailList; `Button.tsx`: Button, LinkButton; `Icon.tsx`: built-in icons; `styles.ts`: button and table styles).
+- **Key screens** (`apps/web/src/pages/`):
+
+| Folder | Screens |
+|---|---|
+| `auth/` | Login, Register, Verify email, Forgot/Reset password, Accept invite |
+| `agents/` | Agent list, 6-step creation wizard, Agent page (tabs), Test console, Voice console |
+| `knowledge/` | Upload documents, FAQs, search |
+| `contacts/` | Contact list, contact page, CSV/Excel import |
+| `campaigns/` | Campaign list, create form, live campaign page |
+| `calls/` | Call history with **search, filters, sort and pages**, test call form (one row) with test numbers folded under it, call details (contact, campaign, agent, **AI call analysis with corrections**, transcript **synced to the recording**, latency, webhooks) |
+| `analytics/` | Analytics: filters, KPI tiles, calls over time, outcome/intent/sentiment/satisfaction bars, campaign and agent tables |
+| `followups/` | Follow-ups: open/overdue/mine filters, assign, priority, due date, notes, schedule a callback |
+| `billing/` | Billing & usage: plan, limit meters, "calls paused by your plan" notice, usage per metric, minutes per day, switch plan (owner) |
+| `integrations/` | Integrations (admin): Google Sheets connect/disconnect, webhook endpoints (secret shown once, test event, new secret), delivery log with replay |
+| `settings/` | Organization, Team (invite members), Compliance (KYC, DLT, numbers) |
+| other | Home (**overview dashboard**: last 30 days), Onboarding, Status, Phases ("test by phase") |
+
+### 4.1b `web-next`: the new website (`apps/web-next`, Phase 11)
+
+- **What it is:** the new Vakta website, rebuilt on a component kit in the chosen brand (direction A "Ink & Peacock": warm paper, peacock teal, serif headings; `docs/ui/brand.md`). It uses the **same api** as the old website; nothing in the backend is duplicated.
+- **Locally:** **http://localhost:5174** (built, nginx). For hot reload while developing: `make web-next-dev` → http://localhost:5175.
+- **Languages:** English, Telugu and Hindi from day one (switch in the top bar; `src/i18n/locales/*.json`). Telugu and Hindi need a native speaker's review.
+- **Layout:** left menu in four groups, *Agents* (Your agents, Knowledge) · *Results* (Overview, Calls, Follow-ups, Analytics) · *Calling* (Campaigns, Contacts) · *Workspace* (Integrations, Billing & usage, Team, Organization, Compliance, Component kit). Organization switcher on top, minutes-used card at the bottom, the menu can be collapsed. Top bar: search / **Ctrl+K (⌘K) command palette** (jump to any page or run an action), language, theme, help, "Use old app", sign out.
+- **Status colours have fixed meanings everywhere:** green = ok, amber = needs attention, red = blocked/failed, grey = neutral, turmeric = hot/live. A status always shows an icon and a word too.
+- **What works today (every screen of the old website, on real data):** sign in, sign up, forgot/reset password, verify email, accept invite, create organization; **Overview**; **Calls** (filters kept in the address bar, saved views, sortable table with column chooser and CSV export, call opens in a side drawer or full page with recording + waveform, synced transcript, analysis with corrections, cost, latency, history); **Agents** (4-step new-agent wizard, editor with tabs, publish + versions, text and voice test console); **Knowledge**; **Contacts** (list, contact page with consent and timeline, CSV/Excel import); **Campaigns** (4-step wizard, readiness check, launch/pause/stop, live calls panel); **Follow-ups** (list with quick chips, or a board by status); **Analytics**; **Integrations**; **Billing & usage**; **Team**; **Organization**; **Compliance**; **System status**; **Test by phase**; **Component kit**. The old website on :5173 still runs and is reachable from "Use old app" until Phase 15 makes web-next the only website.
+- **Agent builder (home page):** managers see a box at the top of Overview: describe the agent in a sentence (type or speak), pick the call language and "natural spoken", or start from a template. Then 5 quick questions (business, next step, details to collect, how to answer the main objection, what never to say), each skippable, then the agent is written and opened as a **draft** on its new **Call flow** tab. Nothing calls anyone until you publish and start a campaign. "Instant leads" and "Incoming calls" are shown as coming later.
+- **Edit with AI:** on every agent page, a chat panel. You ask for a change in plain words; it shows each changed field before → after; **Apply** saves it as the draft (same checks as a manual save), **Undo** puts it back. Mic dictation uses the browser's speech recognition where available.
+- **Pages load on demand:** each screen is its own small file the browser fetches the first time you open it (`src/app/router.tsx`).
+- **Building blocks:** `apps/web-next/src/components/kit/` (Button, inputs, Switch, SegmentedControl, StatusPill, Card, StatTile, Tabs, Dialog, Drawer, Toast, Tooltip, loading/empty/error states, PageHeader, CommandPalette, Wordmark, Notice, DataTable, FilterBar + DateRangePicker + SearchBox, SavedViews, DropdownMenu, AudioPlayer, TranscriptView, ChartCard + BarList + TrendChart, Timeline, Stepper, ChipInput, Combobox, Kanban). Design tokens: `apps/web-next/src/styles/index.css`.
+- **Translations:** a test (`src/i18n/keys.test.ts`) fails if any screen uses a text key with no English text. Menus, common words, statuses and page titles are in Telugu and Hindi; longer help text on the new screens still falls back to English.
+
+### 4.2 `api`: the main brain (`apps/api`)
+
+- **Tech:** Python, FastAPI, Pydantic v2, SQLAlchemy 2 (async), Alembic migrations.
+- **Port:** http://localhost:8000 (docs at `/api/v1/docs`).
+- **What it does:** all business logic, all database writes, receives Plivo webhooks, answers the voice-engine.
+- **Three doors into the api:**
+
+| Door | Who uses it | Prefix | File |
+|---|---|---|---|
+| Public REST | The website | `/api/v1/...` | `app/api/v1/router.py` |
+| Webhooks | Plivo (signed requests) | `/api/v1/telephony/...` | `app/modules/telephony/router.py` |
+| Internal | voice-engine only (service token, hidden from public docs) | `/internal/v1/...` | `app/api/internal.py`, `internal_calls.py` |
+| Ops | Health checks | `/health`, `/ready` | `app/api/ops.py` |
+
+- **Modules** (`apps/api/app/modules/`): each is a mini-app with `router.py` (URLs), `schemas.py` (request/response shapes), `service.py` (logic), `models.py` (database tables):
+
+| Module | What it handles |
+|---|---|
+| `auth` | Sign up, login, tokens, email verify, password reset |
+| `organizations` | The business (tenant) and its settings |
+| `members` | Team members and roles (owner, admin, manager, agent, viewer) |
+| `audit` | Append-only log of who did what |
+| `agents` | AI agents, drafts, publishing immutable versions, prompt building, test chat, voice test. An agent can now have a **call flow** (steps in order, each with "move on when") and **details to collect** (typed fields); both go into the system prompt (template `agent-prompt/v3`) |
+| `agent_builder` | **Build an agent from a few words** and **change it by chat**. `POST /agent-builder/questions` (options for 5 quick questions), `POST /agent-builder/build` (writes the whole agent and saves it as a draft), `POST /agents/{id}/assistant` (turns a request like "never offer discounts" into a proposed change; nothing is saved until you press Apply, which uses the normal draft update). One Claude call each, structured JSON output, model `AGENT_BUILDER_MODEL` (empty = `ANALYSIS_MODEL`), rate-limited per user |
+| `knowledge` | Document upload, text extraction, chunking, embeddings, search |
+| `contacts` | Contacts, tags, imports, consent |
+| `compliance` | KYC, A2P, DLT, numbers, consent, DND, the **compliance gate** |
+| `campaigns` | Campaigns, preflight checks, the **dispatcher** (who to call next), the **live campaign WebSocket** (Phase 8) |
+| `calls` | Call records, the **call state machine**, test calls |
+| `telephony` | Plivo provider, fake provider, webhooks, signatures, recordings, reconciliation |
+| `conversations` | Transcript segments, turn metrics, follow-ups from the voice-engine |
+| `analytics` | **Dashboard numbers** (Phase 8): totals, answer rate, minutes, outcome/intent/sentiment/satisfaction, campaign and agent tables, trends, latency p50/p95, cost per call; the shared call filters |
+| `followups` | **Follow-up work** (Phase 8): list, assign, due date, priority, notes, schedule a callback |
+| `billing` | **Plans, limits and usage** (Phase 9): the plan each org is on, minutes/concurrency/agents/seats limits, daily usage totals, the billing-provider interface (today: "manual") |
+| `integrations` | **Outbound events** (Phase 9): signed webhooks with retries, delivery log and replay; the Google Sheets connector |
+| `analysis` | **Call intelligence** (Phase 7): after a call ends, an AI model reads the transcript and fills in outcome, buying intent, sentiment, satisfaction, objections and a summary, each with quotes as evidence; people can correct any field; follow-up rules |
+
+- **Shared helpers** (`app/common/`): email (console only for now), embeddings, LLM client, rate limiting, S3 storage, idempotency, phone number parsing, task enqueueing.
+- **Core** (`app/core/`): settings, security (passwords, JWT), error format.
+- **Database** (`app/database/`): models registry, session, **tenant context for RLS** (see section 10).
+
+### 4.3 `worker` + `beat`: background jobs (`apps/worker`)
+
+- **Tech:** Celery with Redis as the queue.
+- **worker** = the employee who does jobs. **beat** = the alarm clock that creates jobs on a timer. There is **exactly one beat**.
+- **Jobs** (`worker/tasks/`):
+
+| Task file | Jobs | Triggered by |
+|---|---|---|
+| `campaigns.py` | `campaigns.dispatch`: pick due calls, run the compliance gate, dial | beat, **every 2 s** |
+| `telephony.py` | `process_webhook`, `start_recording`, `fetch_recording`, `purge_recordings` | api after a webhook |
+| `telephony.py` | `telephony.reconcile`: fix stuck calls by asking Plivo the truth | beat, **every 60 s** |
+| `analysis.py` | `analysis.sweep`: find ended calls waiting in `analysis_queue` and send each to `analysis.analyse_call` (the AI reads the transcript) | beat, **every 10 s** |
+| `deliveries.py` | `deliveries.sweep`: pick due webhook/Sheets deliveries from `delivery_queue` and send each with `deliveries.deliver` (signed; retried with backoff) | beat, **every 5 s** |
+| `usage.py` | `usage.aggregate`: rebuild yesterday's and today's usage totals (`usage_daily`) for every org from calls and usage records | beat, **every 10 min** |
+| `knowledge.py` | `knowledge.process_document`: extract text → chunk → embed → store | api after an upload |
+| `contacts.py` | Import a CSV/Excel file of contacts | api after an upload |
+| `ping.py` | `worker.ping`: heartbeat to prove the queue works | beat |
+
+The worker reuses the api's code (models, services), so the logic is written once.
+
+### 4.4 `voice-engine`: the live AI voice (`apps/voice-engine`)
+
+- **Tech:** Python, FastAPI + **Pipecat** (a framework for real-time voice AI).
+- **Port:** http://localhost:8001.
+- **What it does:** **one AI conversation per answered call.** It receives the caller's audio from Plivo over a WebSocket, turns speech into text, asks the LLM what to say, turns the answer into speech, and streams it back.
+- **Rule:** it **never touches the database**. It gets the agent's config and saves transcripts only through the api's `/internal/v1` endpoints (`api_client.py`).
+- **Stateless between calls:** after a call ends, nothing is kept in memory.
+- **Key files:**
+
+| File | Job |
+|---|---|
+| `main.py` | App start, health/ready, WebSocket routes (`/ws/plivo`, browser test) |
+| `plivo_stream.py` | Reads Plivo's "start" message, checks the per-call token |
+| `conversation/session.py` | Builds and runs the Pipecat pipeline for one call |
+| `conversation/providers.py`, `backends.py` | Creates STT / LLM / TTS services from config |
+| `conversation/agent.py`, `control.py` | Disclosures, silence watchdog, max duration, ending the call |
+| `conversation/tools.py` | Tools the AI can use (knowledge lookup, book slot, end call…) |
+| `conversation/reporting.py` | Sends transcript, latency and usage to the api |
+| `conversation/voice_language.py`, `phrases.py` | Language handling and fixed phrases |
+| `speech/` | **Speech preparation**: makes each reply ready for the voice (₹5000 → "five thousand rupees", 10:30 AM → "ten thirty AM", acronyms, pronunciation dictionary). Only the voice hears the changed text; the transcript keeps the original |
+| `sessions/registry.py` | Counts live calls, supports graceful shutdown (draining) |
+| `web_serializer.py` | Lets the browser "Voice console" talk to the agent without a phone |
+
+### 4.5 `migrate` and `minio-init`: one-time helpers
+
+- `migrate` runs `alembic upgrade head` (creates/updates tables) **before** the api starts.
+- `minio-init` creates the private storage bucket.
+
+### 4.6 `packages/shared-schemas`
+
+Small shared Python library used by all backend services: base settings, JSON logging, health check format, Sentry setup.
+
+---
+
+## 5. The supporting tools (database, Redis, storage)
+
+| Tool | Local version | Production (Phase 10, AWS) | Used for |
+|---|---|---|---|
+| **PostgreSQL 17 + pgvector** | Docker container | AWS RDS | **All data** (source of truth) + knowledge embeddings (vector search) |
+| **Redis 7** | Docker container | AWS ElastiCache | Celery job queue, cache (agent configs), rate limits, locks, concurrency counters |
+| **MinIO** | Docker container (S3-compatible) | AWS S3 | Uploaded documents, contact import files, call recordings |
+| `.env` file | local | AWS Secrets Manager | Passwords and API keys |
+
+Switching from local to AWS is **only a configuration change** (URLs and keys), not code changes.
+
+**Database tables** (created by migrations in `apps/api/migrations/versions/`):
+
+| Migration | Adds |
+|---|---|
+| 0001 initial | Empty baseline + `pgcrypto` and `vector` extensions |
+| 0002 auth_tenancy | users, organizations, organization_members, invitations, refresh_tokens, audit_logs, the `app_user` role, RLS |
+| 0003 agents_knowledge | agents, agent_versions (immutable), knowledge_documents, knowledge_chunks (vectors) |
+| 0004 contacts_compliance_campaigns | org_compliance_profiles, phone_numbers, contact_imports, contacts, contact_tags, contact_consent_records, campaigns, campaign_contacts, calls, call_events, suppression_list, dispatch_registry, call_slots, idempotency_keys |
+| 0005 telephony | call_webhook_events, recordings, billing/hangup fields on calls |
+| 0006 voice_engine | call_transcript_segments, call_turn_metrics, usage_records, followup_tasks |
+| 0007 test_numbers | approved test phone numbers (with consent) |
+| 0010 usage_billing_integrations | `plans` (trial/starter/growth), `subscriptions` (every org starts on Trial), `usage_daily`, `webhook_endpoints`, `integrations`, `outbound_deliveries` (the delivery log), `delivery_queue` (global, ids only) |
+| 0009 dashboard | follow-up work fields (assigned_to, due_at, priority, notes, callback_at, callback_call_id), call-history indexes |
+| 0008 call_intelligence | call_analytics (one AI analysis per call), call_analytics_corrections (append-only human fixes), analysis_queue (global, ids only, like dispatch_registry), follow-up kind `callback` |
+
+Full table details: `docs/data-model.md`.
+
+---
+
+## 6. Outside companies we use
+
+| Service | What for | Key in `.env` |
+|---|---|---|
+| **Plivo** | Making real phone calls in India, live audio streaming, recordings | `PLIVO_AUTH_ID`, `PLIVO_AUTH_TOKEN` |
+| **Sarvam AI** | Speech-to-text (`saaras:v4`) and text-to-speech (`bulbul:v4-flash`) for Indian languages; also the backup LLM (`sarvam-105b`) if Claude is down | `SARVAM_API_KEY` |
+| **Anthropic Claude** (Haiku 5.5) | The LLM brain: the agent's replies during calls and in the test console | `ANTHROPIC_API_KEY` |
+| **Anthropic Claude** (Opus 5.5 by default; Sonnet 5.5 here) | Phase 7 call analysis after each call (JSON with a fixed shape). Change with `ANALYSIS_MODEL`, or per business with `analysis_model` in its settings | `ANTHROPIC_API_KEY`, `ANALYSIS_MODEL` |
+| **OpenAI** (`text-embedding-3-small`) | Turning knowledge text into vectors for search | `OPENAI_API_KEY` |
+| **Google** (Sheets API, OAuth) | Phase 9: adds a row per analysed call to a spreadsheet the org connects. Optional: off until the keys are set (`docs/integrations.md`) | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` |
+| **ngrok** | Gives your laptop a public URL so Plivo can reach it locally | `make tunnel` |
+| Sentry (optional) | Error tracking | `SENTRY_DSN` |
+
+Why these vendors: `docs/decisions/0001-voice-vendors.md` (benchmark in Phase 0.5).
+Every variable is explained in `.env.example`.

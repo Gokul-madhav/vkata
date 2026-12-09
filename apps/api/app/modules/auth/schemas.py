@@ -1,0 +1,70 @@
+from __future__ import annotations
+
+import uuid
+from typing import Annotated, Literal
+
+from pydantic import AfterValidator, BaseModel, EmailStr, StringConstraints
+
+from app.modules.organizations.schemas import OrgName
+
+
+def _normalize(email: str) -> str:
+    return email.strip().lower()
+
+
+Email = Annotated[EmailStr, AfterValidator(_normalize)]
+# Length is enforced by the password policy (core/security.py); this cap stops huge inputs
+# reaching Argon2.
+Password = Annotated[str, StringConstraints(min_length=1, max_length=256)]
+FullName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+Token = Annotated[str, StringConstraints(min_length=10, max_length=2048)]
+
+
+class RegisterRequest(BaseModel):
+    email: Email
+    password: Password
+    full_name: FullName
+    organization_name: OrgName
+
+
+class LoginRequest(BaseModel):
+    email: Email
+    password: Password
+
+
+class AuthTokens(BaseModel):
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"  # noqa: S105
+    expires_in: int
+
+
+class VerifyEmailRequest(BaseModel):
+    token: Token
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: Email
+
+
+class ResetPasswordRequest(BaseModel):
+    token: Token
+    password: Password
+
+
+class UserOut(BaseModel):
+    id: uuid.UUID
+    email: str
+    full_name: str
+    email_verified: bool
+
+
+class MembershipOut(BaseModel):
+    organization_id: uuid.UUID
+    organization_name: str
+    organization_slug: str
+    role: str
+
+
+class MeResponse(BaseModel):
+    user: UserOut
+    memberships: list[MembershipOut]

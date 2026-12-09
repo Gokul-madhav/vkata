@@ -1,0 +1,40 @@
+[project]
+name = "vkata-api"
+version = "0.1.0"
+description = "vkata api: FastAPI modular monolith"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "vkata-shared",
+    "fastapi>=0.120",
+    "uvicorn[standard]>=0.38",
+    "sqlalchemy[asyncio]>=2.0.44",
+    "asyncpg>=0.30",
+    "alembic>=1.17",
+    "redis>=6.4",
+    "boto3>=1.40",
+    "httpx>=0.28",
+    "sentry-sdk>=3.0",
+    "pyjwt>=2.10",
+    "argon2-cffi>=25.1",
+    "email-validator>=2.2",
+    # Phase 3: agents and knowledge base (ADR 0006)
+    "anthropic>=2.14",
+    "openai>=3.60",
+    "pgvector>=0.5",
+    "python-multipart>=0.0.20",
+    "pypdf>=7.2",
+    "python-docx>=1.2",
+    "celery[redis]>=5.5",  # the api only enqueues tasks (send_task by name)
+    # Phase 4: contacts, compliance, campaigns (ADR 0007)
+    "phonenumbers>=9.0",  # E.164 parsing/validation for Indian numbers
+    "openpyxl>=3.1",  # XLSX contact imports (read-only mode)
+    # Phase 9: integration credentials and webhook secrets encrypted at rest (Fernet)
+    "cryptography>=46",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]

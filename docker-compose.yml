@@ -1,0 +1,287 @@
+# Local stack (Phases 1-9). `make up` builds and starts everything and waits for health.
+# Settings come from .env (optional; copy .env.example). Container-to-container URLs are set
+# here because they differ from the host URLs in .env.example.
+name: vkata
+
+x-python: &python
+  env_file:
+    - path: .env
+      required: false
+  restart: unless-stopped
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+
+x-backend-env: &backend-env
+  ENVIRONMENT: ${ENVIRONMENT:-local}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  LOG_JSON: ${LOG_JSON:-true}
+  # The app role is subject to Row Level Security; the owner role is used only for migrations.
+  DATABASE_URL: postgresql+asyncpg://app_user:${APP_DB_PASSWORD:-vkata_app}@postgres:5432/${POSTGRES_DB:-vkata}
+  DATABASE_MIGRATION_URL: postgresql+asyncpg://${POSTGRES_USER:-vkata}:${POSTGRES_PASSWORD:-vkata}@postgres:5432/${POSTGRES_DB:-vkata}
+  APP_DB_PASSWORD: ${APP_DB_PASSWORD:-vkata_app}
+  JWT_SECRET: ${JWT_SECRET:-local-dev-only-jwt-secret-change-me-0000}
+  WEB_BASE_URL: ${WEB_BASE_URL:-http://localhost:5173}
+  REDIS_URL: redis://redis:6379/0
+  CELERY_RESULT_BACKEND: redis://redis:6379/1
+  S3_ENDPOINT_URL: http://minio:9000
+  S3_BUCKET: ${S3_BUCKET:-vkata-local}
+  S3_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-vkata}
+  S3_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-vkata-minio-secret}
+  VOICE_ENGINE_INTERNAL_URL: http://voice-engine:8000
+  API_INTERNAL_URL: http://api:8000
+  PUBLIC_API_URL: ${PUBLIC_API_URL:-}
+  PUBLIC_VOICE_WS_URL: ${PUBLIC_VOICE_WS_URL:-}
+  CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://localhost:5174}
+  SENTRY_DSN: ${SENTRY_DSN:-}
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-vkata}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-vkata}
+      POSTGRES_DB: ${POSTGRES_DB:-vkata}
+    ports: ["${POSTGRES_PORT:-5432}:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/docker/postgres:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["${REDIS_PORT:-6379}:6379"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # MinIO stopped publishing free images (Oct 2025); Chainguard's free rebuild is used for local
+  # dev only (ADR 0004). Production storage is AWS S3. Only the :latest tag is free.
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-vkata}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-vkata-minio-secret}
+    ports: ["${MINIO_PORT:-9000}:9000", "${MINIO_CONSOLE_PORT:-9001}:9001"]
+    volumes: [miniodata:/data]
+    healthcheck:
+      test: ["CMD-SHELL", "MC_HOST_local=http://$${MINIO_ROOT_USER}:$${MINIO_ROOT_PASSWORD}@localhost:9000 mc ready local"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # One-shot: create the private bucket. Re-running is a no-op.
+  minio-init:
+    image: cgr.dev/chainguard/minio:latest  # includes mc and a shell
+    depends_on:
+      minio: { condition: service_healthy }
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-vkata}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-vkata-minio-secret}
+      S3_BUCKET: ${S3_BUCKET:-vkata-local}
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        mc alias set local http://minio:9000 $${MINIO_ROOT_USER} $${MINIO_ROOT_PASSWORD} &&
+        mc mb --ignore-existing local/$${S3_BUCKET} &&
+        mc anonymous set none local/$${S3_BUCKET}
+    restart: "no"
+
+  # One-shot: apply migrations (as the owner role) before the api starts. Re-running is a no-op.
+  # Uses the api image, which compose builds before starting any container.
+  migrate:
+    <<: *python
+    image: vkata-api:dev
+    pull_policy: never
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      <<: *backend-env
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+
+  api:
+    <<: *python
+    build:
+      context: .
+      dockerfile: infra/docker/python.Dockerfile
+      target: runtime
+      args: { PACKAGE: vkata-api, APP_DIR: api }
+    image: vkata-api:dev
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      minio-init: { condition: service_completed_successfully }  # bucket exists before api starts
+      migrate: { condition: service_completed_successfully }  # schema and app role exist
+    environment:
+      <<: *backend-env
+    command: ["uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--no-access-log"]
+    ports: ["${API_PORT:-8000}:8000"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  worker:
+    <<: *python
+    build:
+      context: .
+      dockerfile: infra/docker/python.Dockerfile
+      target: runtime
+      args: { PACKAGE: vkata-worker, APP_DIR: worker }
+    image: vkata-worker:dev
+    environment:
+      <<: *backend-env
+    command: ["celery", "-A", "worker.celery_app:celery_app", "worker", "-l", "INFO", "--concurrency", "2", "-n", "worker@%h"]
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A worker.celery_app:celery_app inspect ping -d worker@$$HOSTNAME --timeout 5 | grep -q pong"]
+      interval: 30s
+      timeout: 15s
+      retries: 5
+      start_period: 20s
+
+  beat:
+    <<: *python
+    image: vkata-worker:dev
+    pull_policy: never
+    depends_on:
+      worker: { condition: service_started }
+      redis: { condition: service_healthy }
+    environment:
+      <<: *backend-env
+    # Single instance only (master prompt section 12). State file in /tmp: schedule state is
+    # cheap to rebuild and the container filesystem is not shared.
+    command: ["celery", "-A", "worker.celery_app:celery_app", "beat", "-l", "INFO", "-s", "/tmp/celerybeat-schedule", "--pidfile", "/tmp/celerybeat.pid"]
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/celerybeat.pid && kill -0 $$(cat /tmp/celerybeat.pid)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  voice-engine:
+    <<: *python
+    build:
+      context: .
+      dockerfile: infra/docker/python.Dockerfile
+      target: runtime
+      args: { PACKAGE: vkata-voice-engine, APP_DIR: voice-engine }
+    image: vkata-voice-engine:dev
+    depends_on: {}
+    environment:
+      <<: *backend-env
+    command: ["uvicorn", "voice_engine.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--no-access-log"]
+    ports: ["${VOICE_ENGINE_PORT:-8001}:8000"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+
+  web:
+    build:
+      context: .
+      dockerfile: infra/docker/web.Dockerfile
+      target: runtime
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000}
+    image: vkata-web:dev
+    ports: ["${WEB_PORT:-5173}:8080"]
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      # 127.0.0.1, not localhost: Alpine resolves localhost to ::1 and nginx listens on IPv4.
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # The new web app (Phase 11), beside the old one until Phase 15 switches over.
+  web-next:
+    build:
+      context: .
+      dockerfile: infra/docker/web-next.Dockerfile
+      target: runtime
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000}
+        VITE_OLD_APP_URL: ${WEB_BASE_URL:-http://localhost:5173}
+    image: vkata-web-next:dev
+    ports: ["${WEB_NEXT_PORT:-5174}:8080"]
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # ---- tools (profile "tools"): used by make test / lint / typecheck / fmt ----
+  tools:
+    profiles: ["tools"]
+    build:
+      context: .
+      dockerfile: infra/docker/python.Dockerfile
+      target: dev
+    image: vkata-tools:dev
+    volumes:
+      - .:/src
+      - /src/.venv  # never let a host .venv shadow the container's
+    environment:
+      ENVIRONMENT: test
+      TEST_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-vkata}:${POSTGRES_PASSWORD:-vkata}@postgres:5432/vkata_test
+      TEST_APP_DATABASE_URL: postgresql+asyncpg://app_user:vkata_app@postgres:5432/vkata_test
+      TEST_REDIS_URL: redis://redis:6379/14
+      TEST_API_REDIS_URL: redis://redis:6379/12
+      TEST_RESULT_BACKEND: redis://redis:6379/13
+      RUFF_CACHE_DIR: /tmp/ruff-cache
+      MYPY_CACHE_DIR: /tmp/mypy-cache
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  web-tools:
+    profiles: ["tools"]
+    build:
+      context: .
+      dockerfile: infra/docker/web.Dockerfile
+      target: dev
+    image: vkata-web-tools:dev
+    working_dir: /web
+    volumes:
+      - ./apps/web:/web
+      - /web/node_modules  # keep the image's Linux node_modules
+
+  web-next-tools:
+    profiles: ["tools"]
+    build:
+      context: .
+      dockerfile: infra/docker/web-next.Dockerfile
+      target: dev
+    image: vkata-web-next-tools:dev
+    working_dir: /web
+    volumes:
+      - ./apps/web-next:/web
+      - /web/node_modules
+    ports: ["${WEB_NEXT_DEV_PORT:-5175}:5174"]
+
+volumes:
+  pgdata:
+  redisdata:
+  miniodata:

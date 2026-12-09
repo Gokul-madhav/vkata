@@ -1,0 +1,26 @@
+# vkata: how the whole project works
+
+> **What this file is:** a short map of the project guide. The full guide is split into small files in `docs/workflow/`, so you only open the part you need.
+> **Last updated:** 2026-12-09 (guide split into small files to save reading time)
+
+## In one minute
+
+vkata is a **multi-tenant SaaS where businesses build AI voice agents that phone people** in English, Hindi and Telugu. A business signs up, builds an agent (persona, goal, voice, knowledge), uploads consenting contacts, and starts a campaign. vkata dials through **Plivo**, the agent talks in real time (Pipecat + Sarvam STT/TTS + Claude), and every call is saved with transcript, status history, analysis and cost. Each business sees only its own data.
+
+Main programs: `web` / `web-next` (website), `api` (FastAPI brain), `worker` + `beat` (Celery jobs), `voice-engine` (live call audio), with Postgres, Redis and MinIO/S3.
+
+## Where each topic lives
+
+| Topic | File | Edit it when you change… |
+|---|---|---|
+| What vkata is, microservices answer, big diagram | [overview.md](docs/workflow/overview.md) | the overall shape of the system |
+| The programs, database/Redis/storage, outside vendors | [programs.md](docs/workflow/programs.md) | a service, container, module, Celery task, beat schedule, vendor, env key |
+| User journey (sign-up → campaign) | [user-journey.md](docs/workflow/user-journey.md) | a screen or page, the user flow |
+| Life of one call, call states, AI conversation | [call-flow.md](docs/workflow/call-flow.md) | the call flow, call states, prompt/voice pipeline |
+| Security, tenancy, India compliance gate | [security-compliance.md](docs/workflow/security-compliance.md) | auth, tenancy, compliance rules |
+| Folder map, how to run/test, `make` commands | [folders-and-running.md](docs/workflow/folders-and-running.md) | folders, `make` commands, dev setup |
+| Build phases summary | [phases.md](docs/workflow/phases.md) | a phase's status (also `docs/progress.md`) |
+| Other docs to read | [read-more.md](docs/workflow/read-more.md) | a new doc file |
+| Change log | [changelog.md](docs/workflow/changelog.md) | always: one line per workflow change |
+
+Phase status table: `docs/progress.md`. Old per-phase logs: `docs/progress-log.md` (history only).

@@ -1,0 +1,77 @@
+"""voice-engine settings (environment variables, see .env.example)."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+
+from pydantic import Field, SecretStr
+
+from shared_schemas.settings import BaseServiceSettings
+
+
+class VoiceSettings(BaseServiceSettings):
+    service_name: str = "voice-engine"
+    # Capacity per task; /ready reports 503 at the limit so the load balancer stops routing.
+    max_sessions_per_task: int = Field(default=20, ge=1)
+    # Seconds to wait for live calls on shutdown (voice-engine.md section on draining). Calls
+    # still running then hear the goodbye and end with reason `shutdown`.
+    drain_timeout_s: float = 900.0
+    public_voice_ws_url: str = ""
+    api_internal_url: str = "http://localhost:8000"
+    # Shared with the api: signs the service tokens for /internal/v1 (ADR 0006).
+    internal_service_secret: SecretStr = SecretStr("local-dev-only-internal-secret-change-me-00")
+    api_timeout_s: float = 2.0
+    # Pipecat's own log level (loguru). Never DEBUG in shared environments: it logs transcripts.
+    pipecat_log_level: str = "WARNING"
+
+    # ---- vendors (ADR 0001) ----
+    sarvam_api_key: SecretStr = SecretStr("")  # STT saaras:v4, TTS bulbul:v4-flash
+    anthropic_api_key: SecretStr = SecretStr("")  # realtime LLM (Claude Haiku 5.5)
+    openai_api_key: SecretStr = SecretStr("")  # optional realtime LLM (GPT models)
+    # Second LLM tried when the agent's LLM fails for good ("provider:model"; empty = none).
+    # Sarvam is a different vendor, so an Anthropic outage doesn't take both down.
+    llm_fallback: str = "sarvam:sarvam-105b"
+
+    # ---- turn taking (ADR 0001: VAD 0.2 s + speech timeout 0.4 s measured best) ----
+    vad_stop_secs: float = Field(default=0.2, ge=0.1, le=1.5)
+    turn_speech_timeout_s: float = Field(default=0.4, ge=0.1, le=2.0)
+
+    # ---- conversation control ----
+    tool_timeout_s: float = Field(default=4.0, ge=0.5, le=20)
+    # No agent audio this long after the caller finished: say a holding phrase; twice: end.
+    dead_air_s: float = Field(default=4.0, ge=1.0, le=20)
+    # Before max duration, the agent is told to wrap up this many seconds early.
+    wrap_up_warning_s: int = Field(default=30, ge=5, le=120)
+    # Transcript/metric batches are posted to the api this often (and at the end).
+    flush_interval_s: float = Field(default=5.0, ge=0.5, le=60)
+    # Long calls: older turns are summarised once the context passes this many tokens.
+    context_summary_tokens: int = Field(default=6000, ge=1000)
+
+    # ---- natural speech (voice_engine/speech, conversation/tools.py) ----
+    # Extra phone-conversation rules added to every agent's system prompt at call time.
+    human_like_responses_enabled: bool = True
+    # Master switch of the speech preparation layer between the LLM and the TTS. Off = the TTS
+    # gets the LLM text exactly as before (the rollback switch).
+    speech_preprocessing_enabled: bool = True
+    # Numbers, money, dates, times, units -> spoken words (English); symbols -> native words
+    # (Hindi/Telugu keep digits for Sarvam to read).
+    speech_normalization_enabled: bool = True
+    pronunciation_dictionary_enabled: bool = True
+    # Optional extra dictionary on top of the built-in one, in Sarvam's JSON format.
+    pronunciation_dictionary_path: str = ""
+    # A spoken sentence longer than this is split at its own comma nearest the middle.
+    speech_max_sentence_chars: int = Field(default=220, ge=0, le=2000)
+
+    # ---- browser voice test (agent console) ----
+    browser_test_enabled: bool = True
+    # Browsers that may open /ws/browser-test (comma-separated origins; WebSockets ignore CORS).
+    browser_test_origins: str = "http://localhost:5173"
+
+    @property
+    def browser_origins(self) -> frozenset[str]:
+        return frozenset(o.strip() for o in self.browser_test_origins.split(",") if o.strip())
+
+
+@lru_cache
+def get_settings() -> VoiceSettings:
+    return VoiceSettings()

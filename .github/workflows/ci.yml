@@ -1,0 +1,86 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: vkata
+          POSTGRES_PASSWORD: vkata
+          POSTGRES_DB: vkata_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U vkata -d vkata_test"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:7.4-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      ENVIRONMENT: ci
+      TEST_DATABASE_URL: postgresql+asyncpg://vkata:vkata@localhost:5432/vkata_test
+      TEST_APP_DATABASE_URL: postgresql+asyncpg://app_user:vkata_app@localhost:5432/vkata_test
+      TEST_REDIS_URL: redis://localhost:6379/14
+      TEST_API_REDIS_URL: redis://localhost:6379/12
+      TEST_RESULT_BACKEND: redis://localhost:6379/13
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.11.32"
+          enable-cache: true
+      - name: Install system libraries
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsndfile1
+      - name: Install workspace (locked)
+        run: uv sync --frozen --all-packages --python 3.12
+      - name: Lint
+        run: uv run ruff check . && uv run ruff format --check .
+      - name: Typecheck (mypy strict)
+        run: uv run mypy apps/api/app apps/worker/worker apps/voice-engine/voice_engine packages/shared-schemas/src
+      - name: Test
+        run: uv run pytest
+      - name: Dependency audit
+        run: uvx pip-audit --strict --progress-spinner off -r <(uv export --frozen --all-packages --no-dev --no-hashes --no-emit-workspace)
+
+  web:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npm audit --omit=dev --audit-level=high
+
+  docker:
+    runs-on: ubuntu-24.04
+    needs: [python, web]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build every image
+        run: docker compose build api worker voice-engine web
