@@ -29,6 +29,8 @@ const END_REASONS: Record<string, string> = {
   silence: "Ended after silence.",
   max_duration: "Ended at the maximum call duration.",
   technical: "Ended because of a technical problem.",
+  vendor_credits:
+    "Ended: the voice provider (Sarvam) is out of credits. Add credits in its dashboard, then call again.",
   shutdown: "Ended because the voice server restarted.",
   caller_hung_up: "You hung up.",
 };

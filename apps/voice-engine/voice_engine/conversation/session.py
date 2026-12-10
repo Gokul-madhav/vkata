@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -57,6 +58,11 @@ from pipecat.transports.websocket.fastapi import (
 from pipecat.turns.user_mute.mute_until_first_bot_complete_user_mute_strategy import (
     MuteUntilFirstBotCompleteUserMuteStrategy,
 )
+from pipecat.turns.user_start import (
+    MinWordsUserTurnStartStrategy,
+    TranscriptionUserTurnStartStrategy,
+    VADUserTurnStartStrategy,
+)
 from pipecat.turns.user_stop.speech_timeout_user_turn_stop_strategy import (
     SpeechTimeoutUserTurnStopStrategy,
 )
@@ -64,6 +70,7 @@ from pipecat.turns.user_turn_strategies import UserTurnStrategies
 from pipecat.utils.context.llm_context_summarization import LLMAutoContextSummarizationConfig
 from pipecat.workers.runner import WorkerRunner
 
+from voice_engine.conversation import vendor_errors
 from voice_engine.conversation.agent import AgentRuntime
 from voice_engine.conversation.control import CallControl, ControlLimits
 from voice_engine.conversation.phrases import phrases_for
@@ -81,7 +88,10 @@ from voice_engine.conversation.tools import (
     tools_for,
     voice_system_prompt,
 )
+from voice_engine.conversation.vendor_errors import credits_exhausted
 from voice_engine.conversation.voice_language import VoiceLanguageSwitcher
+from voice_engine.delivery.audio_guard import AudioGuard
+from voice_engine.delivery.timing import SpeechTimingObserver
 from voice_engine.settings import VoiceSettings
 from voice_engine.speech import build_preparer
 from voice_engine.speech.observe import TTSActivityObserver
@@ -96,7 +106,7 @@ class SessionIO:
 
     tools: ToolBackend
     sink: ReportSink
-    on_event: Callable[[str], Awaitable[None]]
+    on_event: Callable[..., Awaitable[None]]  # (kind, detail="")
     on_completed: Callable[[str, Usage, dict[str, str]], Awaitable[None]]
     browser: bool = False  # also send transcript/latency events over the socket
 
@@ -108,6 +118,25 @@ class SessionResult:
     turns_p50_ms: int | None
     turns_p95_ms: int | None
     tool_calls: list[str] = field(default_factory=list)
+
+
+def turn_start_strategies(settings: VoiceSettings) -> list[Any] | None:
+    """How the caller starts a turn, and so when they cut the agent off.
+
+    - Barge-in off: the caller's speech still starts a turn but never interrupts the agent.
+    - Barge-in on, ``barge_in_min_words`` > 1: while the agent speaks, the caller must say
+      that many transcribed words to interrupt it, so a TV, a video or people nearby don't
+      make it stop mid-sentence. When the agent is quiet, one word starts the caller's turn.
+    - Barge-in on, 1 word: Pipecat's defaults (any detected voice interrupts).
+    """
+    if not settings.tts_barge_in_enabled:
+        return [
+            VADUserTurnStartStrategy(enable_interruptions=False),
+            TranscriptionUserTurnStartStrategy(enable_interruptions=False),
+        ]
+    if settings.barge_in_min_words > 1:
+        return [MinWordsUserTurnStartStrategy(min_words=settings.barge_in_min_words)]
+    return None
 
 
 def fixed_speech(text: str, *, append_to_context: bool = True, interruptible: bool = True) -> Frame:
@@ -175,11 +204,15 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
     stt = build_stt(agent, settings, sample_rate)
     # Speech preparation (voice_engine/speech): LLM text -> TTS-ready text, TTS side only.
     preparer = build_preparer(settings, agent.language)
+    # Streaming delivery (voice_engine/delivery): last audio check before the line, and timing.
+    audio_guard = AudioGuard(max_reply_s=settings.tts_audio_buffer_limit)
+    speech_timing = SpeechTimingObserver(audio_guard=audio_guard)
     tts = build_tts(
         agent,
         settings,
         sample_rate,
         text_transforms=[("*", preparer.tts_transform)] if preparer else None,
+        on_phrase=speech_timing.phrase_ready,
     )
     llm = build_llm(
         agent,
@@ -199,14 +232,22 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
     user_agg, assistant_agg = LLMContextAggregatorPair(
         context,
         user_params=LLMUserAggregatorParams(
-            vad_analyzer=SileroVADAnalyzer(params=VADParams(stop_secs=settings.vad_stop_secs)),
+            vad_analyzer=SileroVADAnalyzer(
+                params=VADParams(
+                    stop_secs=settings.vad_stop_secs,
+                    start_secs=settings.vad_start_secs,
+                    confidence=settings.vad_confidence,
+                    min_volume=settings.vad_min_volume,
+                )
+            ),
             user_idle_timeout=float(agent.silence_timeout_s),
             user_turn_strategies=UserTurnStrategies(
+                start=turn_start_strategies(settings),
                 stop=[
                     SpeechTimeoutUserTurnStopStrategy(
                         user_speech_timeout=settings.turn_speech_timeout_s
                     )
-                ]
+                ],
             ),
             # The disclosures can't be talked over (and an early "hello" isn't a turn).
             user_mute_strategies=[MuteUntilFirstBotCompleteUserMuteStrategy()],
@@ -238,7 +279,16 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
             ),
         )
     pipeline = Pipeline(
-        [transport.input(), stt, user_agg, llm, *speech_steps, transport.output(), assistant_agg]
+        [
+            transport.input(),
+            stt,
+            user_agg,
+            llm,
+            *speech_steps,
+            audio_guard,
+            transport.output(),
+            assistant_agg,
+        ]
     )
 
     worker: PipelineWorker | None = None
@@ -410,6 +460,18 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
             "pipeline error",
             extra={"processor": event.processor, "usable": event.processor_usable},
         )
+        processor = str(event.processor)
+        if credits_exhausted(str(event.message)) and re.search(r"tts|stt", processor.lower()):
+            # The vendor's account is empty: the agent can't speak or listen until someone adds
+            # credits, and retrying only repeats it. End now with a reason that says so.
+            if control.mark_ending(vendor_errors.END_REASON):
+                detail = vendor_errors.credits_detail(processor)
+                log.error("vendor credits exhausted", extra={"processor": processor})
+                with contextlib.suppress(Exception):
+                    await io.on_event("error", detail)
+                await to_browser({"type": "error", "text": detail})
+                await queue(EndFrame())
+            return
         if event.processor_usable:
             return
         if "llm" in str(event.processor).lower() and has_fallback and llm_failovers == 0:
@@ -468,7 +530,7 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
             enable_metrics=True,
             enable_usage_metrics=True,
         ),
-        observers=[latency, usage_observer, errors, speech, tts_activity],
+        observers=[latency, usage_observer, errors, speech, tts_activity, speech_timing],
         enable_rtvi=False,  # our own small event set goes to the browser, nothing else
         idle_timeout_secs=agent.max_call_duration_s + 60,
     )
@@ -534,6 +596,8 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
                 "call_s": usage.call_seconds,
                 "tts_generations": tts_activity.generations,
                 **(preparer.stats.summary() if preparer else {}),
+                **audio_guard.stats.summary(),
+                **speech_timing.summary(),
             },
         )
     return SessionResult(end_reason, usage, p50, p95, tool_calls)

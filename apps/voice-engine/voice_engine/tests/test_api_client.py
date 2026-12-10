@@ -4,9 +4,16 @@ import uuid
 
 import httpx
 import jwt
+import pytest
 from pydantic import SecretStr
 
-from voice_engine.api_client import AUDIENCE, ISSUER, InternalApiClient, service_token
+from voice_engine.api_client import (
+    AUDIENCE,
+    ISSUER,
+    ApiClientError,
+    InternalApiClient,
+    service_token,
+)
 from voice_engine.settings import VoiceSettings
 
 SECRET = "s" * 48
@@ -54,3 +61,54 @@ async def test_agent_config_and_retrieve() -> None:
 async def test_retrieve_fails_soft() -> None:
     api = client(httpx.MockTransport(lambda r: httpx.Response(503)))
     assert await api.retrieve(ORG, VERSION, "price") == []
+
+
+async def test_voice_session_gets_its_own_long_timeout() -> None:
+    seen: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"call_id": "c"})
+
+    api = client(httpx.MockTransport(handle))
+    data = await api.open_voice_session("t", stream_id="s", provider_call_id="p")
+    assert data == {"call_id": "c"}
+    assert seen[0].extensions["timeout"]["read"] == 8.0  # not the 2 s of other api calls
+    await api.aclose()
+
+
+async def test_voice_session_retries_once_when_the_api_was_not_reached() -> None:
+    calls = 0
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise httpx.ConnectError("refused", request=request)
+        return httpx.Response(200, json={"call_id": "c"})
+
+    api = client(httpx.MockTransport(handle))
+    assert (await api.open_voice_session("t", stream_id=None, provider_call_id=None))["call_id"]
+    assert calls == 2
+    await api.aclose()
+
+
+@pytest.mark.parametrize("failure", ["timeout", "409"])
+async def test_voice_session_never_retries_a_request_the_api_may_have_handled(
+    failure: str,
+) -> None:
+    calls = 0
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if failure == "timeout":
+            raise httpx.ReadTimeout("slow", request=request)
+        return httpx.Response(409)
+
+    api = client(httpx.MockTransport(handle))
+    with pytest.raises(ApiClientError) as e:
+        await api.open_voice_session("t", stream_id=None, provider_call_id=None)
+    assert calls == 1
+    assert e.value.status_code == (None if failure == "timeout" else 409)
+    await api.aclose()

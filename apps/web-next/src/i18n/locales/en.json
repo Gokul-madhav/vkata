@@ -197,6 +197,7 @@
     "sun": "Sun"
   },
   "values": {
+    "vendor_credits": "Voice provider out of credits",
     "completed": "Completed",
     "in_progress": "In progress",
     "ringing": "Ringing",
@@ -551,7 +552,7 @@
       "speedHint": "1 = normal. 0.5–2.",
       "audioFormat": "Phone audio format",
       "greeting": "Greeting",
-      "greetingHint": "The first thing the agent says, in {{lang}}.",
+      "greetingHint": "The first thing the agent says, in {{lang}}. Write {{ph}} where the person's name goes; it is filled in on each call (if the name isn't known, the agent opens the call in its own words).",
       "rules": "Conversation rules",
       "rulesExample": "e.g. Ask for the budget before suggesting a flat.",
       "objections": "Objection handling",
@@ -672,6 +673,7 @@
       "silence": "Ended after silence.",
       "max_duration": "Ended at the maximum call duration.",
       "technical": "Ended because of a technical problem.",
+      "vendor_credits": "Ended: the voice provider (Sarvam) is out of credits. Add credits in its dashboard, then call again.",
       "shutdown": "Ended because the voice server restarted.",
       "caller_hung_up": "You hung up."
     },

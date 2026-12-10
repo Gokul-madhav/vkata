@@ -59,6 +59,8 @@ _MIN_PART = 25
 @dataclass(frozen=True)
 class SpeechConfig:
     normalization: bool = True
+    # Hindi/Telugu speech says numbers in English words ("five thousand రూపాయలు").
+    english_numbers: bool = True
     pronunciation: bool = True
     max_sentence_chars: int = 220
 
@@ -194,7 +196,9 @@ class SpeechPreparer:
             protected = Protected()
             body = protected.protect_links(cleaned)
             if self.config.normalization:
-                normalizer = Normalizer(lang, protected)
+                normalizer = Normalizer(
+                    lang, protected, english_numbers=self.config.english_numbers
+                )
                 body = normalizer.run(body)
                 count += normalizer.count
             if self.dictionary is not None:

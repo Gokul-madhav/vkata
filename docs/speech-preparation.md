@@ -83,10 +83,14 @@ voice's current language.
 | `Dr.`, `Mr.`, `Mrs.`, `No. 5`, `approx.`, `etc.`, `e.g.`, `i.e.`, `Pvt. Ltd.`, `Govt.`, `Rd.`, `Opp.` | Doctor, Mister, Missus, number 5, approximately, et cetera, for example, that is, Private Limited, Government, Road, Opposite | same |
 | `&`, `#5` | and, number five | unchanged |
 
-**Why Hindi and Telugu keep digits:** Sarvam's own text preprocessing is always on for
-bulbul:v3 and v4-flash and cannot be turned off. It reads digits in the voice's language. A
-hand-written Hindi or Telugu number table would be less reliable, and spelling numbers in English
-inside a Hindi sentence would sound wrong. Hindi and Telugu words are never changed.
+**Numbers in Hindi and Telugu (changed 2026-12-09):** left as digits, Sarvam reads them in the
+voice's language ("ఒకటి రెండు"), which callers found unnatural: in India numbers are mostly said
+in English inside Telugu or Hindi. So by default (`SPEECH_NUMBERS_IN_ENGLISH=true`) amounts, times,
+dates, phone numbers and plain numbers become English words, and only the unit word stays native:
+"₹25,000" -> "twenty-five thousand రూపాయలు", "10:30" -> "ten thirty", "10%" -> "ten శాతం", a
+mobile number -> "nine eight seven six five, ...". A digit glued to a native suffix ("5వ", "3रा")
+is a native word and is left for Sarvam. `SPEECH_NUMBERS_IN_ENGLISH=false` restores digits read
+in the voice's language. Hindi and Telugu words are never changed.
 
 ## 5. Pronunciation dictionary
 
@@ -123,6 +127,7 @@ inside a Hindi sentence would sound wrong. Hindi and Telugu words are never chan
 | `HUMAN_LIKE_RESPONSES_ENABLED` | `true` | Append the natural-conversation rules to the system prompt at call time |
 | `SPEECH_PREPROCESSING_ENABLED` | `true` | Master switch of the layer. `false`: the TTS gets the LLM text exactly as before |
 | `SPEECH_NORMALIZATION_ENABLED` | `true` | Numbers, money, dates, times, units, abbreviations (section 4) |
+| `SPEECH_NUMBERS_IN_ENGLISH` | `true` | Hindi/Telugu speech says numbers in English words; `false` = Sarvam reads digits in the call's language |
 | `PRONUNCIATION_DICTIONARY_ENABLED` | `true` | Apply the dictionary (section 5) |
 | `PRONUNCIATION_DICTIONARY_PATH` | empty | Extra dictionary file on top of the built-in one |
 | `SPEECH_MAX_SENTENCE_CHARS` | `220` | Split longer sentences at their own comma (`0` = never) |

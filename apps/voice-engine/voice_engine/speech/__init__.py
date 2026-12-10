@@ -24,6 +24,7 @@ def build_preparer(settings: VoiceSettings, language: str) -> SpeechPreparer | N
         return None
     config = SpeechConfig(
         normalization=settings.speech_normalization_enabled,
+        english_numbers=settings.speech_numbers_in_english,
         pronunciation=settings.pronunciation_dictionary_enabled,
         max_sentence_chars=settings.speech_max_sentence_chars,
     )

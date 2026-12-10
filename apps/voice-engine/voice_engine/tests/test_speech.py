@@ -150,7 +150,7 @@ def test_telugu_words_are_preserved() -> None:
     text = "మీ appointment రేపు ఉంది, మీకు ఏ టైం కుదురుతుంది?"
     assert spoken(text, "te-IN") == text
     out = spoken("మీ payment ₹5000 successful అయింది, 10% discount కూడా ఉంది.", "en-IN")
-    assert out == "మీ payment 5000 రూపాయలు successful అయింది, 10 శాతం discount కూడా ఉంది."
+    assert out == ("మీ payment five thousand రూపాయలు successful అయింది, ten శాతం discount కూడా ఉంది.")
     assert script_language(out, "en-IN") == "te-IN"
 
 
@@ -158,7 +158,9 @@ def test_hindi_words_are_preserved() -> None:
     text = "जी बिल्कुल, मैं आपको अभी बता रही हूँ।"
     assert spoken(text, "hi-IN") == text
     out = spoken("आपका ₹5,000 का पेमेंट हो गया, 2nd floor पर आइए। OTP 4321 है।")
-    assert out == "आपका 5,000 रुपये का पेमेंट हो गया, second floor पर आइए। O T P 4 3 2 1 है।"
+    assert out == (
+        "आपका five thousand रुपये का पेमेंट हो गया, second floor पर आइए। O T P four three two one है।"
+    )
 
 
 @pytest.mark.parametrize(
@@ -180,10 +182,24 @@ def test_code_switched_sentences_keep_every_native_word(text: str) -> None:
         assert (word in text) == (word in out)
 
 
-def test_native_digits_are_left_for_sarvam_in_hindi_and_telugu() -> None:
-    # Sarvam's preprocessing reads digits in the voice's language; we do not spell them.
-    assert spoken("మీ slot 10:30 కి.", "te-IN") == "మీ slot 10:30 కి."
-    assert spoken("कुल 25 लोग।", "hi-IN") == "कुल 25 लोग।"
+def test_hindi_and_telugu_say_numbers_in_english_by_default() -> None:
+    # Indian callers say numbers in English inside Telugu/Hindi; the unit word stays native.
+    assert spoken("మీ fee ₹25,000 అండి.", "te-IN") == "మీ fee twenty-five thousand రూపాయలు అండి."
+    assert spoken("మీ slot 10:30 కి.", "te-IN") == "మీ slot ten thirty కి."
+    assert spoken("10% discount ఉంది.", "te-IN") == "ten శాతం discount ఉంది."
+    assert spoken("కాల్ 9876543210 కి.", "te-IN") == (
+        "కాల్ nine eight seven six five, four three two one zero కి."
+    )
+    assert spoken("कुल 25 लोग।", "hi-IN") == "कुल twenty-five लोग।"
+    assert spoken("₹2 lakh तक।", "hi-IN") == "two lakh रुपये तक।"
+    # A digit glued to a native suffix is a native word: Sarvam reads it ("5వ" = fifth).
+    assert spoken("వాడు 5వ క్లాస్.", "te-IN") == "వాడు 5వ క్లాస్."
+
+
+def test_native_digits_are_left_for_sarvam_when_english_numbers_are_off() -> None:
+    assert spoken("మీ slot 10:30 కి.", "te-IN", english_numbers=False) == "మీ slot 10:30 కి."
+    assert spoken("कुल 25 लोग।", "hi-IN", english_numbers=False) == "कुल 25 लोग।"
+    assert spoken("₹5000 కట్టండి.", "te-IN", english_numbers=False) == "5000 రూపాయలు కట్టండి."
 
 
 def test_language_comes_from_the_script_then_the_voice() -> None:
@@ -191,7 +207,7 @@ def test_language_comes_from_the_script_then_the_voice() -> None:
     assert script_language("అవునండి", "en-IN") == "te-IN"
     assert script_language("Sure.", "te-IN") == "en-IN"
     assert script_language("₹5000.", "te-IN") == "te-IN"  # digits alone: the voice's language
-    assert preparer().prepare("₹5000.", "te-IN").text == "5000 రూపాయలు."
+    assert preparer().prepare("₹5000.", "te-IN").text == "five thousand రూపాయలు."
 
 
 # ---------- cleaning, formatting, odd input ----------

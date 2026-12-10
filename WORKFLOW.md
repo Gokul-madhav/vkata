@@ -1,7 +1,7 @@
 # vkata: how the whole project works
 
 > **What this file is:** a short map of the project guide. The full guide is split into small files in `docs/workflow/`, so you only open the part you need.
-> **Last updated:** 2026-12-09 (guide split into small files to save reading time)
+> **Last updated:** 2026-12-10 (background voices no longer interrupt the agent; natural speaking rules)
 
 ## In one minute
 

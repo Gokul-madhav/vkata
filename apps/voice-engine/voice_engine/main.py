@@ -194,7 +194,8 @@ async def _serve_plivo(
                 provider_call_id=start.call_id or None,
             )
         except ApiClientError as e:
-            log.warning("voice session refused", extra={"status": e.status_code})
+            # status None = no answer from the api (timeout or unreachable); else the api said no.
+            log.warning("voice session refused", extra={"status": e.status_code, "error": str(e)})
             await websocket.close(code=WS_POLICY, reason="session refused")
             return
         agent = parse_agent(data["agent"])
@@ -264,7 +265,7 @@ async def _serve_browser_test(
 
         tools = DryRunBackend(retrieve)
 
-        async def no_event(_kind: str) -> None:
+        async def no_event(_kind: str, _detail: str = "") -> None:
             return None
 
         async def completed(reason: str, usage: Usage, _sources: dict[str, str]) -> None:

@@ -174,7 +174,7 @@ export function VoiceSection({ config, set, catalog, disabled }: SectionProps) {
           )}
         </Field>
       </div>
-      <Field label={t("agent.f.greeting")} hint={t("agent.f.greetingHint", { lang: lang(config.languages[0] ?? "en-IN") })}>
+      <Field label={t("agent.f.greeting")} hint={t("agent.f.greetingHint", { lang: lang(config.languages[0] ?? "en-IN"), ph: "{{name}}" })}>
         {(p) => <Textarea {...p} value={config.greeting} maxLength={1000} disabled={disabled} onChange={(e) => set({ greeting: e.target.value })} />}
       </Field>
     </div>

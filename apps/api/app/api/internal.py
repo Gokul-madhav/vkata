@@ -30,8 +30,10 @@ from app.core.errors import AppError
 from app.core.settings import ApiSettings
 from app.database.tenant import set_tenant
 from app.modules.agents.models import AgentVersion
+from app.modules.agents.personalize import personalize
 from app.modules.calls.models import Call
 from app.modules.calls.state import apply_transition
+from app.modules.contacts.models import Contact
 from app.modules.knowledge.service import retrieve
 from app.modules.telephony.callbacks import verify_session_token
 
@@ -261,6 +263,12 @@ async def open_voice_session(
     agent = await runtime_config(
         session, redis, settings, call.organization_id, call.agent_version_id
     )
+    # {{name}} in the greeting/prompt -> this call's contact (agents/personalize.py).
+    contact = await session.get(Contact, call.contact_id) if call.contact_id else None
+    system, config = personalize(
+        agent.system_prompt, agent.config, contact.name if contact else None
+    )
+    agent = agent.model_copy(update={"system_prompt": system, "config": config})
     version = await session.get(AgentVersion, call.agent_version_id)
     out = VoiceSessionOut(
         call_id=call.id,

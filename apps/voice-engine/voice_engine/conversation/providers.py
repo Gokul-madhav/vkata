@@ -7,18 +7,22 @@ vendor is a catalog entry in the api plus a branch here. Unknown choices raise
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
+import aiohttp
 from pipecat.pipeline.llm_switcher import LLMSwitcher
 from pipecat.pipeline.service_switcher import ServiceSwitcherStrategyFailover
 from pipecat.services.anthropic.llm import AnthropicLLMService
 from pipecat.services.openai.llm import OpenAILLMService
 from pipecat.services.sarvam.llm import SarvamLLMService
 from pipecat.services.sarvam.stt import SarvamSTTService
-from pipecat.services.sarvam.tts import SarvamTTSService
+from pipecat.services.sarvam.tts import SarvamHttpTTSService, SarvamTTSService
+from pipecat.services.tts_service import TextAggregationMode
 from pipecat.transcriptions.language import Language
 
 from voice_engine.conversation.agent import AgentRuntime, ProviderChoice
+from voice_engine.delivery.aggregation import DeliveryTextAggregator
 from voice_engine.settings import VoiceSettings
 
 SARVAM_LANGUAGE = {"en-IN": Language.EN_IN, "hi-IN": Language.HI_IN, "te-IN": Language.TE_IN}
@@ -63,27 +67,85 @@ def build_tts(
     settings: VoiceSettings,
     sample_rate: int,
     text_transforms: list[tuple[str, Any]] | None = None,
+    on_phrase: Callable[[], None] | None = None,
 ) -> Any:
     """`text_transforms` (the speech preparation layer) change only the text sent to the
-    voice; the transcript and LLM context keep the text as the LLM wrote it."""
+    voice; the transcript and LLM context keep the text as the LLM wrote it.
+
+    Streaming delivery (docs/speech-delivery.md): LLM text is cut into sentences (or phrases)
+    by `DeliveryTextAggregator` and sent to Sarvam's WebSocket as each piece completes; Sarvam
+    starts speaking once `tts_min_chunk_size` characters are buffered. `on_phrase` is told
+    each time a piece is cut (timing only)."""
     choice = agent.tts
-    if choice.provider == "sarvam":
-        tts_settings: dict[str, Any] = {
-            "model": choice.model,
-            "language": SARVAM_LANGUAGE.get(agent.language, Language.EN_IN),
-            "pace": agent.speaking_speed,
-        }
-        if agent.voice:
-            tts_settings["voice"] = agent.voice
+    if choice.provider != "sarvam":
+        raise ProviderConfigError(f"unknown TTS provider {choice.label}")
+    tts_settings: dict[str, Any] = {
+        "model": choice.model,
+        "language": SARVAM_LANGUAGE.get(agent.language, Language.EN_IN),
+        "pace": agent.speaking_speed,
+    }
+    if agent.voice:
+        tts_settings["voice"] = agent.voice
+    token_mode = settings.tts_aggregation_mode == "token"
+    common: dict[str, Any] = {
+        "api_key": _key(settings.sarvam_api_key, "SARVAM_API_KEY"),
         # Synthesise at the line rate: no resampling, and 24 kHz showed multi-second first
         # audio on later turns of a long-lived socket in the spike (ADR 0001).
-        return SarvamTTSService(
-            api_key=_key(settings.sarvam_api_key, "SARVAM_API_KEY"),
-            sample_rate=sample_rate,
-            settings=SarvamTTSService.Settings(**tts_settings),
-            text_transforms=text_transforms or None,
+        "sample_rate": sample_rate,
+        "text_transforms": text_transforms or None,
+        "text_aggregation_mode": (
+            TextAggregationMode.TOKEN if token_mode else TextAggregationMode.SENTENCE
+        ),
+        # Sentences reach Sarvam with their spaces trimmed; without this its buffer reads
+        # "Hello!How are you?" and the pause between sentences can be lost.
+        "append_trailing_space": True,
+    }
+    if settings.tts_streaming_enabled:
+        tts: Any = SarvamTTSService(
+            settings=SarvamTTSService.Settings(
+                **tts_settings,
+                # Sarvam's own buffer (30-200 chars): it waits for this much text (or a flush)
+                # before speaking. Pipecat's default 50 held short first sentences back.
+                min_buffer_size=settings.tts_min_chunk_size,
+                max_chunk_length=settings.tts_max_chunk_size,
+            ),
+            # Sarvam's audio carries no reply ID, so Pipecat ends a reply after this much
+            # quiet from Sarvam. Its default (3 s) ended long replies early when one sentence
+            # came back slowly: the late sentence then played after the turn was over.
+            # A reply still ends at once on Sarvam's own "final" event.
+            stop_frame_timeout_s=settings.tts_stop_timeout_s,
+            **common,
         )
-    raise ProviderConfigError(f"unknown TTS provider {choice.label}")
+    else:
+        tts = _SarvamHttpTTS(settings=_SarvamHttpTTS.Settings(**tts_settings), **common)
+    if not token_mode:
+        aggregator = DeliveryTextAggregator(
+            mode=settings.tts_aggregation_mode,  # type: ignore[arg-type]
+            min_chars=settings.tts_min_chunk_size,
+            max_chars=settings.tts_max_chunk_size,
+            max_wait_ms=settings.tts_max_aggregation_wait_ms,
+            language=tts._text_aggregator.language,
+            on_piece=on_phrase,
+        )
+        tts._text_aggregator = aggregator  # Pipecat 1.17 builds its own; ours extends it
+    return tts
+
+
+class _SarvamHttpTTS(SarvamHttpTTSService):
+    """Sarvam's HTTP TTS with its own HTTP session for the call (TTS_STREAMING_ENABLED=false)."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(aiohttp_session=None, **kwargs)  # type: ignore[arg-type]
+
+    async def setup(self, setup: Any) -> None:
+        await super().setup(setup)
+        self._session = aiohttp.ClientSession()
+
+    async def cleanup(self) -> None:
+        await super().cleanup()  # type: ignore[no-untyped-call]
+        session: aiohttp.ClientSession | None = getattr(self, "_session", None)
+        if session is not None and not session.closed:
+            await session.close()
 
 
 def _llm(choice: ProviderChoice, system_prompt: str, settings: VoiceSettings) -> Any:

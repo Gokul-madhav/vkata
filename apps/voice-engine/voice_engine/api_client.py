@@ -7,6 +7,7 @@ that organization, so a bug here can't read another tenant's agent.
 
 from __future__ import annotations
 
+import asyncio
 import time
 import uuid
 from typing import Any
@@ -49,12 +50,16 @@ def service_token(
     return jwt.encode(claims, secret, algorithm="HS256")
 
 
+SESSION_RETRY_DELAY_S = 0.3
+
+
 class InternalApiClient:
     def __init__(self, settings: VoiceSettings, client: httpx.AsyncClient | None = None) -> None:
         self._secret = settings.internal_service_secret.get_secret_value()
         self._client = client or httpx.AsyncClient(
             base_url=settings.api_internal_url, timeout=settings.api_timeout_s
         )
+        self._session_timeout_s = settings.api_session_timeout_s
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -108,14 +113,26 @@ class InternalApiClient:
     async def open_voice_session(
         self, token: str, *, stream_id: str | None, provider_call_id: str | None
     ) -> dict[str, Any]:
-        """Phase 5: the per-call token from the Stream's extraHeaders is the credential."""
-        try:
-            resp = await self._client.post(
-                "/internal/v1/voice-sessions",
-                json={"token": token, "stream_id": stream_id, "provider_call_id": provider_call_id},
-            )
-        except httpx.HTTPError as e:
-            raise ApiClientError(f"api unreachable ({type(e).__name__})") from e
+        """Phase 5: the per-call token from the Stream's extraHeaders is the credential.
+
+        If this fails the call is hung up, so it gets its own long timeout
+        (`API_SESSION_TIMEOUT_S`), and one retry when the request never reached the api (a
+        connection error). A request that did reach it is not retried: the api may already have
+        moved the call to in_progress."""
+        body = {"token": token, "stream_id": stream_id, "provider_call_id": provider_call_id}
+        for attempt in range(2):
+            try:
+                resp = await self._client.post(
+                    "/internal/v1/voice-sessions", json=body, timeout=self._session_timeout_s
+                )
+                break
+            except (httpx.ConnectError, httpx.ConnectTimeout) as e:  # never reached the api
+                if attempt == 0:
+                    await asyncio.sleep(SESSION_RETRY_DELAY_S)
+                    continue
+                raise ApiClientError(f"api unreachable ({type(e).__name__})") from e
+            except httpx.HTTPError as e:
+                raise ApiClientError(f"api unreachable ({type(e).__name__})") from e
         if resp.status_code != 200:
             raise ApiClientError(f"api returned HTTP {resp.status_code}", resp.status_code)
         data: dict[str, Any] = resp.json()

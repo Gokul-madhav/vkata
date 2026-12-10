@@ -10,6 +10,8 @@ import httpx
 import pytest
 
 from app.modules.agent_builder.llm import BuilderError, FakeBuilder
+from app.modules.agent_builder.schemas import BuildIn
+from app.modules.agent_builder.service import config_from_build
 from app.modules.agents.config import AgentConfig
 from app.modules.agents.prompt import build_system_prompt
 from app.modules.members.roles import Role
@@ -288,3 +290,32 @@ def test_call_flow_and_capture_fields_reach_the_prompt() -> None:
         AgentConfig.model_validate(
             {"capture_fields": [{"key": "a", "label": "A"}, {"key": "a", "label": "B"}]}
         )
+
+
+def test_build_steps_carry_their_example_line_and_faqs_join_the_facts() -> None:
+    data = {
+        "name": "Kavya",
+        "business_info": "We build web, mobile and AI apps.",
+        "faqs": [
+            {"question": "Do you do mobile apps?", "answer": "Yes, Android and iOS."},
+            {"question": "", "answer": "dropped"},
+        ],
+        "call_flow": [
+            {
+                "label": "Qualify project",
+                "instructions": "Ask the project type first, then the stack.",
+                "example_line": "ఏ టైప్ ప్రాజెక్ట్ ప్లాన్ చేస్తున్నారు అండి?",
+                "move_on_when": "once you know the type and stack",
+            }
+        ],
+    }
+    body = BuildIn.model_validate({**BRIEF, "answers": {}})
+    _, config = config_from_build(data, body)
+    step = config["call_flow"][0]
+    assert step["instructions"] == (
+        "Ask the project type first, then the stack. For example: 'ఏ టైప్ ప్రాజెక్ట్ ప్లాన్ చేస్తున్నారు అండి?'"
+    )
+    assert config["business_info"] == (
+        "We build web, mobile and AI apps.\n\nCommon questions:\n"
+        "Q: Do you do mobile apps? A: Yes, Android and iOS."
+    )

@@ -29,6 +29,7 @@ from app.modules.agents import service
 from app.modules.agents.catalog import catalog
 from app.modules.agents.config import publish_problems
 from app.modules.agents.models import Agent, AgentVersion
+from app.modules.agents.personalize import TEST_NAME, personalize
 from app.modules.agents.prompt import TEMPLATE_VERSION, build_system_prompt
 from app.modules.agents.schemas import (
     AgentCreate,
@@ -242,6 +243,8 @@ async def voice_test_session(
         problems = [p for p in publish_problems(agent.name, draft) if "voice" in p.lower()]
         if problems:
             raise AppError("not_ready", " ".join(problems), 422)
+    # A test has no contact: {{name}} becomes a sample name, as a real caller would hear it.
+    system, config = personalize(system, config, TEST_NAME)
     ticket = new_test_ticket()
     payload = {
         "organization_id": str(ctx.organization_id),

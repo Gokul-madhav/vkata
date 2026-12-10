@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import Field, SecretStr
 
@@ -21,6 +22,9 @@ class VoiceSettings(BaseServiceSettings):
     # Shared with the api: signs the service tokens for /internal/v1 (ADR 0006).
     internal_service_secret: SecretStr = SecretStr("local-dev-only-internal-secret-change-me-00")
     api_timeout_s: float = 2.0
+    # Opening the voice session when the call connects: the caller hears a short pause while
+    # it waits, but a timeout here hangs up the call, so it gets far more room than 2 s.
+    api_session_timeout_s: float = Field(default=8.0, ge=1.0, le=30.0)
     # Pipecat's own log level (loguru). Never DEBUG in shared environments: it logs transcripts.
     pipecat_log_level: str = "WARNING"
 
@@ -34,6 +38,15 @@ class VoiceSettings(BaseServiceSettings):
 
     # ---- turn taking (ADR 0001: VAD 0.2 s + speech timeout 0.4 s measured best) ----
     vad_stop_secs: float = Field(default=0.2, ge=0.1, le=1.5)
+    # Voice must last this long, be this likely speech and this loud before it counts
+    # (Pipecat defaults 0.2 s / 0.7 / 0.6): short noises and far-away voices are ignored.
+    vad_start_secs: float = Field(default=0.3, ge=0.1, le=1.0)
+    vad_confidence: float = Field(default=0.7, ge=0.3, le=0.95)
+    vad_min_volume: float = Field(default=0.6, ge=0.0, le=1.0)
+    # While the agent speaks, the caller must say this many words (as transcribed) to
+    # interrupt it. Background voices (a video, people nearby) no longer cut the agent off
+    # on a sound alone. 1 = the old behaviour (any voice interrupts).
+    barge_in_min_words: int = Field(default=3, ge=1, le=10)
     turn_speech_timeout_s: float = Field(default=0.4, ge=0.1, le=2.0)
 
     # ---- conversation control ----
@@ -56,11 +69,38 @@ class VoiceSettings(BaseServiceSettings):
     # Numbers, money, dates, times, units -> spoken words (English); symbols -> native words
     # (Hindi/Telugu keep digits for Sarvam to read).
     speech_normalization_enabled: bool = True
+    # Hindi/Telugu calls say numbers in English words, as Indian callers do ("five thousand
+    # రూపాయలు", "nine eight four..."). Off = Sarvam reads digits in the call's language.
+    speech_numbers_in_english: bool = True
     pronunciation_dictionary_enabled: bool = True
     # Optional extra dictionary on top of the built-in one, in Sarvam's JSON format.
     pronunciation_dictionary_path: str = ""
     # A spoken sentence longer than this is split at its own comma nearest the middle.
     speech_max_sentence_chars: int = Field(default=220, ge=0, le=2000)
+
+    # ---- streaming speech delivery (voice_engine/delivery, docs/speech-delivery.md) ----
+    # Sarvam's WebSocket streaming TTS (default). Off = Sarvam's HTTP API, one request per
+    # text chunk (the rollback switch; slower first audio).
+    # How long Sarvam may go quiet in the middle of a reply before the reply counts as done.
+    tts_stop_timeout_s: float = Field(default=8.0, ge=2.0, le=20.0)
+    tts_streaming_enabled: bool = True
+    # How LLM text is cut before the voice: "sentence" (default, most natural), "phrase"
+    # (also at , ; : once long enough, or after the wait below) or "token" (every token).
+    tts_aggregation_mode: Literal["sentence", "phrase", "token"] = "sentence"
+    # Characters Sarvam buffers before it starts speaking (its min_buffer_size, 30-200) and
+    # the shortest phrase the "phrase" mode sends.
+    tts_min_chunk_size: int = Field(default=30, ge=30, le=200)
+    # Longest piece sent at once (Sarvam's max_chunk_length, 50-500); longer text is cut at a
+    # word boundary, never inside a word.
+    tts_max_chunk_size: int = Field(default=150, ge=50, le=500)
+    # "phrase" mode: text waiting this long (and at least the minimum size) is sent at the
+    # next word boundary. 0 = no time limit.
+    tts_max_aggregation_wait_ms: int = Field(default=1000, ge=0, le=10000)
+    # Most seconds of agent audio one reply may hold before extra audio is dropped (memory
+    # bound per call; a normal reply is well under 30 s).
+    tts_audio_buffer_limit: float = Field(default=60.0, ge=5.0, le=600.0)
+    # The caller may talk over the agent (stops its audio). Off = the agent always finishes.
+    tts_barge_in_enabled: bool = True
 
     # ---- browser voice test (agent console) ----
     browser_test_enabled: bool = True

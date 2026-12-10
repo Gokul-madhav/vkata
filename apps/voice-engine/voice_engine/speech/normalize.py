@@ -6,10 +6,14 @@ Telugu script = Telugu, English letters only = English):
 - English: numbers, money, dates, times, percentages, units and ordinals become English words,
   the Indian way ("₹1,50,000" -> "one lakh fifty thousand rupees", "10:30 AM" -> "ten thirty
   AM", "08/12/2026" -> "eighth December twenty twenty-six", day first as in India).
-- Hindi / Telugu: digits stay digits. Sarvam's own preprocessing (always on for bulbul:v3 and
-  v4-flash) reads digits in the voice's language correctly; a hand-written Hindi or Telugu
-  number table would be worse. Only symbols around them get the native word
-  ("₹5000" -> "5000 रुपये" / "5000 రూపాయలు", "10%" -> "10 प्रतिशत" / "10 శాతం").
+- Hindi / Telugu, numbers in English (default, SPEECH_NUMBERS_IN_ENGLISH): Indian callers say
+  numbers in English inside Hindi or Telugu ("five thousand రూపాయలు", "ten thirty కి"), so
+  amounts, times, dates, phone numbers and plain numbers get the English words above, while the
+  word for the unit stays native ("₹5000" -> "five thousand రూపాయలు", "10%" -> "ten శాతం").
+  A digit glued to a Telugu/Hindi suffix ("5వ", "3रा") is left for Sarvam to read natively.
+- Hindi / Telugu, numbers native (SPEECH_NUMBERS_IN_ENGLISH=false): digits stay digits and
+  Sarvam reads them in the voice's language ("ఒకటి రెండు"); only symbols get the native word
+  ("₹5000" -> "5000 రూపాయలు").
   Hindi and Telugu words are never changed or transliterated.
 - Every language: phone numbers, OTPs, PINs, codes and long digit runs are read digit by digit
   (the exact digits matter), ordinals ("2nd" -> "second") and common English abbreviations
@@ -259,9 +263,13 @@ def _ends_sentence(match: re.Match[str]) -> bool:
 class Normalizer:
     """Applies the rules to one piece of text. Not shared between threads (it counts)."""
 
-    def __init__(self, language: str, protected: Protected) -> None:
+    def __init__(
+        self, language: str, protected: Protected, *, english_numbers: bool = False
+    ) -> None:
         self.language = language
         self.english = language == ENGLISH
+        # Numbers as English words: always in English text, and in Hindi/Telugu when asked.
+        self.num_en = self.english or english_numbers
         self.protected = protected
         self.count = 0
 
@@ -295,19 +303,24 @@ class Normalizer:
         if self.english:
             return self._money(amount, scale, ("rupee", "rupees"), ("paisa", "paise"))
         native = RUPEES.get(self.language, "rupees")
+        if self.num_en:  # "five thousand రూపాయలు", "two lakh रुपये"
+            scale_word = _SCALE_WORDS.get((scale or "").lower())
+            words = decimal_to_words(amount)
+            return f"{words} {scale_word} {native}" if scale_word else f"{words} {native}"
         return f"{amount}{f' {scale}' if scale else ''} {native}"
 
     def _dollars(self, m: re.Match[str]) -> str:
-        if not self.english:
+        if not self.num_en:
             return m.group(0)
         return self._money(m.group(1), m.group(2), ("dollar", "dollars"), ("cent", "cents"))
 
     def _percent(self, m: re.Match[str]) -> str:
         if self.english:
             return f"{decimal_to_words(m.group(1))} percent"
-        return f"{m.group(1)} {PERCENT.get(self.language, 'percent')}"
+        number = decimal_to_words(m.group(1)) if self.num_en else m.group(1)
+        return f"{number} {PERCENT.get(self.language, 'percent')}"
 
-    # ---- dates and times (English only: Sarvam reads them natively in Hindi and Telugu)
+    # ---- dates and times (as English words when numbers are spoken in English)
 
     @staticmethod
     def _date(day: int, month: str, year: str | None, *, month_first: bool = False) -> str | None:
@@ -355,14 +368,14 @@ class Normalizer:
 
     def _time_ampm(self, m: re.Match[str]) -> str:
         hour = int(m.group(1))
-        if not self.english or not 1 <= hour <= 12:
+        if not self.num_en or not 1 <= hour <= 12:
             return m.group(0)
         spoken = self._clock(hour, int(m.group(2) or 0), f"{m.group(3).upper()}M")
         # "at 5 p.m." ending the sentence keeps its full stop.
         return spoken + ("." if m.group(4) and _ends_sentence(m) else "")
 
     def _time_24h(self, m: re.Match[str]) -> str:
-        if not self.english:
+        if not self.num_en:
             return m.group(0)
         return self._clock(int(m.group(1)), int(m.group(2)), None)
 
@@ -370,13 +383,13 @@ class Normalizer:
 
     def _digit_groups(self, *groups: str | None) -> str:
         parts = [re.sub(r"\D", "", g) for g in groups if g and re.sub(r"\D", "", g)]
-        if self.english:
+        if self.num_en:
             return ", ".join(digits_to_words(p) for p in parts)
         return ", ".join(" ".join(p) for p in parts)
 
     def _mobile(self, m: re.Match[str]) -> str:
         spoken = self._digit_groups(m.group(1), m.group(2), m.group(3))
-        plus = self.english and (m.group(1) or "").startswith("+")
+        plus = self.num_en and (m.group(1) or "").startswith("+")
         return f"plus {spoken}" if plus else spoken
 
     def _phone(self, m: re.Match[str]) -> str:
@@ -436,7 +449,7 @@ class Normalizer:
         text = self._sub(CURRENCY_PREFIX, self._rupees, text)
         text = self._sub(CURRENCY_SUFFIX, self._rupees, text)
         text = self._sub(DOLLARS, self._dollars, text)
-        if self.english:
+        if self.num_en:
             text = self._sub(DATE_ISO, self._date_iso, text)
             text = self._sub(DATE_NUMERIC, self._date_numeric, text)
             text = self._sub(DATE_DAY_MONTH, self._date_day_month, text)
@@ -454,7 +467,7 @@ class Normalizer:
         if self.english:
             text = self._sub(UNIT, self._unit, text)
         text = self.protected.protect(IDENTIFIER, text)
-        if self.english:
+        if self.num_en:
             text = self._sub(RANGE, self._range, text)
             text = self._sub(NUMBER, self._number, text)
         return text

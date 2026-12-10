@@ -71,6 +71,7 @@ EndReason = Literal[
     "silence",
     "max_duration",
     "technical",
+    "vendor_credits",  # a voice vendor account (Sarvam) has no credits left
     "caller_hung_up",
     "shutdown",
     "other",
@@ -136,7 +137,10 @@ async def call_event(
     body: CallEventIn, call: CallScope, session: SessionDep, settings: SettingsDep, tasks: TasksDep
 ) -> Ok:
     if body.type == "error":
-        log.warning("voice-engine reported an error", extra={"call_id": str(call.id)})
+        log.warning(
+            "voice-engine reported an error",
+            extra={"call_id": str(call.id), "detail": body.detail},
+        )
         return Ok()
     # The pipeline has spoken the recording disclosure: only now may recording start.
     version = await session.get(AgentVersion, call.agent_version_id)

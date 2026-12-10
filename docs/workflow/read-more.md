@@ -7,6 +7,7 @@
 | Call + campaign lifecycle | `docs/call-lifecycle.md` |
 | Voice engine | `docs/voice-engine.md` |
 | Natural speech (speech preparation, pronunciation dictionary) | `docs/speech-preparation.md` |
+| Streaming speech delivery (aggregation, Sarvam streaming, barge-in, audio format, timing) | `docs/speech-delivery.md` |
 | Telephony / Plivo | `docs/telephony.md`, `docs/decisions/0002-plivo.md` |
 | Database tables | `docs/data-model.md` |
 | API endpoints | `docs/api-contract.md` |

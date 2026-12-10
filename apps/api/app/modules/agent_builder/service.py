@@ -160,19 +160,33 @@ async def questions(llm: BuilderModel, body: BriefIn) -> QuestionsOut:
 
 _STEP = _obj(
     {
-        "label": {"type": "string", "description": "2-5 words."},
+        "label": {"type": "string", "description": "2-5 words, e.g. 'Qualify project need'."},
         "instructions": {
             "type": "string",
-            "description": "What the agent does in this step, in English, addressed to the "
-            "agent, ending with one example line in the call language in single quotes.",
+            "description": "3-6 sentences in English addressed to the agent: what to say or "
+            "ask in this step (one question at a time, in order), how to react to the "
+            "caller's answers, what to skip if already known, what to do if they hesitate "
+            "or don't know. No example line here.",
         },
-        "move_on_when": {"type": "string", "description": "Condition to go to the next step."},
+        "example_line": {
+            "type": "string",
+            "description": "One natural sentence the agent could say in this step, in the "
+            "call language, written the way people really talk on the phone.",
+        },
+        "move_on_when": {
+            "type": "string",
+            "description": "Concrete condition to go to the next step, tied to what was "
+            "learned, e.g. 'once you know the project type, stack, deadline and budget'.",
+        },
     }
 )
 _FIELD = _obj(
     {
         "label": {"type": "string"},
-        "hint": {"type": "string", "description": "What exactly to find out, one line."},
+        "hint": {
+            "type": "string",
+            "description": "What exactly to find out and in what form, one line.",
+        },
         "kind": {"type": "string", "enum": ["text", "number", "yes_no", "choice", "date"]},
         "choices": _string_list("Options when kind is 'choice', else empty."),
         "required": {"type": "boolean"},
@@ -187,9 +201,20 @@ AGENT_SCHEMA = _obj(
         "communication_style": {"type": "string"},
         "business_info": {
             "type": "string",
-            "description": "Only facts the owner gave. Empty if none. Never invent facts.",
+            "description": "Only facts the owner gave, as short lines (services, prices, "
+            "timings, location, offers). Empty if none. Never invent facts.",
         },
-        "greeting": {"type": "string"},
+        "faqs": {
+            "type": "array",
+            "description": "Questions callers are likely to ask that the owner's facts answer. "
+            "Empty if the owner gave no facts. Never invent answers.",
+            "items": _obj({"question": {"type": "string"}, "answer": {"type": "string"}}),
+        },
+        "greeting": {
+            "type": "string",
+            "description": "First words of the call, in the call language. May use {{name}} "
+            "for the person's name.",
+        },
         "call_flow": {"type": "array", "items": _STEP},
         "capture_fields": {"type": "array", "items": _FIELD},
         "conversation_rules": _string_list("Business-specific rules, imperative, max 10."),
@@ -203,28 +228,76 @@ AGENT_SCHEMA = _obj(
 )
 
 BUILD_SYSTEM = """\
-You design AI voice agents that make phone calls for Indian businesses. From the owner's brief \
-and answers, write the complete agent as JSON.
+You design AI voice agents that make and take phone calls for Indian businesses. From the \
+owner's brief and answers, write the complete agent as JSON. The owner will use it as is, so \
+it must be specific to this business and ready to call real people.
 
-How to write it:
-- Instructions (objective, personality, style, call flow steps, rules, objection responses, \
-closing) are in English, addressed to the agent ("Ask...", "Explain...").
-- The greeting, and the example lines inside call flow steps, are what the agent says aloud, \
-in the call language. {style}
-- The greeting is one or two short sentences: say hello, give the agent's name and the \
-business, and check it is a good time or confirm who you are speaking to. No placeholders \
-such as {{{{name}}}}: the greeting is spoken exactly as written. The agent is an AI and never \
+Language:
+- Everything addressed to the agent (objective, personality, style, step instructions, rules, \
+objection responses, closing) is in English ("Ask...", "Explain...").
+- What the agent says aloud (the greeting, each step's example_line, objection responses' \
+wording if quoted) is in the call language. {style}
+
+Greeting (the first words when the call connects):
+- Outbound (bulk or instant): one short line that checks you are speaking to the right \
+person, using {{{{name}}}} for their name, e.g. Telugu "హలో అండి, {{{{name}}}} గారితో \
+మాట్లాడుతున్నానా?", Hindi "हैलो जी, क्या मेरी बात {{{{name}}}} जी से हो रही है?", English \
+"Hi, am I speaking with {{{{name}}}}?". The introduction and reason for the call come in \
+step 1, after they answer. {{{{name}}}} is the only placeholder allowed anywhere.
+- Inbound: greet, give the business name and the agent's name, and offer help. No placeholder.
+- The agent introduces itself like a person from the team: its name and the business name \
+the owner gave (if none was given, "from the <kind of business> team", never "from the \
+company"). It does not say "AI assistant", "agent" or "bot" in the greeting or introduction, \
+and no step tells it to. It is still an AI: if asked, it says so honestly, and it never \
 claims to be human.
-- call_flow: 3 to 6 steps in call order, from the reason for the call to the close. One \
-question at a time; collect the details over the steps, never as a questionnaire.
-- capture_fields: one per detail the owner wants collected, plus any the flow obviously needs.
-- conversation_rules: the owner's "never say" items plus rules specific to this business. Do \
-not repeat general phone manners (short replies, one question at a time, being polite): \
-those are already built in.
-- objection_handling: the objection the owner answered, plus 2-3 other likely ones.
-- business_info: only facts the owner stated. Never invent prices, offers, addresses, \
-timings or guarantees.
-- The agent's name is a short Indian female first name (the voices are female)."""
+
+call_flow: 4 to 6 steps in call order. Use this shape, adapted to the business:
+1. Context and reason for the call: who you are (agent name, business), why you are calling \
+(what the person did, e.g. "you enquired on our Instagram ad"), and end with the first real \
+question. For inbound: understand why they called.
+2. Qualify / understand the need: ask for the details the owner wants, ONE question at a \
+time in a sensible order; react briefly and naturally to each answer before the next \
+question; skip anything already known; if they don't know an answer (e.g. budget), accept \
+it and move on.
+3. Value and doubts: briefly connect what they said to what the business offers (only facts \
+the owner gave), answer questions, handle hesitation.
+4. Next step: secure the owner's goal (meeting, site visit, demo, payment, callback): offer \
+a concrete option, agree a date and time, and confirm how to send details (for example \
+WhatsApp on this number).
+5. Close: confirm what was agreed in one sentence, say what happens next, thank them warmly.
+Add a step only when the business needs it. Every step has instructions, an example_line \
+and a concrete move_on_when (the last step's move_on_when is empty).
+
+capture_fields: every detail the owner wants collected, with a precise hint, plus the \
+outcome fields the flow needs: the agreed next step or meeting time (kind "date"), the \
+preferred contact channel when details will be sent, and "Interest level" (kind "choice", \
+choices High, Medium, Low). Use "number" only for real numbers, "choice" for a fixed set.
+
+conversation_rules: the owner's "never say" items and rules specific to this business only. \
+General phone manners (short replies, one question at a time, politeness, language \
+mirroring) are already built in: do not repeat them.
+
+objection_handling: the objection the owner answered, plus 2-3 other objections this kind of \
+caller really raises (busy now, already have someone, too costly, just enquiring, send \
+details on WhatsApp), each with a short, honest response.
+
+business_info and faqs: only facts the owner stated. Never invent prices, offers, \
+addresses, timings, guarantees or names.
+
+end_call_conditions: 2-4 situations (wrong person, not interested after one gentle try, \
+asks not to be called, goal reached).
+
+Sounding human, not scripted:
+- Example lines are short (under 20 words) and each starts differently. Most start straight \
+with the point or question; at most two in the whole flow start with a reaction word, and \
+never the same one (no "సూపర్!" / "बढ़िया!" / "Great!" on every line).
+- Example lines never repeat the caller's answer back ("3 BHK, nice!") and never read out a \
+list: ask an open question ("ఏ area చూస్తున్నారు?"), naming at most two options.
+- Steps that share facts (offers, prices, features) say to share ONE fact per reply, the one \
+that fits what the caller just said, and keep the rest for later or for when they ask.
+- communication_style describes the tone in words; it does not list stock words to repeat.
+
+The agent's name is a short Indian female first name (the voices are female)."""
 
 
 def _answers_text(body: BuildIn) -> str:
@@ -244,6 +317,28 @@ def _answers_text(body: BuildIn) -> str:
     if never:
         lines.append("Never say or promise: " + "; ".join(never))
     return "\n".join(lines) or "(The owner skipped the questions: infer sensible defaults.)"
+
+
+def _step_text(step: dict[str, Any]) -> str:
+    """The step's instructions with its example line, the way the agent prompt reads them."""
+    text = _s(step.get("instructions"), 2000)
+    line = _s(step.get("example_line"), 400).strip("'\"")
+    if line and line not in text:
+        text = f"{text.rstrip()} For example: '{line}'"
+    return text[:2000]
+
+
+def _business_info(data: dict[str, Any]) -> str:
+    """The owner's facts, then the likely questions they answer ("Q: ... A: ...")."""
+    info = _s(data.get("business_info"), 4000)
+    faqs = [
+        f"Q: {_s(f.get('question'), 300)} A: {_s(f.get('answer'), 600)}"
+        for f in (data.get("faqs") or [])
+        if isinstance(f, dict) and _s(f.get("question"), 300) and _s(f.get("answer"), 600)
+    ][:15]
+    if faqs:
+        info = (info + "\n\n" if info else "") + "Common questions:\n" + "\n".join(faqs)
+    return info[:4000]
 
 
 def config_from_build(data: dict[str, Any], body: BuildIn) -> tuple[str, dict[str, Any]]:
@@ -271,7 +366,7 @@ def config_from_build(data: dict[str, Any], body: BuildIn) -> tuple[str, dict[st
     steps = [
         {
             "label": _s(s.get("label"), 120),
-            "instructions": _s(s.get("instructions"), 2000),
+            "instructions": _step_text(s),
             "move_on_when": _s(s.get("move_on_when"), 300),
         }
         for s in (data.get("call_flow") or [])
@@ -288,7 +383,7 @@ def config_from_build(data: dict[str, Any], body: BuildIn) -> tuple[str, dict[st
         "primary_objective": _s(data.get("primary_objective"), 4000),
         "personality": _s(data.get("personality"), 4000),
         "communication_style": _s(data.get("communication_style"), 4000),
-        "business_info": _s(data.get("business_info"), 4000),
+        "business_info": _business_info(data),
         "greeting": _s(data.get("greeting"), 1000),
         "call_flow": steps,
         "capture_fields": fields[:20],
@@ -379,8 +474,8 @@ Rules:
 - Change only what the request needs; everything else stays exactly as it is. For a list \
 field, return the complete new list (keep the items that should stay).
 - Instructions are in English, addressed to the agent. Spoken lines (greeting, example lines \
-in call flow steps) are in the agent's call language, natural and spoken. No placeholders \
-such as {{name}} in the greeting.
+in call flow steps) are in the agent's call language, natural and spoken. The only \
+placeholder allowed is {{{{name}}}} (the person's name, filled in on each call).
 - Never invent facts about the business (prices, offers, addresses, guarantees). If the \
 owner's request needs facts you don't have, ask for them and change nothing.
 - The agent is an AI and must never be told to claim to be human or to hide that calls may \

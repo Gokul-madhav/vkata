@@ -234,6 +234,19 @@ async def test_transcript_metrics_and_usage_are_stored_once(
 # ---------- tools ----------
 
 
+async def test_vendor_out_of_credits_is_its_own_end_reason(
+    vclient: httpx.AsyncClient, factory: Factory, app_engine: AsyncEngine, vsettings: ApiSettings
+) -> None:
+    org, call_id, _ = await live_call(vclient, factory, app_engine, vsettings)
+    base, h = f"/internal/v1/calls/{call_id}", svc(vsettings, org.id, call_id)
+    detail = "Sarvam credits exhausted: add credits in the Sarvam dashboard, then call again"
+    event = {"type": "error", "detail": detail}
+    assert (await vclient.post(f"{base}/events", json=event, headers=h)).status_code == 200
+    done = {"end_reason": "vendor_credits", "usage": {}, "sources": {}}
+    assert (await vclient.post(f"{base}/completed", json=done, headers=h)).status_code == 200
+    assert (await call_row(app_engine, org, call_id)).end_reason == "vendor_credits"
+
+
 async def test_followup_tools_create_tasks_for_the_calls_contact(
     vclient: httpx.AsyncClient,
     factory: Factory,

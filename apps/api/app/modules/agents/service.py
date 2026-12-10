@@ -19,6 +19,7 @@ from app.core.settings import ApiSettings
 from app.modules.agents.catalog import DEFAULT_TTS, TEST_CHAT_PROVIDERS, default_voice
 from app.modules.agents.config import AgentConfig, publish_problems
 from app.modules.agents.models import Agent, AgentVersion
+from app.modules.agents.personalize import TEST_NAME, personalize
 from app.modules.agents.prompt import (
     TEMPLATE_VERSION,
     KnowledgeSnippet,
@@ -366,6 +367,9 @@ async def test_chat(
             TEMPLATE_VERSION,
             None,
         )
+    # {{name}} -> a sample name, as a real caller would hear it (agents/personalize.py).
+    system, personal = personalize(system, {"greeting": config.greeting}, TEST_NAME)
+    config = config.model_copy(update={"greeting": personal["greeting"]})
     llm = config.providers.llm
     if llm.provider not in TEST_CHAT_PROVIDERS:
         raise AppError(

@@ -81,6 +81,10 @@ context keep the LLM's original text. At call time the system prompt also gets t
 natural-conversation rules (`CONVERSATION_GUIDE`). Details, rules, settings and rollback:
 [speech-preparation.md](speech-preparation.md).
 
+**Streaming delivery:** a custom text aggregator, an `AudioGuard` step before the transport
+output and a `SpeechTimingObserver` (`voice_engine/delivery`). Details, settings and rollback:
+[speech-delivery.md](speech-delivery.md).
+
 ## 4. Provider interfaces
 
 The vendor is chosen by config per agent version. Each interface is a thin factory around Pipecat's own service classes. We do not wrap frames, we only construct and configure the service.
