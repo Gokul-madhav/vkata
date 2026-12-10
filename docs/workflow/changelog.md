@@ -4,6 +4,7 @@ Newest first. Add one line whenever the workflow changes (new service, module, t
 
 | Date | Change |
 |---|---|
+| 2026-12-10 | New `docs/screens.md`: every web-next screen (32) with its address and purpose, the sidebar, and a tree map + diagram of which screen leads to which (for the redesign) |
 | 2026-12-10 | Background sounds added: office, café (restaurant chatter), traffic and nature (birds), from the owner's downloaded royalty-free files, converted to 16 kHz mono WAV with even loudness. New choices "Traffic" and "Nature". Still missing: call centre, retail |
 | 2026-12-10 | New agent setting **Background sound** (none, office, call centre, café, quiet room, retail) and **Background volume**: the sound loops quietly under the agent's voice for the whole call (Pipecat mixer, `voice_engine/conversation/ambient.py`). Sound files live in `apps/voice-engine/assets/ambient/` (see its README); only `quiet_room.wav` ships (generated room tone), the others must be added. A missing file = no background sound, the call still works |
 | 2026-12-10 | Speaking rules rebalanced after a test call felt stiff: warm, cheerful tone again, warm reactions on most answers (just not the same word back to back), the agent points out good news itself (budget fits a bigger option, an offer that applies), replies up to three short sentences. Builder example lines warm and lively again |
