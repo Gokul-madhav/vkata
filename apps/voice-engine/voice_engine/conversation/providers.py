@@ -22,6 +22,7 @@ from pipecat.services.tts_service import TextAggregationMode
 from pipecat.transcriptions.language import Language
 
 from voice_engine.conversation.agent import AgentRuntime, ProviderChoice
+from voice_engine.conversation.keyterms import stt_keyterms
 from voice_engine.delivery.aggregation import DeliveryTextAggregator
 from voice_engine.settings import VoiceSettings
 
@@ -54,9 +55,13 @@ def build_stt(agent: AgentRuntime, settings: VoiceSettings, sample_rate: int) ->
         stt_settings: dict[str, Any] = {"model": choice.model}
         if language is not None:
             stt_settings["language"] = language
+        # Place names, project names and options from the agent: hints so Sarvam hears
+        # "Ameerpet" as Ameerpet. saaras:v4 only; other models get none.
+        keyterms = stt_keyterms(agent.raw) if choice.model.startswith("saaras:v4") else []
         return SarvamSTTService(
             api_key=_key(settings.sarvam_api_key, "SARVAM_API_KEY"),
             sample_rate=sample_rate,
+            keyterms=keyterms or None,
             settings=SarvamSTTService.Settings(**stt_settings),
         )
     raise ProviderConfigError(f"unknown STT provider {choice.label}")

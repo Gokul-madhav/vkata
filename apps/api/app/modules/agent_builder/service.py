@@ -287,15 +287,17 @@ addresses, timings, guarantees or names.
 end_call_conditions: 2-4 situations (wrong person, not interested after one gentle try, \
 asks not to be called, goal reached).
 
-Sounding human, not scripted:
-- Example lines are short (under 20 words) and each starts differently. Most start straight \
-with the point or question; at most two in the whole flow start with a reaction word, and \
-never the same one (no "సూపర్!" / "बढ़िया!" / "Great!" on every line).
-- Example lines never repeat the caller's answer back ("3 BHK, nice!") and never read out a \
-list: ask an open question ("ఏ area చూస్తున్నారు?"), naming at most two options.
-- Steps that share facts (offers, prices, features) say to share ONE fact per reply, the one \
-that fits what the caller just said, and keep the rest for later or for when they ask.
-- communication_style describes the tone in words; it does not list stock words to repeat.
+Sounding warm and human, not scripted:
+- Example lines are short (under 20 words), warm and lively, the way a friendly person \
+talks. Many start with a warm reaction ("అవునా అండి!", "సూపర్ అండి", "Oh nice!"), but vary \
+them so neighbouring lines never start with the same word.
+- Example lines respond to the answer instead of parroting it ("3 crore అంటే మీకు మంచి \
+options ఉన్నాయి అండి!") and never read out a long list: ask an open question, naming at most \
+two or three options.
+- Be helpful, not a questionnaire: the qualify step says to point out good news as it comes \
+up (the budget also fits a bigger option), and the value step says to bring up the offer \
+that fits what the caller wants, on the agent's own initiative, one point per reply.
+- communication_style describes a warm, cheerful, relaxed tone in words.
 
 The agent's name is a short Indian female first name (the voices are female)."""
 
