@@ -30,6 +30,16 @@ export interface CaptureField {
   required: boolean;
 }
 
+export type AmbientSound =
+  | "none"
+  | "office"
+  | "call_centre"
+  | "cafe"
+  | "quiet_room"
+  | "retail"
+  | "traffic"
+  | "nature";
+
 export interface AgentConfig {
   description: string;
   personality: string;
@@ -40,6 +50,8 @@ export interface AgentConfig {
   voices: Partial<Record<LanguageCode, string>>;
   speaking_speed: number;
   audio_format: "mulaw_8k" | "l16_16k";
+  ambient_sound: AmbientSound;
+  ambient_volume: number;
   greeting: string;
   conversation_rules: string[];
   business_info: string;
@@ -103,6 +115,7 @@ export interface CatalogModel {
 export interface Catalog {
   languages: { code: LanguageCode; label: string }[];
   audio_formats: { code: AgentConfig["audio_format"]; label: string }[];
+  ambient_sounds?: { code: AmbientSound; label: string }[];
   stt: CatalogModel[];
   llm: CatalogModel[];
   tts: CatalogModel[];

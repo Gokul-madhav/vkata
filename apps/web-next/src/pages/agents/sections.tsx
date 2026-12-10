@@ -1,8 +1,10 @@
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import type { AgentConfig, CallStep, CaptureField, CaptureKind, Catalog, LanguageCode, Objection } from "../../api/agents";
+import type { AgentConfig, AmbientSound, CallStep, CaptureField, CaptureKind, Catalog, LanguageCode, Objection } from "../../api/agents";
 import { Button, Checkbox, ChipInput, Field, IconButton, Input, Select, Switch, Textarea } from "../../components/kit";
+
+const AMBIENT_SOUNDS: AmbientSound[] = ["none", "office", "call_centre", "cafe", "quiet_room", "retail", "traffic", "nature"];
 
 export interface SectionProps {
   config: AgentConfig;
@@ -171,6 +173,38 @@ export function VoiceSection({ config, set, catalog, disabled }: SectionProps) {
                 </option>
               ))}
             </Select>
+          )}
+        </Field>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label={t("agent.f.ambient")} hint={t("agent.f.ambientHint")}>
+          {(p) => (
+            <Select
+              {...p}
+              value={config.ambient_sound ?? "none"}
+              disabled={disabled}
+              onChange={(e) => set({ ambient_sound: e.target.value as AmbientSound })}
+            >
+              {AMBIENT_SOUNDS.map((code) => (
+                <option key={code} value={code}>
+                  {t(`agent.f.ambientSounds.${code}`)}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
+        <Field label={t("agent.f.ambientVolume")} hint={t("agent.f.ambientVolumeHint")}>
+          {(p) => (
+            <Input
+              {...p}
+              type="number"
+              min={0.05}
+              max={1}
+              step={0.05}
+              disabled={disabled || (config.ambient_sound ?? "none") === "none"}
+              value={config.ambient_volume ?? 0.3}
+              onChange={(e) => set({ ambient_volume: Number(e.target.value) })}
+            />
           )}
         </Field>
       </div>

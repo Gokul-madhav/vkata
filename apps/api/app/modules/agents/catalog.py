@@ -10,6 +10,20 @@ from typing import Literal
 LanguageCode = Literal["en-IN", "hi-IN", "te-IN"]
 LANGUAGES: dict[str, str] = {"en-IN": "English", "hi-IN": "Hindi", "te-IN": "Telugu"}
 
+AmbientSound = Literal[
+    "none", "office", "call_centre", "cafe", "quiet_room", "retail", "traffic", "nature"
+]
+# Background sound mixed quietly under the agent's voice (files in apps/voice-engine/assets).
+AMBIENT_SOUNDS: dict[str, str] = {
+    "none": "None",
+    "office": "Office: phone, typing, quiet paperwork",
+    "call_centre": "Call centre: busy floor, murmur of agents",
+    "cafe": "Restaurant / café: chatter, clinking plates",
+    "quiet_room": "Quiet room: calm room tone, no chatter",
+    "retail": "Retail store: store floor, distant voices",
+    "traffic": "Traffic: city street, passing vehicles",
+    "nature": "Nature: birds chirping, calm outdoors",
+}
 AudioFormat = Literal["mulaw_8k", "l16_16k"]
 AUDIO_FORMATS: dict[str, str] = {
     "mulaw_8k": "μ-law 8 kHz (Plivo default, tested end to end)",
@@ -63,6 +77,7 @@ def catalog() -> dict[str, object]:
     return {
         "languages": [{"code": c, "label": n} for c, n in LANGUAGES.items()],
         "audio_formats": [{"code": c, "label": n} for c, n in AUDIO_FORMATS.items()],
+        "ambient_sounds": [{"code": c, "label": n} for c, n in AMBIENT_SOUNDS.items()],
         "stt": _models(STT_MODELS),
         "llm": _models(LLM_MODELS),
         "tts": _models(TTS_MODELS),

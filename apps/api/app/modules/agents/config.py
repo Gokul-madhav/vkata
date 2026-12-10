@@ -21,6 +21,7 @@ from app.modules.agents.catalog import (
     STT_MODELS,
     TTS_MODELS,
     TTS_VOICES,
+    AmbientSound,
     AudioFormat,
     LanguageCode,
 )
@@ -127,6 +128,9 @@ class AgentConfig(_Strict):
     voices: dict[LanguageCode, str] = Field(default_factory=dict)
     speaking_speed: float = Field(default=1.0, ge=0.5, le=2.0)
     audio_format: AudioFormat = "mulaw_8k"
+    # Background sound under the agent's voice, and how loud (0.05 = barely there, 1 = loud).
+    ambient_sound: AmbientSound = "none"
+    ambient_volume: float = Field(default=0.3, ge=0.05, le=1.0)
     # Conversation
     greeting: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] = ""
     conversation_rules: list[Item] = Field(default_factory=list, max_length=30)

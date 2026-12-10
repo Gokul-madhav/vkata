@@ -21,6 +21,8 @@ export function newAgentConfig(catalog: Catalog): AgentConfig {
     voices: { "en-IN": catalog.voices[tts.model]?.["en-IN"]?.[0] },
     speaking_speed: 1,
     audio_format: "mulaw_8k",
+    ambient_sound: "none",
+    ambient_volume: 0.3,
     greeting: "",
     conversation_rules: [],
     business_info: "",

@@ -72,6 +72,7 @@ from pipecat.workers.runner import WorkerRunner
 
 from voice_engine.conversation import vendor_errors
 from voice_engine.conversation.agent import AgentRuntime
+from voice_engine.conversation.ambient import build_ambient_mixer
 from voice_engine.conversation.control import CallControl, ControlLimits
 from voice_engine.conversation.phrases import phrases_for
 from voice_engine.conversation.providers import (
@@ -199,6 +200,8 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
             audio_out_enabled=True,
             add_wav_header=False,
             serializer=serializer,
+            # Background sound (office, café, ...) under the agent's voice; None = off.
+            audio_out_mixer=build_ambient_mixer(agent.raw),
         ),
     )
     stt = build_stt(agent, settings, sample_rate)
