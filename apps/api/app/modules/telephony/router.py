@@ -19,6 +19,7 @@ from typing import Any
 from fastapi import APIRouter, Request, Response
 
 from app.api.deps import SessionDep, SettingsDep, TasksDep
+from app.common.tasks import TaskQueue
 from app.core.settings import ApiSettings
 from app.database.tenant import set_tenant
 from app.modules.calls.models import CallWebhookEvent
@@ -113,10 +114,21 @@ async def plivo_callback(  # noqa: PLR0911  (one early return per refusal)
                 row.processed_at, row.attempts = datetime.now(UTC), 1
         await session.commit()
         for f in follow:
-            tasks.enqueue(f.task, *f.args)
+            # The caller is on the line waiting for this XML: a broker problem must not
+            # turn it into an error (Plivo would hang up). Recording is optional.
+            _enqueue_safely(tasks, f.task, *f.args)
         return Response(content=body, media_type=XML)
 
     await session.commit()
     if event_id is not None:
-        tasks.enqueue(PROCESS_WEBHOOK, str(org_id), str(event_id))
+        # The row is stored: if the broker is down, the repair pass (telephony.repair) or a
+        # provider retry processes it later, so Plivo still gets 200.
+        _enqueue_safely(tasks, PROCESS_WEBHOOK, str(org_id), str(event_id))
     return Response(status_code=200)
+
+
+def _enqueue_safely(tasks: TaskQueue, name: str, *args: str) -> None:
+    try:
+        tasks.enqueue(name, *args)
+    except Exception:
+        log.exception("could not enqueue a telephony task", extra={"task": name})

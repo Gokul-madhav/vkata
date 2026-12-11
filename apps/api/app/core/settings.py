@@ -111,13 +111,18 @@ class ApiSettings(BaseServiceSettings):
     dnd_mode: Literal["fail_closed"] = "fail_closed"
     # fake = tests/local only (refused in staging/production); plivo = real calls (Phase 5).
     telephony_provider: Literal["fake", "plivo"] = "fake"
-    # Per provider account; defaults are Plivo's India limits (verified 2026-11-25, ADR 0007).
-    provider_max_concurrent: int = 50  # calls in flight
+    # Per provider account (Plivo India limits verified 2026-11-25, ADR 0007: 50 at once, 2 CPS).
+    # Calls in flight across all orgs. Plivo India allows 50, but the voice-engine's capacity is
+    # not measured yet: 2 for the pilot (owner decision 2026-12-11). Raise after a ramp-up test.
+    provider_max_concurrent: int = 2
     provider_cps: int = 2  # call attempts per second
     # Deployment cap per org, on top of the plan's own limit (Phase 9): the lower one wins.
     org_default_max_concurrent: int = 2
     call_slot_lease_s: int = 1800  # a slot is reclaimed if its call never reports an end
     dispatch_batch: int = 20  # jobs one dispatcher pass may start per campaign
+    # A dial the provider refused before anything rang (rate limit, its concurrency limit,
+    # unreachable) is tried again a minute later this many times without using up an attempt.
+    dial_error_retries: int = 3
     contact_import_max_mb: int = 10
     contact_import_max_rows: int = 50_000
     # FakeProvider only: seconds between simulated call events.
@@ -238,6 +243,11 @@ class ApiSettings(BaseServiceSettings):
             )
         if self.telephony_provider == "fake":
             problems.append("TELEPHONY_PROVIDER=fake is for tests and local development only")
+        if self.environment == "production" and self.dial_allowlist_set:
+            problems.append(
+                "DIAL_ALLOWLIST is for development and staging only: it lets every org place "
+                "test calls to those numbers"
+            )
         if self.calling_window_start < time(9, 0) or self.calling_window_end > time(21, 0):
             problems.append(
                 "CALLING_WINDOW_START/END must stay within 09:00-21:00 IST (TRAI calling hours); "

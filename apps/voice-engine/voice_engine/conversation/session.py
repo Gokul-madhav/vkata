@@ -385,13 +385,15 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
             except Exception:
                 log.error("record_opt_out failed")
         await to_browser({"type": "tool", "name": "record_opt_out", "ok": ok})
-        await params.result_callback(
-            {
-                "ok": ok,
-                "note": "The number will not be called again. Confirm briefly, say goodbye, "
-                "then use end_call.",
-            }
+        # Never claim it was saved when it wasn't. The end reason `opt_out` still reaches the
+        # api at the end of the call, which records the opt-out there as a backstop.
+        note = (
+            "The number will not be called again. Confirm briefly, say goodbye, then use end_call."
+            if ok
+            else "Saving the request is delayed; the team will make sure you are not called "
+            "again. Say that briefly, say goodbye, then use end_call."
         )
+        await params.result_callback({"ok": ok, "note": note})
 
     async def transfer_to_human(params: FunctionCallParams) -> None:
         tool_calls.append("transfer_to_human")

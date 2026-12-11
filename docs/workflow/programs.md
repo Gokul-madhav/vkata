@@ -97,8 +97,9 @@ All of them run as Docker containers (see `docker-compose.yml`).
 | Task file | Jobs | Triggered by |
 |---|---|---|
 | `campaigns.py` | `campaigns.dispatch`: pick due calls, run the compliance gate, dial | beat, **every 2 s** |
-| `telephony.py` | `process_webhook`, `start_recording`, `fetch_recording`, `purge_recordings` | api after a webhook |
+| `telephony.py` | `process_webhook` (retried up to 5 times on a database error), `start_recording`, `fetch_recording`, `purge_recordings` | api after a webhook |
 | `telephony.py` | `telephony.reconcile`: fix stuck calls by asking Plivo the truth | beat, **every 60 s** |
+| `telephony.py` | `telephony.repair`: redo work whose job message was lost (Redis restart, a crashed job): Plivo callbacks stored but never processed, recordings never copied, and calls still "on the phone" that lost their slot (they get an expired slot so `telephony.reconcile` settles them) | beat, **every 5 min** |
 | `analysis.py` | `analysis.sweep`: find ended calls waiting in `analysis_queue` and send each to `analysis.analyse_call` (the AI reads the transcript) | beat, **every 10 s** |
 | `deliveries.py` | `deliveries.sweep`: pick due webhook/Sheets deliveries from `delivery_queue` and send each with `deliveries.deliver` (signed; retried with backoff) | beat, **every 5 s** |
 | `usage.py` | `usage.aggregate`: rebuild yesterday's and today's usage totals (`usage_daily`) for every org from calls and usage records | beat, **every 10 min** |

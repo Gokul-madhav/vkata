@@ -16,10 +16,10 @@ from __future__ import annotations
 import logging
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -38,6 +38,7 @@ START_RECORDING = "telephony.start_recording"
 FETCH_RECORDING = "telephony.fetch_recording"
 PROCESS_WEBHOOK = "telephony.process_webhook"
 LIVE_FOR_ANSWER = ("initiating", "ringing", "answered", "in_progress")
+REENQUEUE_AFTER = timedelta(seconds=30)
 
 
 @dataclass(frozen=True)
@@ -56,9 +57,11 @@ async def record_webhook(
     payload: dict[str, Any],
     signature_valid: bool,
 ) -> uuid.UUID | None:
-    """Insert the raw callback; None if it was already stored (a provider retry). Callbacks
-    with a bad signature are kept for inspection under their own key, so a forged request
-    can never take the dedupe key of the real one."""
+    """Insert the raw callback and return its id. A repeat (a provider retry) returns None,
+    unless the stored copy is still unprocessed after REENQUEUE_AFTER (its task was lost, for
+    example while Redis was down): then that copy's id comes back so the caller enqueues it
+    again. Callbacks with a bad signature are kept for inspection under their own key, so a
+    forged request can never take the dedupe key of the real one."""
     exists = await s.scalar(select(Call.id).where(Call.id == call_id))
     key = event.dedupe_key if signature_valid else f"invalid:{uuid.uuid4().hex}"
     stmt = (
@@ -77,7 +80,18 @@ async def record_webhook(
         .on_conflict_do_nothing(index_elements=["provider", "dedupe_key"])
         .returning(CallWebhookEvent.id)
     )
-    return (await s.execute(stmt)).scalar_one_or_none()
+    inserted = (await s.execute(stmt)).scalar_one_or_none()
+    if inserted is not None or not signature_valid:
+        return inserted
+    return await s.scalar(
+        select(CallWebhookEvent.id).where(
+            CallWebhookEvent.provider == provider,
+            CallWebhookEvent.dedupe_key == key[:200],
+            CallWebhookEvent.processed_at.is_(None),
+            # A burst of repeats while the first task is still queued adds nothing.
+            CallWebhookEvent.received_at < func.now() - REENQUEUE_AFTER,
+        )
+    )
 
 
 def _note_ids(call: Call, event: PlivoEvent, now: datetime) -> None:

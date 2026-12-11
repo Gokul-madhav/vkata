@@ -16,4 +16,5 @@
 | AWS plan | `docs/aws.md` |
 | Risks | `docs/risks.md` |
 | Decisions (ADRs) | `docs/decisions/` |
-| How-to guides | `docs/runbooks/` |
+| How-to guides | `docs/runbooks/` (incl. `redis-recovery.md`: Redis won't start) |
+| Reliability audit (11 Dec 2026): findings, fixes, test results | `docs/audit/2026-12-11-reliability-audit.md` |

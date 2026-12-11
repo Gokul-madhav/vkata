@@ -89,7 +89,7 @@ Read on 2026-11-29 from the gazette text: TRAI notification No. RG-25/(25)/2023-
 ### G. Calling windows
 | # | Item | Platform behaviour | Status |
 |---|---|---|---|
-| G1 | Permitted hours: **not set by the 3rd Amendment**; customers set time-band preferences that the OAP scrubs | Platform window (default 09:00–21:00, `CALLING_WINDOW_*`) ∩ org window ∩ campaign window and weekdays, in the contact's time zone | implemented |
+| G1 | Permitted hours: **not set by the 3rd Amendment**; customers set time-band preferences that the OAP scrubs | Platform window (default 09:00–21:00, `CALLING_WINDOW_*`) ∩ org window ∩ campaign window and weekdays, in the contact's time zone; the platform window is **also** checked in IST (all numbers are +91, so a contact's time zone can't move a call outside Indian hours; audit 2026-12-11 C2) | implemented |
 | G2 | Retries respect the window | Next attempt clamped into the window | implemented |
 
 ### H. Disclosure

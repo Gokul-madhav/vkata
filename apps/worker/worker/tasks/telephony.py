@@ -6,6 +6,8 @@ loop, a database connection as `app_user` (tenant from the task arguments) and a
 - telephony.fetch_recording: copy a finished recording into S3 (retries with backoff).
 - telephony.purge_recordings: delete stored files after a DPDP erasure.
 - telephony.reconcile: beat, every 60 s: settle calls with no provider news.
+- telephony.repair: beat, every 5 min: redo work whose task message was lost (unprocessed
+  callbacks, recordings never copied, calls in flight without a slot). See repair.py.
 """
 
 from __future__ import annotations
@@ -15,10 +17,12 @@ import logging
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
 from celery import Task
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.common.storage import ObjectStorage
@@ -27,6 +31,7 @@ from app.database import models as _models  # noqa: F401  (every table, so forei
 from app.database.session import create_engine, create_sessionmaker
 from app.database.tenant import set_tenant
 from app.modules.calls.models import Recording
+from app.modules.organizations.models import Organization
 from app.modules.telephony.base import ProviderError, TelephonyProvider
 from app.modules.telephony.processing import FollowUp, process_webhook
 from app.modules.telephony.reconcile import reconcile_once
@@ -35,6 +40,12 @@ from app.modules.telephony.recordings import (
     fetch_recording,
     purge_recording,
     start_recording,
+)
+from app.modules.telephony.repair import (
+    RepairStats,
+    repair_webhook,
+    stale_recordings_and_orphans,
+    unprocessed_webhooks,
 )
 from worker.celery_app import celery_app
 from worker.tasks.campaigns import close_provider, provider_for
@@ -73,10 +84,20 @@ async def run_process_webhook(settings: ApiSettings, organization_id: str, event
 
 
 @celery_app.task(
-    name="telephony.process_webhook", acks_late=True, soft_time_limit=30, time_limit=45
+    name="telephony.process_webhook",
+    bind=True,
+    acks_late=True,
+    max_retries=5,
+    soft_time_limit=30,
+    time_limit=45,
 )
-def process_webhook_task(organization_id: str, event_id: str) -> int:
-    return asyncio.run(run_process_webhook(ApiSettings(), organization_id, event_id))
+def process_webhook_task(self: Task[Any, Any], organization_id: str, event_id: str) -> int:
+    # Idempotent (a processed row is skipped), so a database blip is simply tried again; if
+    # every retry fails, telephony.repair picks the row up later.
+    try:
+        return asyncio.run(run_process_webhook(ApiSettings(), organization_id, event_id))
+    except Exception as e:
+        raise self.retry(countdown=min(5 * 2**self.request.retries, 120)) from e
 
 
 # ---------- recordings ----------
@@ -190,4 +211,46 @@ def reconcile() -> dict[str, int]:
     result = asyncio.run(run_reconcile(ApiSettings()))
     if any(result.values()):
         log.info("reconcile pass", extra=result)
+    return result
+
+
+# ---------- repair ----------
+
+
+async def run_repair(settings: ApiSettings, now: datetime | None = None) -> dict[str, int]:
+    at = now or datetime.now(UTC)
+    stats = RepairStats()
+    errors = 0
+    async with database(settings) as sm:
+        async with sm() as s:
+            orgs = list((await s.execute(select(Organization.id))).scalars())
+        for org_id in orgs:
+            try:
+                async with sm() as s:
+                    await set_tenant(s, org_id=org_id)
+                    event_ids = await unprocessed_webhooks(s, at)
+                    await stale_recordings_and_orphans(s, settings, org_id, at, stats)
+                    await s.commit()
+                for event_id in event_ids:  # one transaction each, like the normal task
+                    async with sm() as s:
+                        await set_tenant(s, org_id=org_id)
+                        await repair_webhook(s, settings, event_id, stats)
+                        await s.commit()
+            except Exception:
+                errors += 1
+                log.exception("repair failed for an organization", extra={"org_id": str(org_id)})
+    enqueue(stats.follow)
+    return {
+        "webhooks": stats.webhooks,
+        "recordings": stats.recordings,
+        "orphan_calls": stats.orphan_calls,
+        "errors": errors,
+    }
+
+
+@celery_app.task(name="telephony.repair", acks_late=True, soft_time_limit=240, time_limit=280)
+def repair() -> dict[str, int]:
+    result = asyncio.run(run_repair(ApiSettings()))
+    if any(result.values()):
+        log.warning("repair pass found lost work", extra=result)
     return result

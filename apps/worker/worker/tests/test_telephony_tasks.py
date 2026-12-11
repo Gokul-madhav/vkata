@@ -46,3 +46,32 @@ def test_reconcile_task_reports_stats(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(telephony, "run_reconcile", fake)
     assert telephony.reconcile.run() == {"checked": 1, "settled": 1}
+
+
+def test_process_webhook_retries_a_database_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def broken(*_: Any) -> int:
+        raise ConnectionError("database restarting")
+
+    monkeypatch.setattr(telephony, "run_process_webhook", broken)
+    countdowns: list[int] = []
+
+    def retry(**kwargs: Any) -> Retry:
+        countdowns.append(kwargs["countdown"])
+        return Retry()
+
+    monkeypatch.setattr(telephony.process_webhook_task, "retry", retry)
+    with pytest.raises(Retry):
+        telephony.process_webhook_task.run(str(uuid.uuid4()), str(uuid.uuid4()))
+    assert countdowns == [5]
+
+
+def test_repair_runs_every_five_minutes_and_reports(monkeypatch: pytest.MonkeyPatch) -> None:
+    entry = celery_app.conf.beat_schedule["telephony-repair"]
+    assert entry["task"] == "telephony.repair" and entry["schedule"] == 300.0
+    assert celery_app.tasks["telephony.repair"].acks_late is True
+
+    async def fake(settings: ApiSettings) -> dict[str, int]:
+        return {"webhooks": 1, "recordings": 0, "orphan_calls": 0, "errors": 0}
+
+    monkeypatch.setattr(telephony, "run_repair", fake)
+    assert telephony.repair.run()["webhooks"] == 1

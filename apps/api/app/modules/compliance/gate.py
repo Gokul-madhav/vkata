@@ -139,6 +139,9 @@ class Policy:
     window_end: time = time(21, 0)
     allow_landline_commercial: bool = True
     require_dlt_consent_registration: bool = True
+    # The platform window is also enforced in this zone: only +91 numbers are called, so a
+    # contact's own time zone must not move the call outside Indian hours.
+    window_timezone: str = "Asia/Kolkata"
 
 
 @dataclass(frozen=True)
@@ -248,7 +251,10 @@ def _time_reasons(
     if local.weekday() not in campaign.weekdays:
         reasons.append(Reason.not_a_calling_day)
     start, end = effective_window(campaign, profile, policy)
-    if not (start <= local.time().replace(tzinfo=None) < end):
+    platform = now.astimezone(ZoneInfo(policy.window_timezone)).time().replace(tzinfo=None)
+    if not (start <= local.time().replace(tzinfo=None) < end) or not (
+        policy.window_start <= platform < policy.window_end
+    ):
         reasons.append(Reason.outside_calling_window)
     return reasons
 

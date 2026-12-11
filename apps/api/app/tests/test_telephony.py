@@ -14,7 +14,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from pydantic import SecretStr
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.common.storage import ObjectStorage
@@ -26,6 +26,7 @@ from app.main import create_app
 from app.modules.calls.models import Call, CallWebhookEvent, Recording
 from app.modules.calls.state import apply_transition
 from app.modules.campaigns.dispatcher import dispatch_once
+from app.modules.campaigns.models import CallSlot
 from app.modules.members.roles import Role
 from app.modules.telephony.base import DialRequest, DialResult, ProviderCallStatus, ProviderError
 from app.modules.telephony.callbacks import callback_url, session_token, verify_session_token
@@ -39,6 +40,12 @@ from app.modules.telephony.processing import (
 )
 from app.modules.telephony.reconcile import reconcile_once
 from app.modules.telephony.recordings import fetch_recording, purge_recording
+from app.modules.telephony.repair import (
+    RepairStats,
+    repair_webhook,
+    stale_recordings_and_orphans,
+    unprocessed_webhooks,
+)
 from app.tests.conftest import Factory, voice_ok
 from app.tests.phase4 import (
     API,
@@ -615,7 +622,9 @@ async def test_reconcile_settles_extends_hangs_up_and_gives_up(
     await started(pclient, org, retry_on=["failed", "no_answer"], max_attempts=3)
     t0 = calling_hours()
     dialer = FakeProvider()
-    roomy = psettings.model_copy(update={"org_default_max_concurrent": 10, "provider_cps": 10})
+    roomy = psettings.model_copy(
+        update={"org_default_max_concurrent": 10, "provider_cps": 10, "provider_max_concurrent": 50}
+    )
     await dispatch_once(deps(app_engine, roomy, provider=dialer, now=t0))
     ended, live, no_stream, lost = (r.call_id for r in dialer.dialled)
     sm = create_sessionmaker(app_engine)
@@ -850,3 +859,185 @@ async def test_test_call_runs_the_compliance_gate(
     assert r.status_code == 422
     codes = {x["code"] for x in r.json()["error"]["details"]["reasons"]}
     assert {"kyc_not_approved", "a2p_not_declared", "number_missing"} <= codes
+
+
+# ---------- reliability audit 2026-12-11 (H1-H3) ----------
+
+
+class RateLimited(FakeProvider):
+    async def dial(self, request: DialRequest) -> DialResult:
+        self.dialled.append(request)
+        raise ProviderError("plivo 429: too many requests", retryable=True)
+
+
+class BrokenBroker(RecordingTaskQueue):
+    def enqueue(self, name: str, *args: str) -> None:
+        raise ConnectionError("redis down")
+
+
+# ---------- H1 ----------
+
+
+async def test_provider_refusal_redials_without_using_an_attempt(
+    pclient: httpx.AsyncClient,
+    factory: Factory,
+    engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    psettings: ApiSettings,
+) -> None:
+    org = await ready_org(pclient, factory)
+    for i in range(3):
+        await contact(pclient, org, mobile(i))
+    await started(pclient, org, max_attempts=1)
+    roomy = psettings.model_copy(
+        update={
+            "org_default_max_concurrent": 10,
+            "provider_cps": 10,
+            "provider_max_concurrent": 50,
+            "dial_error_retries": 2,
+        }
+    )
+    t0 = calling_hours()
+    refusing = RateLimited()
+    await dispatch_once(deps(app_engine, roomy, provider=refusing, now=t0))
+    # The pass stops at the first refusal instead of failing the whole batch.
+    assert len(refusing.dialled) == 1
+    first = refusing.dialled[0].call_id
+    assert (await call_row(app_engine, org, first)).status == "failed"
+    redial = await count(
+        engine,
+        "SELECT count(*) FROM calls c JOIN calls f ON f.campaign_contact_id = "
+        "c.campaign_contact_id WHERE f.id = :f AND c.status = 'queued' AND c.attempt_no = 1",
+        f=str(first),
+    )
+    assert redial == 1  # same attempt number: max_attempts=1 is not used up
+    # A minute later the provider works again: every contact is reached, the refused one too.
+    ok = FakeProvider()
+    await dispatch_once(deps(app_engine, roomy, provider=ok, now=t0 + timedelta(minutes=2)))
+    assert len(ok.dialled) == 3
+
+
+async def test_provider_refusals_are_redialled_a_limited_number_of_times(
+    pclient: httpx.AsyncClient,
+    factory: Factory,
+    engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    psettings: ApiSettings,
+) -> None:
+    org = await ready_org(pclient, factory)
+    await contact(pclient, org, mobile(1))
+    await started(pclient, org, max_attempts=1)
+    roomy = psettings.model_copy(update={"provider_cps": 10, "dial_error_retries": 2})
+    t0 = calling_hours()
+    for minutes in (0, 2, 4, 6):
+        await dispatch_once(
+            deps(app_engine, roomy, provider=RateLimited(), now=t0 + timedelta(minutes=minutes))
+        )
+    assert await count(engine, "SELECT count(*) FROM calls") == 3  # first + 2 redials
+    assert await count(engine, "SELECT count(*) FROM calls WHERE status = 'queued'") == 0
+    jobs = await count(engine, "SELECT count(*) FROM campaign_contacts WHERE status = 'done'")
+    assert jobs == 1
+
+
+# ---------- H2 ----------
+
+
+async def test_lost_webhook_task_is_enqueued_again_on_the_providers_retry(
+    pclient: httpx.AsyncClient,
+    factory: Factory,
+    engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    psettings: ApiSettings,
+    tasks: RecordingTaskQueue,
+) -> None:
+    org, call_id, _ = await dialled_call(pclient, factory, app_engine, psettings)
+    await callback(pclient, psettings, "hangup", org.id, call_id, HANGUP_DONE)
+    assert [n for n, _ in tasks.sent] == [PROCESS_WEBHOOK]
+    tasks.sent.clear()  # the message was lost (broker restart)
+    async with engine.begin() as conn:  # ... a while ago
+        await conn.execute(
+            text("UPDATE call_webhook_events SET received_at = now() - interval '1 minute'")
+        )
+    r = await callback(pclient, psettings, "hangup", org.id, call_id, HANGUP_DONE)
+    assert r.status_code == 200
+    assert [n for n, _ in tasks.sent] == [PROCESS_WEBHOOK]  # the stored row, again
+    await drain(tasks, app_engine, psettings, org)
+    assert (await call_row(app_engine, org, call_id)).status == "completed"
+    # Once processed, a further retry enqueues nothing.
+    await callback(pclient, psettings, "hangup", org.id, call_id, HANGUP_DONE)
+    assert tasks.sent == []
+
+
+async def test_broker_down_still_answers_200_and_repair_processes_the_row(
+    pclient: httpx.AsyncClient,
+    papp: FastAPI,
+    factory: Factory,
+    app_engine: AsyncEngine,
+    psettings: ApiSettings,
+) -> None:
+    org, call_id, _ = await dialled_call(pclient, factory, app_engine, psettings)
+    papp.state.task_queue = BrokenBroker()
+    r = await callback(pclient, psettings, "hangup", org.id, call_id, HANGUP_DONE)
+    assert r.status_code == 200
+    assert (await call_row(app_engine, org, call_id)).status == "initiating"
+    sm = create_sessionmaker(app_engine)
+    later = calling_hours() + timedelta(days=2)
+    async with sm() as s:
+        await set_tenant(s, org_id=org.id)
+        ids = await unprocessed_webhooks(s, later)
+    assert len(ids) == 1
+    stats = RepairStats()
+    async with sm() as s:
+        await set_tenant(s, org_id=org.id)
+        await repair_webhook(s, psettings, ids[0], stats)
+        await s.commit()
+    assert stats.webhooks == 1
+    assert (await call_row(app_engine, org, call_id)).status == "completed"
+
+
+# ---------- H3 ----------
+
+
+async def test_call_without_a_slot_is_handed_to_the_reconciler(
+    pclient: httpx.AsyncClient,
+    factory: Factory,
+    engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    psettings: ApiSettings,
+) -> None:
+    org, call_id, _ = await dialled_call(pclient, factory, app_engine, psettings)
+    t0 = calling_hours()
+    sm = create_sessionmaker(app_engine)
+    async with sm() as s:
+        await set_tenant(s, org_id=org.id)
+        row = await s.get(Call, call_id)
+        assert row is not None
+        row.provider_call_id = "p-orphan"
+        row.dispatched_at = t0
+        await apply_transition(s, call_id, "answered", source="provider", occurred_at=t0)
+        await s.commit()
+    async with engine.begin() as conn:  # the slot is gone (lease expired and was deleted)
+        await conn.execute(delete(CallSlot).where(CallSlot.call_id == call_id))
+    later = t0 + timedelta(seconds=psettings.reconcile_lost_after_s + 60)
+    stats = RepairStats()
+    async with sm() as s:
+        await set_tenant(s, org_id=org.id)
+        await stale_recordings_and_orphans(s, psettings, org.id, later, stats)
+        await s.commit()
+    assert stats.orphan_calls == 1
+    async with engine.connect() as conn:
+        slot = (
+            await conn.execute(select(CallSlot.expires_at).where(CallSlot.call_id == call_id))
+        ).scalar_one()
+    assert slot < later  # counts for no capacity
+    # A dispatcher pass keeps the expired slot (it used to delete it) ...
+    await dispatch_once(deps(app_engine, psettings, provider=FakeProvider(), now=later))
+    assert await count(engine, "SELECT count(*) FROM call_slots") == 1
+    # ... so the reconciler finds the call and settles it with the provider.
+    provider = FakeProvider(
+        statuses={"p-orphan": ProviderCallStatus(state="ended", target_status="completed")}
+    )
+    result = await reconcile_once(sm, psettings, provider, now=later)
+    assert result.settled == 1
+    assert (await call_row(app_engine, org, call_id)).status == "completed"
+    assert await count(engine, "SELECT count(*) FROM call_slots") == 0

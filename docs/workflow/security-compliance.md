@@ -30,7 +30,9 @@ India (TRAI rules + DPDP data law) is strict about automated calls. Before **eve
 - Contact is active and **not on the do-not-call list**
 - **Promotional** calls need a DND check → currently **always blocked** (no DND lookup yet)
 - **Valid consent** for that purpose (not revoked, not expired)
-- Inside the **calling window** in the contact's time zone
+- Inside the **calling window** in the contact's time zone, **and** inside the platform window (09:00–21:00) in **India time**. Only Indian (+91) numbers are called, so a contact saved with another time zone can never be called at night in India
+
+An opt-out said on a call is saved by the agent's tool; if that fails, it is saved anyway when the call ends with reason `opt_out`. Production refuses to start with `DIAL_ALLOWLIST` set (those numbers could be test-called by any organization).
 
 So if a campaign "doesn't call anyone", check *Settings → Compliance* and the contacts' consent first.
 Details: `docs/compliance.md`, `docs/decisions/0007-contacts-compliance-campaigns.md`.

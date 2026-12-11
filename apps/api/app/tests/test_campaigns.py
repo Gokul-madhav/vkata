@@ -321,7 +321,7 @@ async def test_concurrency_limits_hold_under_parallel_dispatchers(
         await conn.execute(
             text("UPDATE organizations SET max_concurrent_calls = 4 WHERE id = :o"), {"o": org.id}
         )
-    wide = replace_settings(settings, provider_cps=100)
+    wide = replace_settings(settings, provider_cps=100, provider_max_concurrent=50)
     provider = FakeProvider()
     for _ in range(3):  # several rounds of parallel passes
         await asyncio.gather(
@@ -379,7 +379,7 @@ async def test_cps_limit_holds_under_parallel_dispatchers(
         await conn.execute(
             text("UPDATE organizations SET max_concurrent_calls = 50 WHERE id = :o"), {"o": org.id}
         )
-    two_cps = replace_settings(settings, provider_cps=2)
+    two_cps = replace_settings(settings, provider_cps=2, provider_max_concurrent=50)
     provider = FakeProvider()
     at = calling_hours()
     await asyncio.gather(

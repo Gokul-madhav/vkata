@@ -43,6 +43,7 @@ from app.database.tenant import set_tenant
 from app.modules.agents.models import Agent, AgentVersion
 from app.modules.agents.voice_test import TEST_TICKET_PREFIX
 from app.modules.calls.models import Call
+from app.modules.contacts.models import Suppression
 from app.modules.contacts.service import record_opt_out
 from app.modules.conversations.models import (
     FollowUpTask,
@@ -270,6 +271,28 @@ async def completed(body: CompletedIn, call: CallScope, session: SessionDep) -> 
     callback then settles the status as before."""
     if call.end_reason is None:
         call.end_reason = body.end_reason
+    if (
+        body.end_reason == "opt_out"
+        and call.to_e164 is not None
+        and await session.scalar(
+            select(Suppression.id).where(
+                Suppression.organization_id == call.organization_id,
+                Suppression.phone_e164 == call.to_e164,
+            )
+        )
+        is None
+    ):
+        # Backstop for the in-call tool (compliance.md F1-F4): if `record-opt-out` never got
+        # through, the number is suppressed here.
+        await record_opt_out(
+            session,
+            call.organization_id,
+            call.to_e164,
+            reason="opt_out",
+            source="call",
+            call_id=call.id,
+            note="call ended with an opt-out (voice agent)",
+        )
     today = datetime.now(UTC).date()
     sources = body.sources.model_dump()
     rows = []

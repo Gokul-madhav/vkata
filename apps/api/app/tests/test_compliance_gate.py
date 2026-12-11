@@ -304,6 +304,21 @@ def test_window_is_in_the_contacts_time_zone() -> None:
     assert result.reasons == (Reason.outside_calling_window,)
 
 
+def test_platform_window_also_holds_in_india_whatever_the_contacts_zone() -> None:
+    # Audit C2: 23:00 IST is 09:30 in Los Angeles. Only +91 numbers are called, so the person
+    # is in India: the platform's 09:00-21:00 must hold in IST too.
+    late_ist = datetime(2026, 12, 1, 17, 30, tzinfo=UTC)  # 23:00 IST, 09:30 PST
+    la = contact("service", timezone="America/Los_Angeles")
+    wide = campaign("service", window_start=time(0, 0), window_end=time(23, 59))
+    result = check(contact=la, campaign=wide, now=late_ist)
+    assert result.reasons == (Reason.outside_calling_window,)
+    # Inside both: 20:00 IST is 06:30 PST, outside LA's window: still blocked (only narrows).
+    assert (
+        Reason.outside_calling_window
+        in check(contact=la, campaign=wide, now=datetime(2026, 12, 1, 14, 30, tzinfo=UTC)).reasons
+    )
+
+
 def test_invalid_time_zone_fails_closed() -> None:
     result = check(contact=contact("service", timezone="Mars/Olympus"))
     assert result.reasons == (Reason.invalid_timezone,)

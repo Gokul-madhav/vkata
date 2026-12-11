@@ -52,6 +52,7 @@ from app.modules.telephony.base import DialRequest, ProviderError, TelephonyProv
 log = logging.getLogger(__name__)
 STALE_VALIDATING = timedelta(minutes=5)
 BUSY_NUMBER_RETRY = timedelta(minutes=5)
+DIAL_ERROR_RETRY = timedelta(minutes=1)
 
 
 @dataclass
@@ -62,6 +63,8 @@ class Deps:
     provider: TelephonyProvider
     dnd: DndChecker
     now: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
+    # Calls of this pass whose dial the provider refused for now (rate limit, outage).
+    refused_for_now: set[uuid.UUID] = field(default_factory=set)
 
 
 @dataclass
@@ -81,9 +84,10 @@ class Stats:
 
 async def dispatch_once(deps: Deps) -> Stats:
     stats = Stats()
-    now = deps.now()
     async with deps.sessionmaker() as s:
-        await s.execute(delete(CallSlot).where(CallSlot.expires_at < now))
+        # Expired slots are not deleted here: they no longer count for capacity
+        # (acquire_slot, _free_capacity), and the reconciler settles their calls and removes
+        # them. Deleting them hid calls whose lease ran out from every safety net.
         registry = (
             await s.execute(
                 select(DispatchRegistry.campaign_id, DispatchRegistry.organization_id).order_by(
@@ -129,7 +133,7 @@ async def _dispatch_campaign(
             stats.plan_blocked += 1
             await s.commit()
             return
-        budget = await _free_capacity(s, deps.settings, c)
+        budget = await _free_capacity(s, deps.settings, c, now)
         if budget <= 0:
             await s.commit()
             return
@@ -249,9 +253,11 @@ async def _process_call(  # noqa: PLR0911, PLR0912, PLR0915  (one decision chain
 
     if await dial(deps, request):
         stats.dialled += 1
-    else:
-        stats.failed += 1
-    return True
+        return True
+    stats.failed += 1
+    # A provider that is rate limiting or unreachable will refuse the rest of the batch too:
+    # stop this campaign's pass; the next tick tries again.
+    return not request_refused_for_now(deps, request)
 
 
 async def dial_request(s: AsyncSession, settings: ApiSettings, call: Call) -> DialRequest:
@@ -270,6 +276,10 @@ async def dial_request(s: AsyncSession, settings: ApiSettings, call: Call) -> Di
     )
 
 
+def request_refused_for_now(deps: Deps, request: DialRequest) -> bool:
+    return request.call_id in deps.refused_for_now
+
+
 async def dial(deps: Deps, request: DialRequest) -> bool:
     """Dial a call that is already `initiating` with a slot, outside any transaction.
     Returns True if the provider accepted it (or may have)."""
@@ -285,7 +295,12 @@ async def dial(deps: Deps, request: DialRequest) -> bool:
                     "message": str(e)[:300],
                     "retryable": e.retryable,
                     "ambiguous": e.ambiguous,
+                    # Never reached the person (rate limit, provider concurrency, unreachable):
+                    # on_call_ended redials without using up an attempt.
+                    "not_dialled": e.retryable and not e.ambiguous,
                 }
+                if e.retryable and not e.ambiguous:
+                    deps.refused_for_now.add(call_id)
                 if e.ambiguous:
                     log.warning("dial outcome unknown", extra={"call_id": str(call_id)})
                 else:
@@ -318,7 +333,7 @@ async def _org_limit(s: AsyncSession, settings: ApiSettings, org_id: uuid.UUID) 
     return min(cap, await billing.concurrency_limit(s, org_id))
 
 
-async def _free_capacity(s: AsyncSession, settings: ApiSettings, c: Campaign) -> int:
+async def _free_capacity(s: AsyncSession, settings: ApiSettings, c: Campaign, now: datetime) -> int:
     """Rough upper bound for how many calls to claim; acquire_slot is the exact check."""
     row = (
         await s.execute(
@@ -326,7 +341,7 @@ async def _free_capacity(s: AsyncSession, settings: ApiSettings, c: Campaign) ->
                 func.count().filter(CallSlot.provider == settings.telephony_provider),
                 func.count().filter(CallSlot.organization_id == c.organization_id),
                 func.count().filter(CallSlot.campaign_id == c.id),
-            )
+            ).where(CallSlot.expires_at >= now)
         )
     ).one()
     provider_n, org_n, campaign_n = (int(x) for x in row)
@@ -453,6 +468,41 @@ async def on_call_ended(s: AsyncSession, call: Call, settings: ApiSettings, now:
         return
     job.last_outcome, job.updated_at = call.status, now
     error = call.error or {}
+    if (
+        call.status == "failed"
+        and error.get("not_dialled")
+        and c.status in ("running", "paused", "scheduled")
+        and call.to_e164 is not None
+    ):
+        # The provider refused the request before anything rang (rate limit, its own
+        # concurrency limit, unreachable): dial again soon, with the same attempt number.
+        redials = int(
+            await s.scalar(
+                select(func.count())
+                .select_from(Call)
+                .where(
+                    Call.campaign_contact_id == job.id,
+                    Call.attempt_no == call.attempt_no,
+                    Call.id != call.id,
+                )
+            )
+            or 0
+        )
+        if redials < settings.dial_error_retries:
+            s.add(
+                _next_call(
+                    call,
+                    job,
+                    c,
+                    call.attempt_no,
+                    f"call:{job.id}:{call.attempt_no}:r{redials + 1}",
+                    now,
+                )
+            )
+            job.status = "queued"
+            job.next_attempt_at = now + DIAL_ERROR_RETRY
+            await s.flush()
+            return
     retryable_error = call.status == "failed" and bool(error.get("retryable"))
     retry = (
         not error.get("no_retry")  # e.g. lost after an ambiguous dial: it may have rung
@@ -463,23 +513,7 @@ async def on_call_ended(s: AsyncSession, call: Call, settings: ApiSettings, now:
     )
     if retry:
         attempt = call.attempt_no + 1
-        s.add(
-            Call(
-                organization_id=call.organization_id,
-                campaign_id=call.campaign_id,
-                campaign_contact_id=job.id,
-                contact_id=call.contact_id,
-                agent_version_id=c.agent_version_id,
-                phone_number_id=call.phone_number_id,
-                attempt_no=attempt,
-                provider=call.provider,
-                from_e164=call.from_e164,
-                to_e164=call.to_e164,
-                status="queued",
-                idempotency_key=f"call:{job.id}:{attempt}",
-                queued_at=now,
-            )
-        )
+        s.add(_next_call(call, job, c, attempt, f"call:{job.id}:{attempt}", now))
         job.status = "queued"
         job.next_attempt_at = now + timedelta(minutes=c.retry_interval_min)
     else:
@@ -487,6 +521,26 @@ async def on_call_ended(s: AsyncSession, call: Call, settings: ApiSettings, now:
     await s.flush()
     if c.status in ("running", "stopping"):
         await finish_if_idle(s, c, now)
+
+
+def _next_call(  # noqa: PLR0917
+    call: Call, job: CampaignContact, c: Campaign, attempt: int, key: str, now: datetime
+) -> Call:
+    return Call(
+        organization_id=call.organization_id,
+        campaign_id=call.campaign_id,
+        campaign_contact_id=job.id,
+        contact_id=call.contact_id,
+        agent_version_id=c.agent_version_id,
+        phone_number_id=call.phone_number_id,
+        attempt_no=attempt,
+        provider=call.provider,
+        from_e164=call.from_e164,
+        to_e164=call.to_e164,
+        status="queued",
+        idempotency_key=key,
+        queued_at=now,
+    )
 
 
 async def handle_provider_event(

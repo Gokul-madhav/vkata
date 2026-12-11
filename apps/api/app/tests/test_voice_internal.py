@@ -417,3 +417,27 @@ async def test_erasure_blanks_transcripts_and_followups(
     detail = (await vclient.get(f"{API}/calls/{call_id}", headers=org.h)).json()
     assert [s["text"] for s in detail["transcript"]] == ["[erased]"]
     assert [(f["details"], f["status"]) for f in detail["followups"]] == [("[erased]", "cancelled")]
+
+
+# ---------- reliability audit 2026-12-11 (C1) ----------
+
+
+async def test_opt_out_end_reason_suppresses_the_number_if_the_tool_never_got_through(
+    vclient: httpx.AsyncClient,
+    factory: Factory,
+    engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    vsettings: ApiSettings,
+) -> None:
+    org, call_id, _token = await live_call(vclient, factory, app_engine, vsettings)
+    h = svc(vsettings, org.id, call_id)
+    done = {"end_reason": "opt_out"}
+    r = await vclient.post(f"/internal/v1/calls/{call_id}/completed", json=done, headers=h)
+    assert r.status_code == 200, r.text
+    assert await count(engine, "SELECT count(*) FROM suppression_list") == 1
+    # Repeated (the engine retries /completed): still one entry, no second audit row.
+    audits = await count(engine, "SELECT count(*) FROM audit_logs")
+    r = await vclient.post(f"/internal/v1/calls/{call_id}/completed", json=done, headers=h)
+    assert r.status_code == 200
+    assert await count(engine, "SELECT count(*) FROM suppression_list") == 1
+    assert await count(engine, "SELECT count(*) FROM audit_logs") == audits
