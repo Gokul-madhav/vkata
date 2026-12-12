@@ -51,7 +51,7 @@ of which screen leads to which. Use it as the starting point for wireframes and 
 | Overview | Name, description, objective, status, publish |
 | Call flow | Steps (instructions, example line, move-on rule) and fields to capture |
 | Persona | Personality, speaking style, business info |
-| Language & voice | Languages, voices, speaking speed, audio format, background sound, greeting |
+| Language & voice | Four blocks: language cards (name in its own script, tick to add, its voice, which one starts the call) · greeting with a live preview and "insert contact name" · how it sounds (speed slider, phone audio format) · background sound tiles with a volume slider |
 | Rules | Conversation rules, objection handling, closing, end-call conditions |
 | Compliance | AI and recording disclosure lines |
 | Providers | Speech-to-text, AI model, voice provider choices |

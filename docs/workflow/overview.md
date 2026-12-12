@@ -1,6 +1,6 @@
 ## 1. What vkata does (in one minute)
 
-vkata is a **SaaS website where businesses create AI agents that phone people for them**, in **English, Hindi and Telugu** (including mixed speech such as Telugu + English).
+vkata is a **SaaS website where businesses create AI agents that phone people for them**, in **English, Hindi, Telugu, Tamil, Kannada and Malayalam** (including mixed speech such as Telugu + English). Tamil, Kannada and Malayalam were added on 2026-12-11.
 
 Think of it like this:
 

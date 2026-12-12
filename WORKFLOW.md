@@ -1,7 +1,7 @@
 # vkata: how the whole project works
 
 > **What this file is:** a short map of the project guide. The full guide is split into small files in `docs/workflow/`, so you only open the part you need.
-> **Last updated:** 2026-12-11 (reliability audit fixes; concurrent calls capped at 2 in total)
+> **Last updated:** 2026-12-12 (agent page redesign: full width, cards per topic, new dropdowns)
 
 ## In one minute
 

@@ -26,7 +26,14 @@ from voice_engine.conversation.keyterms import stt_keyterms
 from voice_engine.delivery.aggregation import DeliveryTextAggregator
 from voice_engine.settings import VoiceSettings
 
-SARVAM_LANGUAGE = {"en-IN": Language.EN_IN, "hi-IN": Language.HI_IN, "te-IN": Language.TE_IN}
+SARVAM_LANGUAGE = {
+    "en-IN": Language.EN_IN,
+    "hi-IN": Language.HI_IN,
+    "te-IN": Language.TE_IN,
+    "ta-IN": Language.TA_IN,
+    "kn-IN": Language.KN_IN,
+    "ml-IN": Language.ML_IN,
+}
 # Haiku 5.5 accepts thinking "disabled" (ADR 0001); Sonnet 5.5 rejects it and uses
 # "between_tools" (no thinking before the first spoken word).
 ANTHROPIC_THINKING = {"claude-haiku-5-5": "disabled", "claude-sonnet-5-5": "between_tools"}

@@ -1,7 +1,7 @@
 import { apiRequest } from "./client";
 import type { Page } from "./orgs";
 
-export type LanguageCode = "en-IN" | "hi-IN" | "te-IN";
+export type LanguageCode = "en-IN" | "hi-IN" | "te-IN" | "ta-IN" | "kn-IN" | "ml-IN";
 
 export interface ProviderChoice {
   provider: string;
@@ -112,6 +112,23 @@ export interface CatalogModel {
   label: string;
 }
 
+export type VoiceCategory = "conversation" | "service" | "calling" | "narration";
+
+export interface VoiceDetail {
+  name: string;
+  style: string;
+  /** From the voice's name: Sarvam does not publish it. */
+  gender: "female" | "male";
+  /** The tab the voice shows under in the voice picker. */
+  category: VoiceCategory;
+  /** Shown first, in the "Recommended" tab. */
+  recommended: boolean;
+  /** The language Sarvam made the voice for. */
+  native: LanguageCode;
+  /** Every language the agent may use this voice for. */
+  speaks: LanguageCode[];
+}
+
 export interface Catalog {
   languages: { code: LanguageCode; label: string }[];
   audio_formats: { code: AgentConfig["audio_format"]; label: string }[];
@@ -120,6 +137,8 @@ export interface Catalog {
   llm: CatalogModel[];
   tts: CatalogModel[];
   voices: Record<string, Partial<Record<LanguageCode, string[]>>>;
+  /** tts model -> voice id -> who the voice is and which languages it speaks. */
+  voice_details?: Record<string, Record<string, VoiceDetail>>;
   test_chat_providers: string[];
 }
 
@@ -219,7 +238,14 @@ export const deleteKnowledge = (agentId: string, docId: string) =>
 export const searchKnowledge = (agentId: string, query: string) =>
   apiRequest<{ items: SearchHit[] }>("POST", `${K(agentId)}/search`, { body: { query, k: 5 } });
 
-export const LANGUAGE_LABELS: Record<LanguageCode, string> = { "en-IN": "English", "hi-IN": "Hindi", "te-IN": "Telugu" };
+export const LANGUAGE_LABELS: Record<LanguageCode, string> = {
+  "en-IN": "English",
+  "hi-IN": "Hindi",
+  "te-IN": "Telugu",
+  "ta-IN": "Tamil",
+  "kn-IN": "Kannada",
+  "ml-IN": "Malayalam",
+};
 
 export interface VoiceTestSession {
   ws_url: string;

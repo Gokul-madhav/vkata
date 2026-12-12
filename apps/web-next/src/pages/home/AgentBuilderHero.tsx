@@ -25,7 +25,7 @@ import { Button, Checkbox, cn } from "../../components/kit";
 import { useDictation } from "../../lib/dictation";
 import { loadBrief, saveBrief, speechLang } from "./builderBrief";
 
-const LANGS: LanguageCode[] = ["en-IN", "te-IN", "hi-IN"];
+const LANGS: LanguageCode[] = ["en-IN", "te-IN", "hi-IN", "ta-IN", "kn-IN", "ml-IN"];
 
 interface Template {
   key: string;

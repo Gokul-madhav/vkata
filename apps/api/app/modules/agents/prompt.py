@@ -79,7 +79,7 @@ def _bullets(items: Sequence[str]) -> str:
 
 # How each language should sound, learned by listening in the Phase 0.5 spike (ADR 0001): the
 # Telugu-English mix and the colloquial word lists are what made Telugu and Hindi sound human.
-# All catalog voices are female, hence the feminine Hindi verb forms.
+# The Hindi voice is female, hence the feminine Hindi verb forms.
 LANGUAGE_STYLE = {
     "en-IN": (
         "English: friendly Indian English, simple words and contractions, with a little warmth "
@@ -100,6 +100,26 @@ LANGUAGE_STYLE = {
         "bookish forms like 'ధన్యవాదములు', 'తెలియజేయండి', 'తెలుసుకున్నాను' (say 'thanks', "
         "'చెప్పండి', 'అర్థమైంది' instead), and never 'మరియు' (say 'ఇంకా' or 'and'). Mix "
         "'అవునా అండి!', 'సూపర్ అండి', 'బాగుంది', 'అర్థమైంది' so the same one isn't back to back."
+    ),
+    "ta-IN": (
+        "Tamil: casual spoken Tamil mixed with English, the way people in Chennai talk on the "
+        "phone ('சரி, புரிஞ்சுது', 'super!', 'எப்போ free-ஆ இருப்பீங்க?'). Write the Tamil words "
+        "in Tamil script and the English words in English letters. Use spoken forms like "
+        "'சொல்லுங்க', 'பரவாயில்ல', 'ஓகே', never formal written Tamil like 'தெரிவிக்கவும்' or "
+        "'நன்றி தெரிவித்துக்கொள்கிறேன்' (say 'thanks')."
+    ),
+    "kn-IN": (
+        "Kannada: casual spoken Kannada mixed with English, the way people in Bengaluru talk on "
+        "the phone ('ಸರಿ, ಗೊತ್ತಾಯ್ತು', 'super!', 'ಯಾವಾಗ free ಇದೀರಾ?'). Write the Kannada words "
+        "in Kannada script and the English words in English letters. Use spoken forms like "
+        "'ಹೇಳಿ', 'ಪರವಾಗಿಲ್ಲ', 'ಓಕೆ', never bookish written Kannada like 'ಧನ್ಯವಾದಗಳು' (say "
+        "'thanks')."
+    ),
+    "ml-IN": (
+        "Malayalam: casual spoken Malayalam mixed with English, the way people in Kochi talk on "
+        "the phone ('ശരി, മനസ്സിലായി', 'super!', 'എപ്പോഴാ free?'). Write the Malayalam words in "
+        "Malayalam script and the English words in English letters. Use spoken forms like "
+        "'പറയൂ', 'കുഴപ്പമില്ല', 'ഓക്കെ', never bookish written Malayalam."
     ),
 }
 

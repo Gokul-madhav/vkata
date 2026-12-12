@@ -11,7 +11,7 @@ export function Tabs<T extends string>({
   children,
 }: {
   label: string;
-  tabs: { value: T; label: string }[];
+  tabs: { value: T; label: string; icon?: ReactNode }[];
   value: T;
   onChange: (v: T) => void;
   children: ReactNode;
@@ -39,7 +39,7 @@ export function Tabs<T extends string>({
 
   return (
     <div>
-      <div role="tablist" aria-label={label} className="flex gap-1 border-b border-line" onKeyDown={onKey}>
+      <div role="tablist" aria-label={label} className="vk-noscroll -mx-1 flex gap-1 overflow-x-auto border-b border-line px-1" onKeyDown={onKey}>
         {tabs.map((t, i) => {
           const selected = t.value === value;
           return (
@@ -56,16 +56,17 @@ export function Tabs<T extends string>({
               tabIndex={selected ? 0 : -1}
               onClick={() => onChange(t.value)}
               className={cn(
-                "-mb-px border-b-2 px-3 py-2 text-sm transition-colors",
-                selected ? "border-accent font-semibold text-ink" : "border-transparent text-muted hover:text-ink",
+                "-mb-px inline-flex shrink-0 items-center gap-2 border-b-2 px-3 py-2.5 text-sm whitespace-nowrap transition-colors",
+                selected ? "border-accent font-semibold text-ink [&_svg]:text-accent" : "border-transparent text-muted hover:text-ink",
               )}
             >
+              {t.icon}
               {t.label}
             </button>
           );
         })}
       </div>
-      <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-tab-${value}`} className="pt-4">
+      <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-tab-${value}`} className="pt-5">
         {children}
       </div>
     </div>

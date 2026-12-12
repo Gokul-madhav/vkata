@@ -37,7 +37,7 @@ export function FilterSelect({
   return (
     <label className={labelClass}>
       {label}
-      <Select className="h-9" value={value ?? ""} onChange={(e) => onChange(e.target.value)}>
+      <Select className="h-9" active={Boolean(value)} value={value ?? ""} onChange={(e) => onChange(e.target.value)}>
         <option value="">{t("common.all")}</option>
         {options.map((o) => (
           <option key={o.value} value={o.value}>

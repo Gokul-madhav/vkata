@@ -3,8 +3,9 @@
 An agent may speak up to three languages, but a TTS service is built with one language and one
 voice. Without this, a Hindi or Telugu reply on an English-first agent is read by the English
 voice in English mode: understandable, but clumsy and robotic. This processor sits between the
-LLM and the TTS, reads the script of each reply (Devanagari = Hindi, Telugu script = Telugu,
-Latin = English) and switches the TTS language and voice before the reply is spoken.
+LLM and the TTS, reads the script of each reply (Devanagari = Hindi, Telugu, Tamil, Kannada or
+Malayalam script = that language, Latin = English) and switches the TTS language and voice
+before the reply is spoken.
 
 LLM text streams in token by token, so the first tokens of a reply are held back until the
 language is clear (a few tokens, well inside the time the TTS waits for a full sentence anyway).
@@ -28,6 +29,8 @@ from pipecat.frames.frames import (
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
+from voice_engine.speech.normalize import script_counts
+
 log = logging.getLogger(__name__)
 
 # Latin letters needed before an English reply is called English (a Hindi reply may start
@@ -38,7 +41,7 @@ SENTENCE_END = frozenset(".?!।")
 ENGLISH_SENTENCE = 40
 
 
-def detect_language(  # noqa: PLR0911 - one return per rule reads best
+def detect_language(
     text: str, languages: tuple[str, ...], *, final: bool, current: str = "en-IN"
 ) -> str | None:
     """The agent language `text` is written in, or None while it can't tell yet.
@@ -47,21 +50,12 @@ def detect_language(  # noqa: PLR0911 - one return per rule reads best
     Hindi or Telugu conversation a reply in English letters only moves to the English voice
     when it is a real English sentence; short bits stay in the current voice.
     """
-    devanagari = telugu = latin = 0
-    for ch in text:
-        code = ord(ch)
-        if 0x0900 <= code <= 0x097F:
-            devanagari += 1
-        elif 0x0C00 <= code <= 0x0C7F:
-            telugu += 1
-        elif ch.isascii() and ch.isalpha():
-            latin += 1
-    if telugu and "te-IN" in languages and telugu >= devanagari:
-        return "te-IN"
-    if devanagari and "hi-IN" in languages:
-        return "hi-IN"
-    if telugu and "te-IN" in languages:
-        return "te-IN"
+    counts, latin = script_counts(text)
+    # The agent language whose script has most letters (a script the agent doesn't speak is
+    # ignored); ties go to the earlier script in SCRIPTS.
+    spoken = [lang for lang in counts if counts[lang] and lang in languages]
+    if spoken:
+        return max(spoken, key=lambda lang: counts[lang])
     if not latin:
         return None
     if current != "en-IN":

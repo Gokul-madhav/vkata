@@ -149,3 +149,43 @@ html:lang(hi) {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Dropdowns (kit Select, components/kit/Select.tsx): a button that opens a styled list. */
+.vk-select {
+  transition:
+    border-color 150ms,
+    background-color 150ms,
+    box-shadow 150ms;
+}
+.vk-select:hover:not(:disabled) {
+  border-color: color-mix(in oklab, var(--vk-muted) 55%, transparent);
+}
+.vk-select:focus-visible,
+.vk-select[data-open="true"] {
+  border-color: var(--vk-accent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--vk-accent) 22%, transparent);
+  outline: none;
+}
+.vk-select[data-active="true"] {
+  border-color: var(--vk-accent);
+  background-color: var(--vk-accent-soft);
+  color: var(--vk-accent);
+  font-weight: 500;
+}
+.vk-select-panel {
+  animation: vk-pop 140ms var(--ease-calm);
+}
+@keyframes vk-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+
+/* A row that scrolls sideways on small screens (tabs) without showing a scrollbar. */
+.vk-noscroll {
+  scrollbar-width: none;
+}
+.vk-noscroll::-webkit-scrollbar {
+  display: none;
+}

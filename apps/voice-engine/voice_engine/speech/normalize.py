@@ -42,8 +42,47 @@ from voice_engine.speech.numbers_en import (
 )
 
 ENGLISH, HINDI, TELUGU = "en-IN", "hi-IN", "te-IN"
-RUPEES = {HINDI: "रुपये", TELUGU: "రూపాయలు"}
-PERCENT = {HINDI: "प्रतिशत", TELUGU: "శాతం"}
+TAMIL, KANNADA, MALAYALAM = "ta-IN", "kn-IN", "ml-IN"
+RUPEES = {
+    HINDI: "रुपये",
+    TELUGU: "రూపాయలు",
+    TAMIL: "ரூபாய்",
+    KANNADA: "ರೂಪಾಯಿ",
+    MALAYALAM: "രൂപ",
+}
+PERCENT = {
+    HINDI: "प्रतिशत",
+    TELUGU: "శాతం",
+    TAMIL: "சதவீதம்",
+    KANNADA: "ಶೇಕಡಾ",
+    MALAYALAM: "ശതമാനം",
+}
+# Unicode block of each Indian script we speak. Order breaks ties: a reply with as many Telugu
+# as Devanagari letters is Telugu (Hindi first only when it has more).
+SCRIPTS: tuple[tuple[str, int, int], ...] = (
+    (TELUGU, 0x0C00, 0x0C7F),
+    (KANNADA, 0x0C80, 0x0CFF),
+    (TAMIL, 0x0B80, 0x0BFF),
+    (MALAYALAM, 0x0D00, 0x0D7F),
+    (HINDI, 0x0900, 0x097F),
+)
+
+
+def script_counts(text: str) -> tuple[dict[str, int], int]:
+    """Letters per Indian script (by language) and the number of English letters."""
+    counts = dict.fromkeys((lang for lang, _, _ in SCRIPTS), 0)
+    latin = 0
+    for ch in text:
+        code = ord(ch)
+        if ch.isascii():
+            latin += ch.isalpha()
+            continue
+        for lang, lo, hi in SCRIPTS:
+            if lo <= code <= hi:
+                counts[lang] += 1
+                break
+    return counts, latin
+
 
 # ---------------------------------------------------------------- protected spans
 
@@ -99,21 +138,13 @@ def strip_placeholders(text: str) -> str:
 
 
 def script_language(text: str, default: str) -> str:
-    """Hindi if it has Devanagari, Telugu if Telugu script, English if only English letters,
-    else `default` (the voice's current language: digits and symbols alone say nothing)."""
-    devanagari = telugu = latin = 0
-    for ch in text:
-        code = ord(ch)
-        if 0x0900 <= code <= 0x097F:
-            devanagari += 1
-        elif 0x0C00 <= code <= 0x0C7F:
-            telugu += 1
-        elif ch.isascii() and ch.isalpha():
-            latin += 1
-    if telugu and telugu >= devanagari:
-        return TELUGU
-    if devanagari:
-        return HINDI
+    """The language of the Indian script with most letters (Devanagari = Hindi, Telugu, Tamil,
+    Kannada, Malayalam), English if only English letters, else `default` (the voice's current
+    language: digits and symbols alone say nothing)."""
+    counts, latin = script_counts(text)
+    best = max(counts, key=lambda lang: counts[lang])
+    if counts[best]:
+        return best
     if latin:
         return ENGLISH
     return default

@@ -1,7 +1,7 @@
 import { apiRequest } from "./client";
 import type { Page } from "./orgs";
 
-export type LanguageCode = "en-IN" | "hi-IN" | "te-IN";
+export type LanguageCode = "en-IN" | "hi-IN" | "te-IN" | "ta-IN" | "kn-IN" | "ml-IN";
 
 export interface ProviderChoice {
   provider: string;
@@ -187,7 +187,14 @@ export const deleteKnowledge = (agentId: string, docId: string) =>
 export const searchKnowledge = (agentId: string, query: string) =>
   apiRequest<{ items: SearchHit[] }>("POST", `${K(agentId)}/search`, { body: { query, k: 5 } });
 
-export const LANGUAGE_LABELS: Record<LanguageCode, string> = { "en-IN": "English", "hi-IN": "Hindi", "te-IN": "Telugu" };
+export const LANGUAGE_LABELS: Record<LanguageCode, string> = {
+  "en-IN": "English",
+  "hi-IN": "Hindi",
+  "te-IN": "Telugu",
+  "ta-IN": "Tamil",
+  "kn-IN": "Kannada",
+  "ml-IN": "Malayalam",
+};
 
 export interface VoiceTestSession {
   ws_url: string;

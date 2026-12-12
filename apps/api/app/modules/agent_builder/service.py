@@ -432,7 +432,10 @@ EDITABLE: dict[str, str] = {
     "system_instructions": "string, max 4000: anything else the agent must know or do",
     "business_info": "string, max 4000: facts about the business",
     "greeting": "string, max 1000: spoken exactly as written in the first language",
-    "languages": 'list of "en-IN" | "hi-IN" | "te-IN", 1-3, the first is the call language',
+    "languages": (
+        'list of "en-IN" | "hi-IN" | "te-IN" | "ta-IN" | "kn-IN" | "ml-IN", 1-3, '
+        "the first is the call language"
+    ),
     "speaking_speed": "number 0.5-2.0",
     "call_flow": "list of {label, instructions, move_on_when}, max 12 steps",
     "capture_fields": 'list of {key (snake_case), label, hint, kind: "text"|"number"|'

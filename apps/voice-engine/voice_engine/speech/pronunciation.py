@@ -28,15 +28,16 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
-LANGUAGES = ("en-IN", "hi-IN", "te-IN")
+LANGUAGES = ("en-IN", "hi-IN", "te-IN", "ta-IN", "kn-IN", "ml-IN")
 MAX_ENTRIES_PER_LANGUAGE = 1000  # Sarvam allows 100 per block if the file is uploaded there
 MAX_WORD_CHARS = 100
 MAX_SPOKEN_CHARS = 200
 BUILTIN_PATH = Path(__file__).with_name("pronunciations.json")
 
-# Letters that continue a word: Latin, digits, Devanagari and Telugu (including vowel signs,
-# which are not \w in Python's re), plus the zero-width (non-)joiners used inside Indic words.
-_WORD_CHARS = r"\w\u0900-\u097F\u0C00-\u0C7F\u200C\u200D"
+# Letters that continue a word: Latin, digits, the Indian scripts from Devanagari to Malayalam
+# (including vowel signs, which are not \w in Python's re), plus the zero-width (non-)joiners
+# used inside Indic words.
+_WORD_CHARS = r"\w\u0900-\u0D7F\u200C\u200D"
 
 
 class PronunciationError(ValueError):

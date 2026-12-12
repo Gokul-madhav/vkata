@@ -21,6 +21,7 @@ import { useAuth } from "../auth/AuthProvider";
 import { CommandPalette, IconButton, Select, Wordmark, cn, type Command } from "../components/kit";
 import { LANGUAGES } from "../i18n";
 import { NAV, NAV_ITEMS, oldAppUrl } from "./nav";
+import { useIsWidePage } from "./pageWidth";
 import { useTheme, type ThemeChoice } from "./theme";
 
 const COLLAPSE_KEY = "vakta-sidebar";
@@ -176,6 +177,7 @@ export function Shell() {
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const widePage = useIsWidePage();
 
   const toggleCollapsed = useCallback(() => {
     setCollapsed((c) => {
@@ -350,7 +352,7 @@ export function Shell() {
           </div>
         </header>
 
-        <main id="main" className="mx-auto max-w-6xl px-4 py-8 lg:px-8">
+        <main id="main" className={cn("mx-auto px-4 py-8 lg:px-8", widePage ? "max-w-[1800px]" : "max-w-6xl")}>
           <Outlet />
         </main>
       </div>

@@ -205,6 +205,9 @@ def test_native_digits_are_left_for_sarvam_when_english_numbers_are_off() -> Non
 def test_language_comes_from_the_script_then_the_voice() -> None:
     assert script_language("हाँ जी", "en-IN") == "hi-IN"
     assert script_language("అవునండి", "en-IN") == "te-IN"
+    assert script_language("சரி", "en-IN") == "ta-IN"
+    assert script_language("ಸರಿ", "en-IN") == "kn-IN"
+    assert script_language("ശരി", "en-IN") == "ml-IN"
     assert script_language("Sure.", "te-IN") == "en-IN"
     assert script_language("₹5000.", "te-IN") == "te-IN"  # digits alone: the voice's language
     assert preparer().prepare("₹5000.", "te-IN").text == "five thousand రూపాయలు."

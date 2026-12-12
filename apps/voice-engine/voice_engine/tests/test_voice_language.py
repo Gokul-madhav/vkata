@@ -34,6 +34,17 @@ def test_detects_the_script_of_a_reply() -> None:
     assert detect_language("  ", ALL, final=True) is None
 
 
+def test_detects_tamil_kannada_and_malayalam() -> None:
+    south = ("en-IN", "ta-IN", "kn-IN", "ml-IN")
+    assert detect_language("சரி, புரிஞ்சுது.", south, final=False) == "ta-IN"
+    assert detect_language("ಸರಿ, ಗೊತ್ತಾಯ್ತು.", south, final=False) == "kn-IN"
+    assert detect_language("ശരി, മനസ്സിലായി.", south, final=False) == "ml-IN"
+    # English words inside a Tamil reply stay Tamil.
+    assert detect_language("OK, site visit எப்போ?", south, final=False) == "ta-IN"
+    # Kannada script is next to Telugu in Unicode but is never taken for Telugu.
+    assert detect_language("ಸರಿ", ("en-IN", "te-IN"), final=True) is None
+
+
 def test_english_bits_in_a_telugu_call_keep_the_telugu_voice() -> None:
     te = {"current": "te-IN"}
     assert detect_language("Okay, super!", ALL, final=True, **te) == "te-IN"

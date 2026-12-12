@@ -1,6 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FlaskConical, Sparkles } from "lucide-react";
-import { useEffect, useState } from "react";
+import {
+  AudioLines,
+  BookOpen,
+  CheckCircle2,
+  Cpu,
+  FileText,
+  FlaskConical,
+  Gauge,
+  History,
+  ListChecks,
+  Route,
+  ShieldCheck,
+  Smile,
+  Sparkles,
+  Target,
+  TriangleAlert,
+} from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 
@@ -19,6 +35,7 @@ import {
   type Catalog,
 } from "../../api/agents";
 import { atLeast } from "../../api/auth";
+import { useWidePage } from "../../app/pageWidth";
 import { ApiError, errorLines } from "../../api/client";
 import { useAuth } from "../../auth/AuthProvider";
 import {
@@ -41,11 +58,23 @@ import { withVoices } from "../../lib/agentDraft";
 import { dateTime } from "../../lib/format";
 import { KnowledgePanel } from "./KnowledgePanel";
 import { AssistantPanel } from "./AssistantPanel";
+import { Section, TabIntro } from "./layout";
 import { BasicsSection, ComplianceSection, FlowSection, PersonaSection, ProvidersSection, RulesSection, useLanguageName, VoiceSection } from "./sections";
 
 const TABS = ["overview", "flow", "persona", "voice", "rules", "compliance", "providers", "knowledge", "versions"] as const;
 type TabKey = (typeof TABS)[number];
 const EDIT_TABS: TabKey[] = ["overview", "flow", "persona", "voice", "rules", "compliance", "providers"];
+const TAB_ICONS: Record<TabKey, ReactNode> = {
+  overview: <Target className="size-4" aria-hidden />,
+  flow: <Route className="size-4" aria-hidden />,
+  persona: <Smile className="size-4" aria-hidden />,
+  voice: <AudioLines className="size-4" aria-hidden />,
+  rules: <ListChecks className="size-4" aria-hidden />,
+  compliance: <ShieldCheck className="size-4" aria-hidden />,
+  providers: <Cpu className="size-4" aria-hidden />,
+  knowledge: <BookOpen className="size-4" aria-hidden />,
+  versions: <History className="size-4" aria-hidden />,
+};
 
 function PublishDialog({ agent, open, onClose }: { agent: Agent; open: boolean; onClose: () => void }) {
   const { t } = useTranslation();
@@ -103,35 +132,64 @@ function OverviewFacts({ agent, canEdit }: { agent: Agent; canEdit: boolean }) {
     queryFn: () => getPromptPreview(agent.id),
     enabled: show,
   });
+  const problems = agent.publish_problems;
   return (
-    <div className="flex flex-col gap-4 border-t border-line pt-5">
-      <DetailList
-        layout="rows"
-        items={[
-          {
-            label: t("agent.published"),
-            value: agent.current_version
-              ? `v${agent.current_version.version_no}, ${dateTime(agent.current_version.published_at)}`
-              : t("agent.notPublished"),
-          },
-          { label: t("agents.languages"), value: agent.config.languages.map(lang).join(", ") },
-          { label: t("agent.f.provider_llm"), value: agent.config.providers.llm.model },
-        ]}
-      />
-      {canEdit && <Notice tone="warn" title={agent.publish_problems.length ? t("agent.beforePublish") : undefined} lines={agent.publish_problems} />}
-      <div>
-        <Button variant="secondary" onClick={() => setShow(!show)} aria-expanded={show}>
-          {show ? t("agent.hidePrompt") : t("agent.showPrompt")}
-        </Button>
-      </div>
-      {show &&
-        (prompt.isPending ? (
-          <LoadingBlock rows={3} />
-        ) : prompt.isError ? (
-          <ErrorState error={prompt.error} />
-        ) : (
-          <pre className="max-h-96 overflow-auto rounded-control bg-surface-2 p-3 text-xs whitespace-pre-wrap">{prompt.data.system_prompt}</pre>
-        ))}
+    <div className="flex flex-col gap-5">
+      <Section icon={<Gauge />} title={t("agent.ui.glance")}>
+        <DetailList
+          layout="rows"
+          items={[
+            {
+              label: t("agent.published"),
+              value: agent.current_version
+                ? `v${agent.current_version.version_no}, ${dateTime(agent.current_version.published_at)}`
+                : t("agent.notPublished"),
+            },
+            { label: t("agents.languages"), value: agent.config.languages.map(lang).join(", ") },
+            { label: t("agent.f.provider_llm"), value: agent.config.providers.llm.model },
+            { label: t("agent.flow.steps"), value: String(agent.config.call_flow.length) },
+            { label: t("agent.flow.fields"), value: String(agent.config.capture_fields.length) },
+          ]}
+        />
+      </Section>
+      {canEdit && (
+        <Section
+          icon={problems.length ? <TriangleAlert /> : <CheckCircle2 />}
+          title={t("agent.ui.ready")}
+          hint={problems.length ? t("agent.beforePublish") : t("agent.ui.readyOk")}
+        >
+          {problems.length ? (
+            <ul className="flex flex-col gap-2">
+              {problems.map((p) => (
+                <li key={p} className="flex items-start gap-2 rounded-control bg-warn-bg px-3 py-2 text-sm text-warn">
+                  <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+                  <span>{p}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="flex items-center gap-2 rounded-control bg-ok-bg px-3 py-2 text-sm text-ok">
+              <CheckCircle2 className="size-4 shrink-0" aria-hidden />
+              {t("agent.ui.readyLine")}
+            </p>
+          )}
+        </Section>
+      )}
+      <Section icon={<FileText />} title={t("agent.ui.prompt")} hint={t("agent.ui.promptHint")}>
+        <div>
+          <Button variant="secondary" size="sm" onClick={() => setShow(!show)} aria-expanded={show}>
+            {show ? t("agent.hidePrompt") : t("agent.showPrompt")}
+          </Button>
+        </div>
+        {show &&
+          (prompt.isPending ? (
+            <LoadingBlock rows={3} />
+          ) : prompt.isError ? (
+            <ErrorState error={prompt.error} />
+          ) : (
+            <pre className="max-h-96 overflow-auto rounded-control bg-surface-2 p-3 text-xs whitespace-pre-wrap">{prompt.data.system_prompt}</pre>
+          ))}
+      </Section>
     </div>
   );
 }
@@ -208,6 +266,8 @@ function Editor({
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const tab: TabKey = TABS.find((k) => k === params.get("tab")) ?? "overview";
+  // Every tab of the agent page uses the full window width.
+  useWidePage(true);
   const [name, setName] = useState(agent.name);
   const [config, setConfig] = useState<AgentConfig>(agent.config);
   const [publishing, setPublishing] = useState(false);
@@ -270,41 +330,53 @@ function Editor({
       <PublishDialog agent={agent} open={publishing} onClose={() => setPublishing(false)} />
       <Tabs
         label={t("agent.settings")}
-        tabs={TABS.map((k) => ({ value: k, label: t(`agent.tabs.${k}`) }))}
+        tabs={TABS.map((k) => ({ value: k, label: t(`agent.tabs.${k}`), icon: TAB_ICONS[k] }))}
         value={tab}
         onChange={(k) => setParams({ tab: k }, { replace: true })}
       >
-        {EDIT_TABS.includes(tab) ? (
-          <Card className="max-w-4xl">
-            <div className="flex flex-col gap-5">
-              {tab === "overview" && (
-                <>
-                  <BasicsSection {...props} name={name} setName={setName} />
-                  <OverviewFacts agent={agent} canEdit={canEdit} />
-                </>
-              )}
-              {tab === "flow" && <FlowSection {...props} />}
-              {tab === "persona" && <PersonaSection {...props} />}
-              {tab === "voice" && <VoiceSection {...props} />}
-              {tab === "rules" && <RulesSection {...props} />}
-              {tab === "compliance" && <ComplianceSection {...props} />}
-              {tab === "providers" && <ProvidersSection {...props} />}
+        {tab === "voice" ? (
+          // The voice tab brings its own panels (no card around it).
+          <VoiceSection {...props} />
+        ) : tab === "overview" ? (
+          <>
+            <TabIntro icon={<Target />} title={t("agent.ui.overview")} text={t("agent.ui.overviewIntro")} />
+            <div className="grid items-start gap-5 lg:grid-cols-[3fr_2fr]">
+              <div className="flex flex-col gap-5">
+                <BasicsSection {...props} name={name} setName={setName} />
+              </div>
+              <OverviewFacts agent={agent} canEdit={canEdit} />
             </div>
-          </Card>
+          </>
+        ) : tab === "flow" ? (
+          <FlowSection {...props} />
+        ) : tab === "persona" ? (
+          <PersonaSection {...props} />
+        ) : tab === "rules" ? (
+          <RulesSection {...props} />
+        ) : tab === "compliance" ? (
+          <ComplianceSection {...props} />
+        ) : tab === "providers" ? (
+          <ProvidersSection {...props} />
         ) : tab === "knowledge" ? (
-          <KnowledgePanel agentId={agent.id} canEdit={canEdit} />
+          <>
+            <TabIntro icon={<BookOpen />} title={t("agent.ui.knowledge")} text={t("agent.ui.knowledgeIntro")} />
+            <KnowledgePanel agentId={agent.id} canEdit={canEdit} />
+          </>
         ) : (
-          <Card title={t("agent.versions")} className="max-w-4xl">
-            <Versions agent={agent} canEdit={canEdit} />
-          </Card>
+          <>
+            <TabIntro icon={<History />} title={t("agent.versions")} text={t("agent.ui.versionsIntro")} />
+            <Card>
+              <Versions agent={agent} canEdit={canEdit} />
+            </Card>
+          </>
         )}
       </Tabs>
       {save.isError && (
-        <Notice tone="bad" className="mt-4 max-w-4xl" title={t("agent.notSaved")} lines={conflict ? [t("agent.conflict")] : errorLines(save.error)} />
+        <Notice tone="bad" className="mt-4" title={t("agent.notSaved")} lines={conflict ? [t("agent.conflict")] : errorLines(save.error)} />
       )}
-      <Notice tone="bad" className="mt-4 max-w-4xl" lines={remove.isError ? errorLines(remove.error) : []} />
+      <Notice tone="bad" className="mt-4" lines={remove.isError ? errorLines(remove.error) : []} />
       {canEdit && EDIT_TABS.includes(tab) && (
-        <div className="sticky bottom-3 z-10 mt-4 flex max-w-4xl flex-wrap items-center gap-3 rounded-card border border-line bg-surface/95 px-4 py-3 shadow-lg backdrop-blur">
+        <div className="sticky bottom-3 z-10 mt-4 flex flex-wrap items-center gap-3 rounded-card border border-line bg-surface/95 px-4 py-3 shadow-lg backdrop-blur">
           <Button disabled={!dirty || !name.trim() || save.isPending} onClick={() => save.mutate()}>
             {save.isPending ? t("common.saving") : t("agent.saveDraft")}
           </Button>

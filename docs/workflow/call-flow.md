@@ -109,10 +109,10 @@ Caller audio ─► VAD ─► STT ─► LLM (+ tools) ─► TTS ─► audio 
 | Step | Meaning |
 |---|---|
 | **VAD** (Silero) | Voice Activity Detection: notices when the person starts and stops talking |
-| **STT** | Speech-to-text: turns their words into text (English/Hindi/Telugu/mixed) |
+| **STT** | Speech-to-text: turns their words into text (English/Hindi/Telugu/Tamil/Kannada/Malayalam/mixed) |
 | **LLM** | Reads the system prompt (persona, goal, rules) + conversation so far and writes the reply |
 | **Tools** | The LLM can call: `retrieve_knowledge` (search the knowledge base), `book_slot` (creates a follow-up), `send_information`, `transfer_to_human`, `record_opt_out`, `end_call` |
-| **Speech preparation** | Just before the TTS, each sentence is tidied for the voice: markdown and emoji removed, numbers, money, dates and times written out the way people say them (English), numbers said in English even inside Telugu or Hindi ("five thousand రూపాయలు", switch `SPEECH_NUMBERS_IN_ENGLISH`), ₹ and % given their Hindi/Telugu word, phone numbers and OTPs read digit by digit, acronyms from the pronunciation dictionary. Hindi and Telugu words are never changed. Only the voice gets this version: the transcript and the AI's memory keep the original. Under 0.2 ms a sentence, no extra AI or network call |
+| **Speech preparation** | Just before the TTS, each sentence is tidied for the voice: markdown and emoji removed, numbers, money, dates and times written out the way people say them (English), numbers said in English even inside Telugu or Hindi ("five thousand రూపాయలు", switch `SPEECH_NUMBERS_IN_ENGLISH`), ₹ and % given their word in the call's language (Hindi, Telugu, Tamil, Kannada, Malayalam), phone numbers and OTPs read digit by digit, acronyms from the pronunciation dictionary. Indian-language words are never changed. Only the voice gets this version: the transcript and the AI's memory keep the original. Under 0.2 ms a sentence, no extra AI or network call |
 | **TTS** | Text-to-speech: turns the reply into a natural voice. The reply streams: each sentence goes to Sarvam as soon as Claude finishes writing it, and Sarvam starts speaking once about 30 characters are ready (`TTS_*` settings, `docs/speech-delivery.md`) |
 
 **Conversation rules:**
