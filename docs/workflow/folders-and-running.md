@@ -37,7 +37,7 @@ vkata/
 
 Only **Docker Desktop** and **make** are needed (Python and Node run inside containers).
 
-**Easiest way (Windows): double-click `start-vakta.bat`** in the project folder. It starts Docker Desktop if needed, builds and starts every service, asks (15 s, default No) whether to start the ngrok tunnel for real phone calls, and opens the new web app. With the tunnel, it writes the new `PUBLIC_API_URL` / `PUBLIC_VOICE_WS_URL` into `.env` and restarts the services for you (`scripts/tunnel.py --write-env`); keep the tunnel window open during calls. **`stop-vakta.bat`** stops everything and the tunnel; your data is kept.
+**Easiest way (Windows): double-click `start-vakta.bat`** in the project folder. It starts Docker Desktop if needed, builds and starts every service, asks (15 s, default No) whether to start the ngrok tunnel for real phone calls, and opens the new web app. With the tunnel, it writes the new `PUBLIC_API_URL` / `PUBLIC_VOICE_WS_URL` into `.env` and restarts the services for you (`scripts/tunnel.py --write-env`); keep the tunnel window open during calls. Put your free fixed ngrok domain in `.env` as `NGROK_API_DOMAIN` and the api address stays the same every time (`docs/runbooks/local-tunnel.md`); the tunnel window also restarts ngrok by itself if it stops. **`stop-vakta.bat`** stops everything and the tunnel; your data is kept.
 
 ```
 make up          # build + start everything, wait until healthy

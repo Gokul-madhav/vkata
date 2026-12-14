@@ -1,7 +1,7 @@
 # vkata: how the whole project works
 
 > **What this file is:** a short map of the project guide. The full guide is split into small files in `docs/workflow/`, so you only open the part you need.
-> **Last updated:** 2026-12-16 (Firebase sign-in for web-next; incoming calls)
+> **Last updated:** 2026-12-16 (fixed ngrok address; Firebase sign-in for web-next; incoming calls)
 
 ## In one minute
 

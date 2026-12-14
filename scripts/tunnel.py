@@ -3,6 +3,14 @@
 Usage: python scripts/tunnel.py              (or `make tunnel`): print the .env lines
        python scripts/tunnel.py --write-env  write them into .env and restart the stack to apply
                                              (used by start-vakta.bat)
+
+Fixed address: put your free ngrok domain in .env as NGROK_API_DOMAIN (dashboard.ngrok.com →
+Domains), e.g. NGROK_API_DOMAIN=calm-otter-12.ngrok-free.app. The api then keeps the same
+public URL on every start, so Plivo, lead-page links and website forms never need updating.
+(A free ngrok account has one domain, so the voice-engine keeps a changing URL; that one is
+only used inside each call's instructions, so nothing outside needs it.)
+
+If ngrok stops on its own, it is started again after a few seconds.
 Stop with Ctrl+C. Standard library only, so it runs on the host without installing anything.
 See docs/runbooks/local-tunnel.md.
 """
@@ -10,9 +18,11 @@ See docs/runbooks/local-tunnel.md.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 from pathlib import Path
@@ -34,7 +44,7 @@ def default_config() -> str:
     return out.split(marker, 1)[1].strip()
 
 
-def wait_for_tunnels(timeout_s: float = 20) -> dict[str, str]:
+def wait_for_tunnels(timeout_s: float = 20, *, fatal: bool = True) -> dict[str, str] | None:
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         try:
@@ -48,10 +58,39 @@ def wait_for_tunnels(timeout_s: float = 20) -> dict[str, str]:
         except OSError:
             pass
         time.sleep(0.5)
+    if not fatal:
+        return None
     sys.exit("ngrok did not report both tunnels. Check the ngrok output above.")
 
 
 ENV_FILE = ROOT / ".env"
+DOMAIN_KEY = "NGROK_API_DOMAIN"
+_DOMAIN = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")
+
+
+def env_value(key: str) -> str:
+    if not ENV_FILE.exists():
+        return ""
+    for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
+        k, _, v = line.partition("=")
+        if k.strip() == key and not line.lstrip().startswith("#"):
+            return v.split("#", 1)[0].strip().strip("\"'")
+    return ""
+
+
+def project_config() -> str:
+    """The project tunnels, with the api on the fixed domain when NGROK_API_DOMAIN is set."""
+    raw = env_value(DOMAIN_KEY).lower().removeprefix("https://").rstrip("/")
+    if not raw:
+        return str(PROJECT_CONFIG)
+    if not _DOMAIN.match(raw):
+        sys.exit(f"{DOMAIN_KEY} in .env is not a domain name: {raw!r}")
+    text = PROJECT_CONFIG.read_text(encoding="utf-8").replace(
+        "    addr: 8000\n", f"    addr: 8000\n    domain: {raw}\n", 1
+    )
+    out = Path(tempfile.gettempdir()) / "vkata-ngrok.yml"
+    out.write_text(text, encoding="utf-8")
+    return str(out)
 
 
 def write_env(values: dict[str, str]) -> None:
@@ -67,10 +106,15 @@ def write_env(values: dict[str, str]) -> None:
     ENV_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def start(cmd: list[str]) -> subprocess.Popen[bytes]:
+    return subprocess.Popen(cmd)  # noqa: S603 - fixed argv
+
+
 def main() -> int:
     write = "--write-env" in sys.argv[1:]
     if not shutil.which("ngrok"):
         sys.exit("ngrok is not installed: https://ngrok.com/download")
+    fixed = bool(env_value(DOMAIN_KEY))
     cmd = [
         NGROK,
         "start",
@@ -78,28 +122,62 @@ def main() -> int:
         "--config",
         default_config(),
         "--config",
-        str(PROJECT_CONFIG),
+        project_config(),
         "--log",
         "stdout",
         "--log-level",
         "warn",
     ]
-    proc = subprocess.Popen(cmd)  # noqa: S603 - fixed argv
+    proc = start(cmd)
     try:
         urls = wait_for_tunnels()
+        assert urls is not None  # noqa: S101 - fatal=True exits instead
         voice_ws = "wss://" + urls["voice"].removeprefix("https://")
         values = {"PUBLIC_API_URL": urls["api"], "PUBLIC_VOICE_WS_URL": voice_ws}
         if write:
             write_env(values)
-            print("\nTunnels are up. .env updated; restarting the services that use these URLs...\n")
-            subprocess.run(["docker", "compose", "up", "-d", "--wait"], cwd=ROOT, check=False)  # noqa: S603,S607
+            print(
+                "\nTunnels are up. .env updated; restarting the services that use these URLs...\n"
+            )
+            subprocess.run(["docker", "compose", "up", "-d", "--wait"], cwd=ROOT, check=False)  # noqa: S607
             print("\nReady for real phone calls:")
         else:
             print("\nTunnels are up. Put these in .env, then `make up` to apply:\n")
         for key, value in values.items():
             print(f"{key}={value}")
-        print("\nFree ngrok URLs change on every restart. Keep this window open; Ctrl+C to stop.\n")
-        return proc.wait()
+        if fixed:
+            print(f"\nThe api address is fixed ({DOMAIN_KEY}).")
+            print("Keep this window open; Ctrl+C to stop.\n")
+        else:
+            print(
+                f"\nFree ngrok URLs change on every restart. Set {DOMAIN_KEY} in .env for a fixed "
+                "api address.\nKeep this window open; Ctrl+C to stop.\n"
+            )
+        # Keep the tunnel up: ngrok sometimes drops (network change, laptop sleep).
+        while True:
+            code = proc.wait()
+            print(f"\nngrok stopped (exit {code}). Starting it again in 5 seconds; Ctrl+C to quit.")
+            time.sleep(5)
+            proc = start(cmd)
+            new = wait_for_tunnels(30, fatal=False)
+            if new is None:  # no network yet, or the domain is still held: try again
+                proc.terminate()
+                continue
+            if (new["api"], new["voice"]) != (urls["api"], urls["voice"]):
+                urls = new
+                values = {
+                    "PUBLIC_API_URL": urls["api"],
+                    "PUBLIC_VOICE_WS_URL": "wss://" + urls["voice"].removeprefix("https://"),
+                }
+                if write:
+                    write_env(values)
+                    subprocess.run(
+                        ["docker", "compose", "up", "-d", "--wait"],  # noqa: S607
+                        cwd=ROOT,
+                        check=False,
+                    )
+                print("New addresses:", *(f"{k}={v}" for k, v in values.items()), sep="\n  ")
+            print("Tunnel is back up.")
     except KeyboardInterrupt:
         proc.terminate()
         return 0

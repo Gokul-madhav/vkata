@@ -196,7 +196,7 @@ Full table details: `docs/data-model.md`.
 | **OpenAI** (`text-embedding-3-small`) | Turning knowledge text into vectors for search | `OPENAI_API_KEY` |
 | **Google** (Sheets API, OAuth) | Phase 9: adds a row per analysed call to a spreadsheet the org connects. Optional: off until the keys are set (`docs/integrations.md`) | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` |
 | **Google Firebase Authentication** | Sign-in for web-next: Google, phone SMS code, email link, email + password. Optional: off until the keys are set. Free for these methods except SMS (Firebase charges per SMS after the free amount) | `FIREBASE_PROJECT_ID`, `FIREBASE_WEB_API_KEY`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_WEB_APP_ID` |
-| **ngrok** | Gives your laptop a public URL so Plivo can reach it locally | `make tunnel` |
+| **ngrok** | Gives your laptop a public URL so Plivo can reach it locally | `make tunnel`, `NGROK_API_DOMAIN` (fixed address) |
 | Sentry (optional) | Error tracking | `SENTRY_DSN` |
 
 Why these vendors: `docs/decisions/0001-voice-vendors.md` (benchmark in Phase 0.5).

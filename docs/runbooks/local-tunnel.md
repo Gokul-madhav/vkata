@@ -6,6 +6,11 @@ Plivo must reach your machine over the internet: the **Answer URL** and webhooks
 
 1. Install ngrok (already installed here: `ngrok version` → 3.39).
 2. Log in once: `ngrok config add-authtoken <token from dashboard.ngrok.com>`. `ngrok config check` must report a valid file.
+3. **Fixed address (recommended).** A free ngrok account includes one fixed domain. Find it at dashboard.ngrok.com → **Domains** (create it there if the list is empty), and put it in `.env`:
+   ```
+   NGROK_API_DOMAIN=<your-name>.ngrok-free.app
+   ```
+   The api then has the same public address on every start, so Plivo, lead-page links, website forms and the incoming-calls setup never need updating. The voice-engine keeps a changing address (a free account has one domain); that is fine, because it is only used inside each call's instructions and the script writes it to `.env` for you.
 
 ## Every session
 
@@ -23,7 +28,8 @@ Where they are used: `PUBLIC_API_URL` builds the Answer URL and webhook URLs; `P
 
 ## Notes and safety
 
-- Free ngrok URLs **change on every restart**; repeat steps 3–4 each time.
+- Without `NGROK_API_DOMAIN`, free ngrok URLs **change on every restart**; repeat steps 3–4 each time (or use `--write-env`, which does it for you). Lead-page links shared before a restart stop working, so set the fixed domain.
+- The script keeps the tunnel up: if ngrok stops (Wi-Fi change, laptop sleep), it starts it again after 5 seconds, and with `--write-env` updates `.env` and the services if an address changed. Calls that were in progress when it dropped are lost.
 - Anyone with the URL can reach the exposed services. Until auth exists (Phase 2), keep the tunnel up only while testing and stop it with Ctrl+C. From Phase 5, Plivo webhooks are signature-checked (`X-Plivo-Signature-V3`).
 - The free plan's limit on simultaneous endpoints is UNVERIFIED. If ngrok refuses the second tunnel, run one at a time (`ngrok http 8000`) or upgrade.
 - The Phase 0.5 spike has its own tunnel on port 7860 (`spikes/plivo-pipecat/README.md`); don't run both on the free plan.
