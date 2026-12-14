@@ -19,7 +19,7 @@ export function Card({
     <section className={cn("rounded-card border border-line bg-surface shadow-card", className)}>
       {(title || action) && (
         <header className="flex items-center justify-between gap-3 border-b border-line px-5 py-3.5">
-          {title && <h2 className="font-display text-[17px] font-semibold">{title}</h2>}
+          {title && <h2 className="text-[15px] font-semibold">{title}</h2>}
           {action}
         </header>
       )}
@@ -31,9 +31,9 @@ export function Card({
 /** One headline number with its label and an optional note under it. */
 export function StatTile({ label, value, note }: { label: string; value: ReactNode; note?: ReactNode }) {
   return (
-    <div className="rounded-card border border-line bg-surface p-4 shadow-card">
+    <div className="rounded-card border border-line bg-surface px-4 py-3.5 shadow-card">
       <div className="text-[13px] text-muted">{label}</div>
-      <div className="mt-1 font-display text-[28px] leading-tight font-semibold">{value}</div>
+      <div className="mt-1 text-[26px] leading-tight font-semibold tracking-tight">{value}</div>
       {note && <div className="mt-1 text-xs text-muted">{note}</div>}
     </div>
   );

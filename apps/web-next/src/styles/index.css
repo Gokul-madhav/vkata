@@ -3,91 +3,100 @@
 /* Dark mode follows data-theme="dark" when set, else the OS preference (see ThemeProvider). */
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
-/* Design tokens: brand direction A "Ink & Peacock" (docs/ui/brand.md).
-   Components use only the semantic names below (bg-surface, text-muted, bg-ok-bg, ...),
-   so a theme change touches this file alone.
+/* Design tokens: "Studio" look (docs/ui/brand.md, 2026-12-14). Soft grey frame, white working
+   panel, violet accent, a deep plum hero. Components use only the semantic names below
+   (bg-surface, text-muted, bg-ok-bg, ...), so a theme change touches this file alone.
    Status colours (ok / warn / bad / neutral / hot) are fixed meanings and are never used for
    decoration; the accent is never used for status. Every status also shows an icon and a word. */
 :root {
-  --vk-bg: #faf7f2;
+  --vk-bg: #f5f5f7;
   --vk-surface: #ffffff;
-  --vk-surface-2: #f3eee5;
-  --vk-ink: #1f1b16;
-  --vk-muted: #6b6257;
-  --vk-line: #e6dfd3;
-  --vk-accent: #0f6e6e;
+  --vk-surface-2: #f4f3f7;
+  --vk-ink: #16151b;
+  --vk-muted: #6a6875;
+  --vk-line: #e7e5ec;
+  --vk-accent: #6d4aed;
   --vk-accent-ink: #ffffff;
-  --vk-accent-soft: #e2f0ef;
-  --vk-hot: #8a5d00; /* turmeric, darkened for text contrast */
+  --vk-accent-soft: #f1edfe;
+  --vk-hero-1: #160e2a;
+  --vk-hero-2: #2a1950;
+  --vk-hot: #8a5d00;
   --vk-hot-bg: #fbf1d6;
   --vk-hot-dot: #c98a00;
-  --vk-ok: #1e7b3a;
-  --vk-ok-bg: #e5f3e8;
+  --vk-ok: #16794a;
+  --vk-ok-bg: #e4f4ea;
   --vk-warn: #8a5a00;
-  --vk-warn-bg: #fbf0d9;
+  --vk-warn-bg: #fdf1dc;
   --vk-bad: #b42318;
   --vk-bad-bg: #fbe8e6;
   --vk-neutral: #55606b;
-  --vk-neutral-bg: #eceff2;
-  --vk-series-1: #0f6e6e;
+  --vk-neutral-bg: #eef0f3;
+  --vk-series-1: #6d4aed;
   --vk-series-2: #c98a00;
-  --vk-shadow: 0 1px 2px rgb(31 27 22 / 0.06), 0 1px 1px rgb(31 27 22 / 0.04);
+  --vk-shadow: 0 1px 2px rgb(22 21 27 / 0.05), 0 1px 1px rgb(22 21 27 / 0.03);
+  --vk-shadow-lg: 0 18px 50px -12px rgb(40 24 90 / 0.25), 0 4px 12px rgb(22 21 27 / 0.06);
   color-scheme: light;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --vk-bg: #15130f;
-    --vk-surface: #1e1b17;
-    --vk-surface-2: #27231e;
-    --vk-ink: #efe9df;
-    --vk-muted: #a99f92;
-    --vk-line: #36312a;
-    --vk-accent: #4fc1b8;
-    --vk-accent-ink: #0b1b1a;
-    --vk-accent-soft: #163331;
+    --vk-bg: #0d0c11;
+    --vk-surface: #16151c;
+    --vk-surface-2: #1f1d27;
+    --vk-ink: #edecf3;
+    --vk-muted: #9d9aab;
+    --vk-line: #2b2935;
+    --vk-accent: #a68cff;
+    --vk-accent-ink: #140c2c;
+    --vk-accent-soft: #251c44;
+    --vk-hero-1: #120b22;
+    --vk-hero-2: #261848;
     --vk-hot: #e8b53c;
     --vk-hot-bg: #3a2e10;
     --vk-hot-dot: #e8b53c;
-    --vk-ok: #5cc982;
-    --vk-ok-bg: #16301f;
+    --vk-ok: #5cc98a;
+    --vk-ok-bg: #14301f;
     --vk-warn: #e6b450;
     --vk-warn-bg: #33280f;
     --vk-bad: #f2766b;
     --vk-bad-bg: #3a1a17;
     --vk-neutral: #a7b0b9;
     --vk-neutral-bg: #262b30;
-    --vk-series-1: #4fc1b8;
+    --vk-series-1: #a68cff;
     --vk-series-2: #e8b53c;
     --vk-shadow: none;
+    --vk-shadow-lg: 0 18px 50px -12px rgb(0 0 0 / 0.6);
     color-scheme: dark;
   }
 }
 
 :root[data-theme="dark"] {
-  --vk-bg: #15130f;
-  --vk-surface: #1e1b17;
-  --vk-surface-2: #27231e;
-  --vk-ink: #efe9df;
-  --vk-muted: #a99f92;
-  --vk-line: #36312a;
-  --vk-accent: #4fc1b8;
-  --vk-accent-ink: #0b1b1a;
-  --vk-accent-soft: #163331;
+  --vk-bg: #0d0c11;
+  --vk-surface: #16151c;
+  --vk-surface-2: #1f1d27;
+  --vk-ink: #edecf3;
+  --vk-muted: #9d9aab;
+  --vk-line: #2b2935;
+  --vk-accent: #a68cff;
+  --vk-accent-ink: #140c2c;
+  --vk-accent-soft: #251c44;
+  --vk-hero-1: #120b22;
+  --vk-hero-2: #261848;
   --vk-hot: #e8b53c;
   --vk-hot-bg: #3a2e10;
   --vk-hot-dot: #e8b53c;
-  --vk-ok: #5cc982;
-  --vk-ok-bg: #16301f;
+  --vk-ok: #5cc98a;
+  --vk-ok-bg: #14301f;
   --vk-warn: #e6b450;
   --vk-warn-bg: #33280f;
   --vk-bad: #f2766b;
   --vk-bad-bg: #3a1a17;
   --vk-neutral: #a7b0b9;
   --vk-neutral-bg: #262b30;
-  --vk-series-1: #4fc1b8;
+  --vk-series-1: #a68cff;
   --vk-series-2: #e8b53c;
   --vk-shadow: none;
+  --vk-shadow-lg: 0 18px 50px -12px rgb(0 0 0 / 0.6);
   color-scheme: dark;
 }
 
@@ -101,6 +110,8 @@
   --color-accent: var(--vk-accent);
   --color-accent-ink: var(--vk-accent-ink);
   --color-accent-soft: var(--vk-accent-soft);
+  --color-hero-1: var(--vk-hero-1);
+  --color-hero-2: var(--vk-hero-2);
   --color-hot: var(--vk-hot);
   --color-hot-bg: var(--vk-hot-bg);
   --color-hot-dot: var(--vk-hot-dot);
@@ -115,10 +126,12 @@
   --color-series-1: var(--vk-series-1);
   --color-series-2: var(--vk-series-2);
   --shadow-card: var(--vk-shadow);
-  --radius-card: 10px;
-  --radius-control: 8px;
-  --font-display: "Fraunces Variable", "Noto Serif", Georgia, serif;
-  --font-sans: "Noto Sans", "Noto Sans Telugu", "Noto Sans Devanagari", system-ui, sans-serif;
+  --shadow-pop: var(--vk-shadow-lg);
+  --radius-card: 14px;
+  --radius-control: 10px;
+  --font-display: "Inter Variable", "Noto Sans", "Noto Sans Telugu", "Noto Sans Devanagari", system-ui, sans-serif;
+  --font-sans: "Inter Variable", "Noto Sans", "Noto Sans Telugu", "Noto Sans Devanagari", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono", Menlo, Consolas, monospace;
   --ease-calm: cubic-bezier(0.2, 0.7, 0.3, 1);
 }
 
@@ -128,6 +141,50 @@ html {
   font-family: var(--font-sans);
   font-feature-settings: "tnum" 1; /* tabular figures: numbers line up in tables */
   -webkit-font-smoothing: antialiased;
+  font-optical-sizing: auto;
+}
+
+/* Headings: a touch tighter, like the rest of the Inter family's display sizes. */
+.font-display,
+h1,
+h2 {
+  letter-spacing: -0.018em;
+}
+
+/* Small upper-case section labels ("AI AGENTS", "RESULTS"). */
+.vk-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--vk-muted);
+}
+
+/* The dark hero card on Home: deep plum with a soft violet glow. */
+.vk-hero {
+  background:
+    radial-gradient(60% 80% at 50% 45%, rgb(124 82 255 / 0.28), transparent 70%),
+    linear-gradient(135deg, var(--vk-hero-1), var(--vk-hero-2));
+}
+
+/* Guided tour: the lit-up target and the card beside it. */
+.vk-spot {
+  box-shadow: 0 0 0 9999px rgb(18 14 30 / 0.48);
+  transition:
+    top 260ms var(--ease-calm),
+    left 260ms var(--ease-calm),
+    width 260ms var(--ease-calm),
+    height 260ms var(--ease-calm);
+}
+.vk-rise {
+  animation: vk-rise 220ms var(--ease-calm);
+}
+@keyframes vk-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
 }
 
 /* Telugu and Devanagari need a taller line to keep vowel signs from clipping. */

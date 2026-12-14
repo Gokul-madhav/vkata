@@ -3,8 +3,8 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { RouterProvider } from "react-router/dom";
 
-// Fonts are bundled (no request to a font CDN). Brand: docs/ui/brand.md, direction A.
-import "@fontsource-variable/fraunces";
+// Fonts are bundled (no request to a font CDN). Brand: docs/ui/brand.md ("Studio" look).
+import "@fontsource-variable/inter";
 import "@fontsource/noto-sans/400.css";
 import "@fontsource/noto-sans/500.css";
 import "@fontsource/noto-sans/600.css";

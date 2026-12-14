@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, Check, Loader2, Sparkles } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Navigate, useNavigate } from "react-router";
 
@@ -45,12 +45,23 @@ function OptionList({
         <label
           key={o}
           className={cn(
-            "flex cursor-pointer items-center gap-3 rounded-card border px-4 py-3 text-[15px] transition-colors",
-            value === o ? "border-accent bg-accent-soft font-medium" : "border-line bg-surface hover:border-accent",
+            "flex cursor-pointer items-center gap-3 rounded-xl border px-5 py-3.5 text-[15px] transition-all has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent/40",
+            value === o
+              ? "border-accent bg-accent-soft font-medium shadow-[0_0_0_3px_color-mix(in_oklab,var(--vk-accent)_12%,transparent)]"
+              : "border-line bg-surface hover:border-accent/50 hover:bg-surface-2/50",
           )}
         >
-          <input type="radio" name={id} className="accent-[var(--vk-accent)]" checked={value === o} onChange={() => onChange(o)} />
-          {o}
+          <input type="radio" name={id} className="sr-only" checked={value === o} onChange={() => onChange(o)} />
+          <span className="flex-1">{o}</span>
+          <span
+            aria-hidden
+            className={cn(
+              "grid size-5 shrink-0 place-items-center rounded-full border",
+              value === o ? "border-accent bg-accent text-accent-ink" : "border-line",
+            )}
+          >
+            {value === o && <Check className="size-3" strokeWidth={3} />}
+          </span>
         </label>
       ))}
       <Input
@@ -58,7 +69,7 @@ function OptionList({
         placeholder={otherLabel}
         value={isOther ? value : ""}
         onChange={(e) => onChange(e.target.value)}
-        className={cn("border-dashed", isOther && "border-accent")}
+        className={cn("h-12 rounded-xl border-dashed px-5", isOther && "border-accent")}
       />
     </fieldset>
   );
@@ -77,7 +88,7 @@ function Chips({ label, options, value, onChange }: { label: string; options: st
             onClick={() => onChange(on ? value.filter((x) => x !== o) : [...value, o])}
             className={cn(
               "inline-flex items-center gap-1.5 rounded-full border px-4 py-2 text-sm transition-colors",
-              on ? "border-accent bg-accent-soft font-medium text-ink" : "border-line bg-surface text-ink hover:border-accent",
+              on ? "border-accent/60 bg-accent-soft font-medium text-accent" : "border-line bg-surface text-ink hover:border-accent/50",
             )}
           >
             {on && <Check className="size-3.5 text-accent" aria-hidden />}
@@ -93,13 +104,20 @@ function Chips({ label, options, value, onChange }: { label: string; options: st
 function Building({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   const { t } = useTranslation();
   const items = ["brief", "answers", "plan", "voice"] as const;
-  const active = error ? -1 : 2; // brief and answers are done; the plan is being written
+  // Brief and answers are done; the plan is written, then the voice is chosen. One request does
+  // both, so the last step lights up after a while rather than on a signal.
+  const [later, setLater] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setLater(true), 9000);
+    return () => window.clearTimeout(timer);
+  }, []);
+  const active = error ? -1 : later ? 3 : 2;
   return (
     <div className="mx-auto flex max-w-md flex-col items-center py-16 text-center" aria-live="polite">
-      <span className="grid size-16 place-items-center rounded-full bg-accent-soft text-accent">
+      <span className="grid size-20 place-items-center rounded-full bg-accent-soft text-accent ring-8 ring-accent-soft/50">
         {error ? <Sparkles className="size-7" aria-hidden /> : <Loader2 className="size-7 animate-spin" aria-hidden />}
       </span>
-      <h1 className="mt-5 font-display text-2xl font-semibold">{t("builder.building.title")}</h1>
+      <h1 className="mt-5 text-2xl font-semibold">{t("builder.building.title")}</h1>
       <p className="mt-1 text-sm text-muted">{t("builder.building.body")}</p>
       <ul className="mt-6 flex flex-col gap-3 text-left">
         {items.map((k, i) => {
@@ -197,7 +215,7 @@ function Flow({ draft }: { draft: DraftBrief }) {
         {header}
         <div className="flex flex-col items-center gap-3 py-16 text-center" aria-live="polite">
           <Loader2 className="size-7 animate-spin text-accent" aria-hidden />
-          <p className="font-display text-xl font-semibold">{t("builder.reading")}</p>
+          <p className="text-xl font-semibold">{t("builder.reading")}</p>
           <p className="max-w-md text-sm text-muted">“{draft.brief}”</p>
         </div>
       </div>
@@ -224,10 +242,10 @@ function Flow({ draft }: { draft: DraftBrief }) {
   return (
     <div className="mx-auto max-w-2xl">
       {header}
-      <div className="mb-8 flex justify-center">
-        <Stepper steps={STEPS.map((s) => t(`builder.steps.${s}`))} current={step} onStep={setStep} />
+      <div className="mb-9 flex justify-center">
+        <Stepper variant="dots" steps={STEPS.map((s) => t(`builder.steps.${s}`))} current={step} onStep={setStep} />
       </div>
-      <h1 className="text-center font-display text-2xl font-semibold sm:text-[28px]">{titles[key]}</h1>
+      <h1 className="text-center text-2xl font-semibold tracking-tight sm:text-[30px]">{titles[key]}</h1>
       <p className="mt-2 mb-8 text-center text-sm text-muted">{t(`builder.q.${key}Hint`)}</p>
 
       {key === "business" && (

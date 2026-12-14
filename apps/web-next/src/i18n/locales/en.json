@@ -19,12 +19,18 @@
     "billing": "Billing & usage",
     "team": "Team",
     "organization": "Organization",
-    "compliance": "Compliance",
+    "compliance": "Numbers & compliance",
     "kit": "Component kit",
     "collapse": "Collapse sidebar",
     "expand": "Expand sidebar",
     "menu": "Menu",
-    "main": "Main"
+    "main": "Main",
+    "home": "Home",
+    "search": "Search",
+    "newAgent": "New agent",
+    "oldLook": "Prefer the old look?",
+    "showAgents": "Show agents",
+    "hideAgents": "Hide agents"
   },
   "top": {
     "search": "Search or jump to…",
@@ -36,7 +42,12 @@
     "help": "Help",
     "oldApp": "Use old app",
     "signOut": "Sign out",
-    "account": "Account"
+    "account": "Account",
+    "onCalls_one": "{{count}} on call",
+    "onCalls_other": "{{count}} on calls",
+    "maxCalls": "{{n}} at once",
+    "liveHint": "Calls on the line right now, and how many your plan allows at once",
+    "breadcrumb": "You are here"
   },
   "org": {
     "label": "Organization",
@@ -61,7 +72,9 @@
     "of": "{{used}} of {{limit}} min",
     "plan": "{{plan}} plan",
     "paused": "Calls paused",
-    "manage": "Billing & usage"
+    "manage": "Billing & usage",
+    "left": "Minutes left",
+    "add": "Add minutes"
   },
   "palette": {
     "title": "Command palette",
@@ -778,7 +791,8 @@
         "title": "How the call goes",
         "intro": "Lay out the call step by step, and list the details the agent should find out along the way. The agent follows the steps but stays natural if the caller jumps ahead."
       }
-    }
+    },
+    "revision": "Draft {{n}}"
   },
   "test": {
     "title": "Test console",
@@ -1583,7 +1597,9 @@
       "stopMic": "Stop",
       "continue": "Continue",
       "micError": "The microphone couldn't be used. Allow it for this site, or type instead.",
-      "modeLabel": "How the agent calls"
+      "modeLabel": "How the agent calls",
+      "titleFirst": "What should your first AI agent do?",
+      "titleFirstName": "What should your first AI agent do, {{name}}?"
     },
     "mode": {
       "bulk": "Campaign",
@@ -1625,7 +1641,8 @@
         "title": "IT services",
         "body": "Project enquiries, requirement calls, meetings",
         "brief": "Call every new enquiry from our Instagram ad. Ask what type of project they need, their idea, technical stack, deadline and budget, then book a Google Meet."
-      }
+      },
+      "hint": "Pick one to fill the box, then change anything."
     },
     "steps": {
       "business": "Business",
@@ -1658,7 +1675,7 @@
     "questionsFailed": "You can also skip the questions and build straight away.",
     "building": {
       "title": "Building your agent…",
-      "body": "Planning the call and choosing a voice. This takes up to a minute.",
+      "body": "Planning the call and choosing a voice. This takes a few seconds.",
       "brief": "Reading your brief",
       "answers": "Your answers",
       "plan": "Planning the call, step by step",
@@ -1715,6 +1732,133 @@
         "end_call_conditions": "End the call when",
         "max_call_duration_s": "Max call length",
         "handoff": "Human handoff"
+      }
+    }
+  },
+  "welcome": {
+    "title": "How would you like to start?",
+    "titleName": "Hi {{name}}. How would you like to start?",
+    "subtitle": "Either way, nothing calls a real customer until you say so.",
+    "guideTitle": "Guide me step by step",
+    "guideBody": "A quick walk around: how to build an agent, hear it on a test call, and see your calls and leads.",
+    "guideCta": "Show me around",
+    "skipTitle": "I've done this before",
+    "skipBody": "Go straight to describing your first agent. The setup steps stay one click away.",
+    "skipCta": "Build now"
+  },
+  "tour": {
+    "take": "Take the tour",
+    "count": "{{n}} of {{total}}",
+    "skip": "Skip tour",
+    "done": "Done",
+    "home": {
+      "welcome": {
+        "title": "Welcome to Vakta",
+        "body": "A quick look around: where your agents live, what calls cost, and where results show up."
+      },
+      "describe": {
+        "title": "Describe the job",
+        "body": "Type a sentence, or tap the mic and say it. We build your agent, and you read what it will say before it calls anyone."
+      },
+      "modes": {
+        "title": "Pick how it calls",
+        "body": "A campaign works through a list of contacts. Instant leads and incoming calls arrive later."
+      },
+      "agents": {
+        "title": "Test it, then make it live",
+        "body": "Each agent has its own page: what it says, its voice, what it knows and a test console. You publish it from there."
+      },
+      "minutes": {
+        "title": "Calls use minutes",
+        "body": "You pay by the minute of talk time. See what is left here, and add more before you go live."
+      },
+      "number": {
+        "title": "Your calling number",
+        "body": "Calls go out from your business number. It needs a short verification, so start it early."
+      },
+      "calling": {
+        "title": "Start calling",
+        "body": "Campaigns call a list of people who agreed to be called. Contacts is where that list and their consent live."
+      },
+      "results": {
+        "title": "Then see what came of it",
+        "body": "Every call is saved with its recording, transcript and outcome. Follow-ups and analytics show what to do next."
+      },
+      "ready": {
+        "title": "Ready?",
+        "body": "Describe your first agent and we'll take it from there. The setup guide in the corner keeps track of what is left.",
+        "cta": "Describe my first agent"
+      }
+    },
+    "agent": {
+      "flow": {
+        "title": "What {{name}} says",
+        "body": "{{name}} is a draft: nothing calls a customer until you publish. The greeting is spoken word for word, then come the call steps. Click anything to change it."
+      },
+      "assistant": {
+        "title": "Change it by talking",
+        "body": "Say or type what you want changed, like \"handle a price objection\". The assistant rewrites the agent, and you can undo it."
+      },
+      "persona": {
+        "title": "Who it is",
+        "body": "Its name, manner and how formal it sounds. Keep it close to how your best person on the phone talks."
+      },
+      "voice": {
+        "title": "Its voice",
+        "body": "Pick the language and the voice, hear samples, and add a soft background sound."
+      },
+      "rules": {
+        "title": "Its rules",
+        "body": "What it must always or never do, when to hand over to a person, and how long a call may run."
+      },
+      "knowledge": {
+        "title": "What it knows",
+        "body": "Add your prices, timings and FAQs, or upload a PDF. It answers from these and says so when it doesn't know."
+      },
+      "publish": {
+        "title": "Publish when happy",
+        "body": "Publishing freezes this version. Campaigns always use a published version, so you know exactly what was said."
+      },
+      "test": {
+        "title": "Now hear it",
+        "body": "The test console lets you chat with it or talk to it in the browser, the way a customer would hear it.",
+        "cta": "Open the test console"
+      }
+    }
+  },
+  "setup": {
+    "title": "Setup guide",
+    "subtitle": "{{left}} steps left before your first real calls",
+    "stepOf": "Step {{n}} of {{total}}",
+    "doIt": "Do it",
+    "collapse": "Collapse",
+    "minimise": "Make smaller",
+    "hide": "Hide the guide",
+    "openGuide": "Setup guide: {{done}} of {{total}} done",
+    "items": {
+      "agent": {
+        "title": "Build your first agent",
+        "body": "Describe the job in a sentence."
+      },
+      "test": {
+        "title": "Hear it on a test call",
+        "body": "Talk to it in the browser or ring your phone."
+      },
+      "publish": {
+        "title": "Publish it",
+        "body": "Freeze a version that campaigns can use."
+      },
+      "number": {
+        "title": "Add your calling number",
+        "body": "Verify the number calls go out from."
+      },
+      "contacts": {
+        "title": "Add contacts",
+        "body": "Upload people who agreed to be called."
+      },
+      "campaign": {
+        "title": "Start a campaign",
+        "body": "Pick the agent, the list and the calling hours."
       }
     }
   }

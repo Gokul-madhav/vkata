@@ -51,6 +51,7 @@ export function Tabs<T extends string>({
               role="tab"
               type="button"
               id={`${id}-tab-${t.value}`}
+              data-tour={`tab-${t.value}`}
               aria-selected={selected}
               aria-controls={`${id}-panel`}
               tabIndex={selected ? 0 : -1}
@@ -66,7 +67,7 @@ export function Tabs<T extends string>({
           );
         })}
       </div>
-      <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-tab-${value}`} className="pt-5">
+      <div role="tabpanel" data-tour="tab-panel" id={`${id}-panel`} aria-labelledby={`${id}-tab-${value}`} className="pt-5">
         {children}
       </div>
     </div>

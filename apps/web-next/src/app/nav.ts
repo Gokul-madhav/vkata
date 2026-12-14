@@ -2,15 +2,15 @@ import {
   BarChart3,
   Blocks,
   BookOpen,
-  Bot,
   Building2,
   CreditCard,
+  Hash,
+  House,
   Inbox,
-  LayoutDashboard,
   Megaphone,
   Phone,
   Plug,
-  ShieldCheck,
+  UserRoundCog,
   Users,
   UsersRound,
   type LucideIcon,
@@ -35,19 +35,21 @@ export interface NavGroup {
   items: NavItem[];
 }
 
-/** Sidebar groups (Phase 11 spec): Agents / Results / Calling / Workspace. */
+/** Home sits above the groups. */
+export const HOME: NavItem = { to: "/", label: "nav.home", icon: House };
+
+/** Sidebar groups: Agents / Results / Calling / Workspace. */
 export const NAV: NavGroup[] = [
   {
     label: "nav.agents",
     items: [
-      { to: "/agents", label: "nav.yourAgents", icon: Bot },
+      { to: "/agents", label: "nav.yourAgents", icon: UsersRound },
       { to: "/knowledge", label: "nav.knowledge", icon: BookOpen },
     ],
   },
   {
     label: "nav.results",
     items: [
-      { to: "/", label: "nav.overview", icon: LayoutDashboard },
       { to: "/calls", label: "nav.calls", icon: Phone },
       { to: "/followups", label: "nav.followups", icon: Inbox },
       { to: "/analytics", label: "nav.analytics", icon: BarChart3 },
@@ -63,14 +65,14 @@ export const NAV: NavGroup[] = [
   {
     label: "nav.workspace",
     items: [
+      { to: "/settings/compliance", label: "nav.compliance", icon: Hash },
       { to: "/integrations", label: "nav.integrations", icon: Plug },
       { to: "/billing", label: "nav.billing", icon: CreditCard },
-      { to: "/settings/team", label: "nav.team", icon: UsersRound },
+      { to: "/settings/team", label: "nav.team", icon: UserRoundCog },
       { to: "/settings/org", label: "nav.organization", icon: Building2 },
-      { to: "/settings/compliance", label: "nav.compliance", icon: ShieldCheck },
       { to: "/kit", label: "nav.kit", icon: Blocks },
     ],
   },
 ];
 
-export const NAV_ITEMS: NavItem[] = NAV.flatMap((g) => g.items);
+export const NAV_ITEMS: NavItem[] = [HOME, ...NAV.flatMap((g) => g.items)];

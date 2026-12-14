@@ -1,6 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useSearchParams } from "react-router";
 
+import { listAgents } from "../api/agents";
 import { getAnalytics } from "../api/analytics";
 import { atLeast } from "../api/auth";
 import { useAuth } from "../auth/AuthProvider";
@@ -8,7 +11,9 @@ import { humanize } from "../api/calls";
 import { Card, EmptyState, ErrorState, LoadingBlock, PageHeader, StatTile, StatusPill } from "../components/kit";
 import { pct, seconds } from "../lib/format";
 import { outcomeTone } from "../lib/status";
+import { markTourSeen, tourSeen, usePageTour, type TourStep } from "../app/tour";
 import { AgentBuilderHero } from "./home/AgentBuilderHero";
+import { Welcome } from "./home/Welcome";
 
 function isoDay(d: Date): string {
   return d.toLocaleDateString("en-CA"); // YYYY-MM-DD in local time
@@ -22,10 +27,57 @@ export function OverviewPage() {
   const range = { date_from: isoDay(from), date_to: isoDay(new Date()) };
   const q = useQuery({ queryKey: ["analytics", "overview", range], queryFn: () => getAnalytics(range) });
   const { org } = useAuth();
+  const canBuild = org ? atLeast(org.role, "manager") : false;
+  const agents = useQuery({ queryKey: ["agents"], queryFn: listAgents, enabled: canBuild });
+  const first = agents.data?.items.length === 0;
+  const [params, setParams] = useSearchParams();
+  const focusBuilder = useCallback(() => setParams({ build: "1" }, { replace: true }), [setParams]);
+
+  const steps = useMemo<TourStep[]>(() => {
+    const s = (key: string, target?: string): TourStep => ({ target, title: t(`tour.home.${key}.title`), body: t(`tour.home.${key}.body`) });
+    const list = [
+      ...(canBuild ? [s("describe", "hero"), s("modes", "modes")] : [s("welcome")]),
+      s("agents", "nav-agents"),
+      s("minutes", "credits"),
+      s("number", "nav-numbers"),
+      s("calling", "nav-calling"),
+      s("results", "nav-results"),
+    ];
+    if (canBuild) list.push({ ...s("ready", "hero"), finish: { label: t("tour.home.ready.cta"), run: focusBuilder } });
+    return list;
+  }, [t, canBuild, focusBuilder]);
+  const startTour = usePageTour("home", steps);
+
+  // "Take the tour" from another page lands here with ?tour=1.
+  const wantsTour = params.get("tour") === "1";
+  useEffect(() => {
+    if (!wantsTour) return;
+    setParams({}, { replace: true });
+    const timer = window.setTimeout(startTour, 300);
+    return () => window.clearTimeout(timer);
+  }, [wantsTour, setParams, startTour]);
+
+  const [welcome, setWelcome] = useState(() => !tourSeen("welcome"));
+  const closeWelcome = useCallback(() => {
+    markTourSeen("welcome");
+    setWelcome(false);
+  }, []);
 
   return (
-    <>
-      {org && atLeast(org.role, "manager") && <AgentBuilderHero />}
+    <div className="mx-auto max-w-5xl">
+      {canBuild && first && welcome && (
+        <Welcome
+          onGuide={() => {
+            closeWelcome();
+            window.setTimeout(startTour, 250);
+          }}
+          onSkip={() => {
+            closeWelcome();
+            focusBuilder();
+          }}
+        />
+      )}
+      {canBuild && <AgentBuilderHero first={first} />}
       <PageHeader title={t("overview.title")} subtitle={t("overview.subtitle")} />
       {q.isPending ? (
         <LoadingBlock rows={4} />
@@ -98,6 +150,6 @@ export function OverviewPage() {
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 }

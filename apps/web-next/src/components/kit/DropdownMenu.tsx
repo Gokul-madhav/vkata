@@ -21,6 +21,7 @@ export function DropdownMenu({
   items,
   align = "end",
   triggerClassName,
+  className,
 }: {
   /** Accessible name of the trigger (and its tooltip when the trigger is an icon). */
   label: string;
@@ -28,6 +29,8 @@ export function DropdownMenu({
   items: MenuItem[];
   align?: "start" | "end";
   triggerClassName?: string;
+  /** Classes for the wrapper (e.g. "block w-full" for a full-width trigger). */
+  className?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
@@ -69,7 +72,7 @@ export function DropdownMenu({
   }
 
   return (
-    <div ref={root} className="relative inline-block">
+    <div ref={root} className={cn("relative inline-block", className)}>
       <button
         ref={button}
         type="button"

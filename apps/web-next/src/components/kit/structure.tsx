@@ -36,12 +36,53 @@ export function Stepper({
   steps,
   current,
   onStep,
+  variant = "pills",
 }: {
   steps: string[];
   current: number;
   onStep?: (index: number) => void;
+  /** "pills": numbered labels in a row. "dots": numbered circles joined by a line (labels read
+   * by screen readers and shown on hover). */
+  variant?: "pills" | "dots";
 }) {
   const { t } = useTranslation();
+  if (variant === "dots") {
+    return (
+      <nav aria-label={t("wizard.progress")}>
+        <ol className="flex items-center">
+          {steps.map((s, i) => {
+            const done = i < current;
+            const now = i === current;
+            return (
+              <li key={s} className="flex items-center">
+                <button
+                  type="button"
+                  title={s}
+                  disabled={!done || !onStep}
+                  aria-current={now ? "step" : undefined}
+                  onClick={() => onStep?.(i)}
+                  className={cn(
+                    "grid size-8 place-items-center rounded-full border text-[13px] font-semibold transition-colors",
+                    done && "border-ok bg-ok text-white hover:brightness-110",
+                    now && "border-accent bg-accent text-accent-ink ring-4 ring-accent/15",
+                    !now && !done && "border-line bg-surface text-muted",
+                  )}
+                >
+                  {done ? <Check className="size-4" strokeWidth={3} aria-hidden /> : i + 1}
+                  <span className="sr-only">
+                    {s} {done ? t("wizard.done") : now ? t("wizard.current") : ""}
+                  </span>
+                </button>
+                {i < steps.length - 1 && (
+                  <span aria-hidden className={cn("mx-2 h-px w-8 sm:w-10", i < current ? "bg-ok" : "bg-line")} />
+                )}
+              </li>
+            );
+          })}
+        </ol>
+      </nav>
+    );
+  }
   return (
     <nav aria-label={t("wizard.progress")}>
       <ol className="flex flex-wrap items-center gap-2">
@@ -65,7 +106,7 @@ export function Stepper({
                 <span
                   className={cn(
                     "grid size-5 place-items-center rounded-full text-[11px] font-semibold",
-                    done ? "bg-accent text-accent-ink" : now ? "bg-ink text-bg" : "bg-surface-2 text-muted",
+                    done ? "bg-ok text-white" : now ? "bg-accent text-accent-ink" : "bg-surface-2 text-muted",
                   )}
                   aria-hidden
                 >

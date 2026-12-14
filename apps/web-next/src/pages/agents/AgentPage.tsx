@@ -15,8 +15,9 @@ import {
   Sparkles,
   Target,
   TriangleAlert,
+  Upload,
 } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 
@@ -50,10 +51,11 @@ import {
   Input,
   LoadingBlock,
   Notice,
-  PageHeader,
   StatusPill,
   Tabs,
+  cn,
 } from "../../components/kit";
+import { usePageTour, type TourStep } from "../../app/tour";
 import { withVoices } from "../../lib/agentDraft";
 import { dateTime } from "../../lib/format";
 import { KnowledgePanel } from "./KnowledgePanel";
@@ -292,40 +294,97 @@ function Editor({
   const set = (patch: Partial<AgentConfig>) => setConfig((c) => withVoices({ ...c, ...patch }, catalog));
   const props = { config, set, catalog, disabled: !canEdit };
   const conflict = save.error instanceof ApiError && save.error.code === "draft_conflict";
+  const lang = useLanguageName();
+
+  const tourSteps = useMemo<TourStep[]>(() => {
+    const tab = (k: TabKey) => () => setParams({ tab: k }, { replace: true });
+    const s = (key: string, target: string, onEnter?: () => void): TourStep => ({
+      target,
+      onEnter,
+      title: t(`tour.agent.${key}.title`, { name: agent.name }),
+      body: t(`tour.agent.${key}.body`, { name: agent.name }),
+    });
+    return [
+      s("flow", "tab-panel", tab("flow")),
+      ...(canEdit ? [s("assistant", "agent-assistant")] : []),
+      s("persona", "tab-panel", tab("persona")),
+      s("voice", "tab-panel", tab("voice")),
+      s("rules", "tab-panel", tab("rules")),
+      s("knowledge", "tab-panel", tab("knowledge")),
+      ...(canEdit
+        ? [
+            s("publish", "agent-publish", tab("flow")),
+            {
+              ...s("test", "agent-test"),
+              finish: { label: t("tour.agent.test.cta"), run: () => navigate(`/agents/${agent.id}/test`) },
+            },
+          ]
+        : []),
+    ];
+  }, [t, agent.name, agent.id, canEdit, setParams, navigate]);
+  usePageTour("agent", tourSteps, params.get("created") === "1");
 
   return (
     <>
-      <PageHeader
-        title={agent.name}
-        subtitle={agent.description || undefined}
-        actions={
-          canEdit && (
-            <>
-              <Button variant="secondary" icon={<Sparkles className="size-4" aria-hidden />} onClick={onAssistant}>
-                {t("builder.assistant.open")}
-              </Button>
-              <ButtonLink to={`/agents/${agent.id}/test`} variant="secondary" icon={<FlaskConical className="size-4" aria-hidden />}>
-                {t("agent.testConsole")}
-              </ButtonLink>
-              <Button
-                disabled={dirty || !agent.has_unpublished_changes}
-                title={dirty ? t("agent.saveFirst") : undefined}
-                onClick={() => setPublishing(true)}
-              >
-                {t("agent.publish")}
-              </Button>
-            </>
-          )
-        }
-      />
-      <div className="mb-4 flex flex-wrap gap-2">
-        {agent.current_version ? (
-          <StatusPill tone="ok">{t("agent.live", { n: agent.current_version.version_no })}</StatusPill>
-        ) : (
-          <StatusPill tone="neutral">{t("agents.draft")}</StatusPill>
+      <header className="mb-6 flex flex-wrap items-start justify-between gap-4">
+        <div className="flex min-w-0 items-center gap-4">
+          <span className="relative grid size-14 shrink-0 place-items-center rounded-2xl border border-accent/15 bg-accent-soft text-xl font-semibold text-accent">
+            {agent.name.slice(0, 1).toUpperCase()}
+            <span
+              aria-hidden
+              className={cn(
+                "absolute -right-0.5 -bottom-0.5 size-3.5 rounded-full border-2 border-surface",
+                agent.current_version ? "bg-ok" : "bg-hot-dot",
+              )}
+            />
+          </span>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="truncate text-[26px] leading-tight font-semibold tracking-tight">{agent.name}</h1>
+              {agent.current_version ? (
+                <StatusPill tone="ok">{t("agent.live", { n: agent.current_version.version_no })}</StatusPill>
+              ) : (
+                <StatusPill tone="neutral">{t("agents.draft")}</StatusPill>
+              )}
+              {agent.current_version && agent.has_unpublished_changes && <StatusPill tone="warn">{t("agents.unpublished")}</StatusPill>}
+            </div>
+            <p className="mt-1 flex flex-wrap items-center gap-x-2 text-sm text-muted">
+              {[agent.description, agent.languages.map((l) => lang(l)).join(", "), t("agent.revision", { n: agent.draft_revision })]
+                .filter(Boolean)
+                .map((part, i) => (
+                  <span key={i} className="flex items-center gap-2">
+                    {i > 0 && <span aria-hidden>·</span>}
+                    <span className="max-w-md truncate">{part}</span>
+                  </span>
+                ))}
+            </p>
+          </div>
+        </div>
+        {canEdit && (
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" data-tour="agent-assistant" icon={<Sparkles className="size-4" aria-hidden />} onClick={onAssistant}>
+              {t("builder.assistant.open")}
+            </Button>
+            <ButtonLink
+              to={`/agents/${agent.id}/test`}
+              variant="secondary"
+              data-tour="agent-test"
+              icon={<FlaskConical className="size-4" aria-hidden />}
+            >
+              {t("agent.testConsole")}
+            </ButtonLink>
+            <Button
+              data-tour="agent-publish"
+              disabled={dirty || !agent.has_unpublished_changes}
+              title={dirty ? t("agent.saveFirst") : undefined}
+              icon={<Upload className="size-4" aria-hidden />}
+              onClick={() => setPublishing(true)}
+            >
+              {t("agent.publish")}
+            </Button>
+          </div>
         )}
-        {agent.current_version && agent.has_unpublished_changes && <StatusPill tone="warn">{t("agents.unpublished")}</StatusPill>}
-      </div>
+      </header>
       {params.get("created") && <Notice tone="ok" className="mb-4" lines={[t("agent.created")]} />}
       <PublishDialog agent={agent} open={publishing} onClose={() => setPublishing(false)} />
       <Tabs

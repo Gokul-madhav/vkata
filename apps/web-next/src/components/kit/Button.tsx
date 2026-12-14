@@ -3,20 +3,23 @@ import { Link, type LinkProps } from "react-router";
 
 import { cn } from "./cn";
 
-export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
-export type ButtonSize = "sm" | "md";
+export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "dark";
+export type ButtonSize = "sm" | "md" | "lg";
 
 const base =
-  "inline-flex items-center justify-center gap-2 rounded-control font-semibold transition-colors duration-200 ease-calm disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap";
+  "inline-flex items-center justify-center gap-2 rounded-control font-medium transition-colors duration-200 ease-calm disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap";
 const variants: Record<ButtonVariant, string> = {
-  primary: "bg-accent text-accent-ink hover:opacity-90 shadow-card",
+  primary:
+    "bg-accent text-accent-ink shadow-[0_1px_2px_rgb(60_30_160/0.25),inset_0_1px_0_rgb(255_255_255/0.15)] hover:brightness-110",
   secondary: "border border-line bg-surface text-ink hover:bg-surface-2 shadow-card",
   ghost: "text-ink hover:bg-surface-2",
   danger: "bg-bad-bg text-bad hover:opacity-90",
+  dark: "rounded-full bg-ink text-bg hover:opacity-90 shadow-card",
 };
 const sizes: Record<ButtonSize, string> = {
   sm: "h-8 px-3 text-[13px]",
   md: "h-10 px-4 text-sm",
+  lg: "h-12 px-5 text-[15px]",
 };
 
 export function buttonClass(variant: ButtonVariant = "primary", size: ButtonSize = "md", extra?: string): string {

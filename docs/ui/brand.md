@@ -1,6 +1,24 @@
-# Vakta brand: two directions
+# Vakta brand
 
-Phase 11, Step 2 · 2026-12-03 · Status: **A "Ink & Peacock" chosen by the owner (2026-12-03)**
+**Current look (2026-12-14): "Studio"**, asked for by the owner after comparing with a reference product's screens. It replaces direction A below. Built in `apps/web-next/src/styles/index.css`.
+
+| Item | Choice |
+|---|---|
+| Frame | Soft grey `#F5F5F7` behind everything; the menu sits on it. The page is a white panel with 18 px corners and a thin border |
+| Accent | Violet `#6D4AED` (light) / `#A68CFF` (dark); soft tint `#F1EDFE` |
+| Hero | Deep plum gradient `#160E2A` → `#2A1950` with a soft violet glow; used for the Home describe box, the setup guide and tour accents |
+| Type | Inter (bundled) for everything, Noto Sans Telugu / Devanagari for those scripts; small upper-case group labels in a monospace font |
+| Mark | Four voice bars in a violet rounded tile + lower-case "vaktā" (the macron in the accent). Our own: not the reference product's logo |
+| Corners | 14 px cards, 10 px controls, 20 px hero and tour cards |
+| Status colours | Unchanged: green ok, amber attention, red blocked, grey neutral, turmeric hot/live. Never the accent |
+
+Kept from before: colour never carries meaning alone; Telugu and Hindi are first-class; WCAG AA contrast.
+
+---
+
+## History: the two directions of 2026-12-03
+
+Phase 11, Step 2 · 2026-12-03 · Status: A "Ink & Peacock" was chosen then; replaced by "Studio" on 2026-12-14.
 
 Direction A is built into `apps/web-next` (tokens in `apps/web-next/src/styles/index.css`). The side-by-side preview page has been removed. Direction B is kept below for the record.
 
