@@ -212,6 +212,7 @@ def app(
 
 
 TABLES = (
+    "instant_routes, instant_leads, instant_setups, "
     "call_analytics_corrections, call_analytics, analysis_queue, test_numbers, "
     "call_transcript_segments, call_turn_metrics, usage_records, followup_tasks, "
     "recordings, call_webhook_events, "

@@ -40,6 +40,10 @@ INACTIVE = ("cancelled",)
 # Metrics derived from `calls` (the rest come from usage_records as they are).
 CALL_MINUTES = "call_minutes"
 TELEPHONY_COST = "telephony_cost"
+# Credits: 1 credit = 1 minute of calls. Things other than calls that cost credits (building a
+# lead web page: 2) are a usage_records row with this metric and no call; they count against
+# the same monthly minutes as calls do.
+CREDITS_SPENT = "credits_spent"
 
 
 def month_start(at: datetime) -> datetime:
@@ -122,12 +126,55 @@ def billed_seconds() -> ColumnElement[int]:
 async def minutes_used(
     session: AsyncSession, org_id: uuid.UUID, start: datetime, end: datetime
 ) -> Decimal:
+    """Credits used in the period: call minutes plus credits spent on other things."""
     seconds = await session.scalar(
         select(func.coalesce(func.sum(billed_seconds()), 0)).where(
             Call.organization_id == org_id, Call.ended_at >= start, Call.ended_at < end
         )
     )
-    return (Decimal(int(seconds or 0)) / 60).quantize(Decimal("0.01"))
+    spent = await session.scalar(
+        select(func.coalesce(func.sum(UsageRecord.quantity), 0)).where(
+            UsageRecord.organization_id == org_id,
+            UsageRecord.metric == CREDITS_SPENT,
+            UsageRecord.created_at >= start,
+            UsageRecord.created_at < end,
+        )
+    )
+    return (Decimal(int(seconds or 0)) / 60 + Decimal(spent or 0)).quantize(Decimal("0.01"))
+
+
+async def credits_left(
+    session: AsyncSession, org_id: uuid.UUID, now: datetime | None = None
+) -> Decimal:
+    st = await plan_state(session, org_id, now)
+    used = await minutes_used(session, org_id, st.period_start, st.period_end)
+    return Decimal(st.plan.minutes_per_month) - used
+
+
+async def charge_credits(
+    session: AsyncSession, org_id: uuid.UUID, amount: int, source: str, now: datetime | None = None
+) -> None:
+    """Spend `amount` credits now, or refuse (402) when fewer are left. In the caller's
+    transaction, so a failed action that rolls back is not charged."""
+    at = now or datetime.now(UTC)
+    if await credits_left(session, org_id, at) < amount:
+        raise AppError(
+            "plan_credits_exhausted",
+            f"This needs {amount} credits and fewer are left this month.",
+            402,
+            {"needed": amount},
+        )
+    session.add(
+        UsageRecord(
+            organization_id=org_id,
+            call_id=None,
+            metric=CREDITS_SPENT,
+            quantity=Decimal(amount),
+            unit="credits",
+            source=source,
+            usage_date=at.date(),
+        )
+    )
 
 
 async def dial_block_reason(

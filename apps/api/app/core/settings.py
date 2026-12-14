@@ -193,6 +193,11 @@ class ApiSettings(BaseServiceSettings):
     agent_builder_fallbacks: bool = True
     agent_builder_timeout_s: float = 150.0
     rate_agent_builder_user: str = "40/600"
+    # Instant leads (modules/instant): public lead form / intake URL, per visitor IP and per
+    # agent; and what building a lead web page costs (1 credit = 1 minute of calls).
+    rate_instant_ip: str = "20/600"
+    rate_instant_agent: str = "300/3600"
+    instant_page_credits: int = 2
 
     # ---- Phase 9: usage, billing, integrations (ADR 0010) ----
     # Fernet key(s) for secrets at rest (webhook signing secrets, OAuth tokens). Comma-separated:

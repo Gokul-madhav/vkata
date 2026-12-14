@@ -24,6 +24,7 @@ from app.database.session import create_engine, create_sessionmaker
 from app.middleware.request_id import RequestIdMiddleware
 from app.modules.agent_builder.llm import AnthropicBuilder
 from app.modules.campaigns import live
+from app.modules.instant.router import public as instant_public
 from app.modules.knowledge.models import EMBEDDING_DIM
 from app.modules.knowledge.service import NoScanner
 from shared_schemas.logging import configure_logging
@@ -95,6 +96,7 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
 
     app.include_router(ops.router)
     app.include_router(api_v1)
+    app.include_router(instant_public)  # /p/{slug} lead pages and /api/v1/leads/{key}
     app.include_router(internal.router)
     app.include_router(internal_calls.router)
     return app

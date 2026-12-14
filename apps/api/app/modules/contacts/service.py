@@ -37,6 +37,7 @@ from app.modules.contacts.schemas import (
     TimelineItem,
 )
 from app.modules.conversations.models import FollowUpTask, TranscriptSegment
+from app.modules.instant.models import InstantLead
 
 PURPOSES: tuple[Purpose, ...] = ("promotional", "service", "transactional")
 
@@ -366,6 +367,12 @@ async def erase_contact(
         )
     )
     await erase_analysis(session, call_ids)  # Phase 7: summaries and correction notes
+    # Instant leads: what the person typed into a lead form.
+    await session.execute(
+        update(InstantLead)
+        .where(InstantLead.contact_id == contact.id)
+        .values(name="", phone_e164=None, fields={}, ip_hash="", reason="[erased]")
+    )
     await set_tags(session, ctx.organization_id, contact.id, [])
     contact.phone_e164 = None
     contact.name = ""

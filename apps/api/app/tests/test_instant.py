@@ -1,0 +1,452 @@
+"""Instant leads: lead page / intake URL -> consent stored -> call queued a few minutes later,
+calling-hours choices, the 2-credit page build, the AI page edit, and tenant isolation."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import httpx
+import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from app.core.settings import ApiSettings
+from app.modules.agent_builder.llm import FakeBuilder
+from app.modules.campaigns.dispatcher import dispatch_once
+from app.modules.telephony.fake import FakeProvider
+from app.tests.conftest import Factory
+from app.tests.phase4 import API, IST, Org, calling_hours, deps, mobile, ready_org
+from app.tests.test_campaigns import play
+
+pytestmark = pytest.mark.usefixtures("clean")
+
+ALL_DAYS = [0, 1, 2, 3, 4, 5, 6]
+PAGE: dict[str, Any] = {
+    "business_name": "Sunrise Homes",
+    "headline": "Homes near you <script>alert(1)</script>",
+    "subheadline": "Leave your number and we'll call you.",
+    "about": "We help families find a home.",
+    "highlights": [{"title": "Trusted", "text": "Clear paperwork."}],
+    "services": [{"title": "2BHK flats", "text": "In Whitefield."}],
+    "faqs": [{"q": "Do you charge a fee?", "a": "Our team will explain on the call."}],
+    "form_title": "Get a call back",
+    "form_note": "We'll call you within a few minutes.",
+    "button_label": "Call me",
+    "question": {"label": "Budget", "options": ["Under 50 lakh", "50 lakh+"]},
+    "location": "Bengaluru",
+    "accent": "teal",
+}
+
+
+async def count(engine: AsyncEngine, sql: str, **params: Any) -> int:
+    async with engine.connect() as conn:
+        return int((await conn.execute(text(sql), params)).scalar_one())
+
+
+async def live_org(
+    client: httpx.AsyncClient, factory: Factory, **over: Any
+) -> tuple[Org, dict[str, Any]]:
+    org = await ready_org(client, factory)
+    body = {
+        "source_mode": "own_site",
+        "phone_number_id": org.number_id,
+        "weekdays": ALL_DAYS,
+        "window_start": "00:00",
+        "window_end": "23:59",
+    } | over
+    r = await client.put(f"{API}/agents/{org.agent_id}/instant", json=body, headers=org.h)
+    assert r.status_code == 200, r.text
+    r = await client.post(
+        f"{API}/agents/{org.agent_id}/instant/live", json={"live": True}, headers=org.h
+    )
+    assert r.status_code == 200, r.text
+    return org, r.json()
+
+
+def hook_path(setup: dict[str, Any]) -> str:
+    return f"{API}/leads/{setup['intake_key']}"
+
+
+async def test_not_live_until_ready(client: httpx.AsyncClient, factory: Factory) -> None:
+    org = await ready_org(client, factory)
+    r = await client.get(f"{API}/agents/{org.agent_id}/instant", headers=org.h)
+    assert r.status_code == 200, r.text
+    s = r.json()
+    assert s["live"] is False and s["delay_s"] == 300 and s["after_hours"] == "call_later"
+    codes = {b["code"] for b in s["blockers"]}
+    assert {"source_missing", "number_missing"} <= codes
+    assert s["page_url"].endswith(f"/p/{s['page_url'].rsplit('/', 1)[1]}")
+    r = await client.post(
+        f"{API}/agents/{org.agent_id}/instant/live", json={"live": True}, headers=org.h
+    )
+    assert r.status_code == 422 and r.json()["error"]["code"] == "instant_not_ready"
+
+
+async def test_lead_from_own_site_is_called_after_the_delay(
+    client: httpx.AsyncClient,
+    factory: Factory,
+    engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    settings: ApiSettings,
+) -> None:
+    org, setup = await live_org(client, factory)
+    assert setup["live"] and setup["blockers"] == []
+
+    # No consent: refused, nothing stored.
+    r = await client.post(hook_path(setup), json={"name": "Ravi", "phone": "9876543210"})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "consent_missing"
+    # Bad number.
+    r = await client.post(hook_path(setup), json={"phone": "12345", "consent": True})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "invalid_phone"
+    assert await count(engine, "SELECT count(*) FROM instant_leads") == 0
+
+    before = datetime.now(UTC)
+    phone = mobile(1)
+    r = await client.post(
+        hook_path(setup),
+        json={"name": "Ravi", "phone": phone, "consent": "yes", "course": "MBA"},
+    )
+    assert r.status_code == 202, r.text
+    assert r.json()["status"] == "scheduled"
+
+    leads = (await client.get(f"{API}/agents/{org.agent_id}/instant/leads", headers=org.h)).json()
+    assert len(leads) == 1
+    lead = leads[0]
+    assert lead["fields"] == {"course": "MBA"} and lead["call_status"] == "queued"
+    due = datetime.fromisoformat(lead["call_at"])
+    if 9 <= datetime.now(IST).hour < 20:  # inside calling hours: just the 5-minute wait
+        assert timedelta(minutes=4) < due - before < timedelta(minutes=6)
+    else:  # at night: when calling hours open next
+        assert due > before + timedelta(minutes=5)
+    # The consent they gave is on record, for the gate.
+    assert (
+        await count(
+            engine,
+            "SELECT count(*) FROM contact_consent_records WHERE purpose = 'service' "
+            "AND source = 'web_form' AND evidence_ref LIKE 'instant-lead:%'",
+        )
+        == 1
+    )
+
+    # The same person again while the call is planned: no second call.
+    r = await client.post(hook_path(setup), json={"phone": phone, "consent": True})
+    assert r.json()["status"] == "duplicate"
+    assert await count(engine, "SELECT count(*) FROM calls") == 1
+
+    # Not before the delay...
+    stats = await dispatch_once(deps(app_engine, settings, now=datetime.now(UTC)))
+    assert stats.dialled == 0
+    # ...but after it, through the normal dispatcher and gate.
+    stats = await dispatch_once(deps(app_engine, settings, now=due + timedelta(minutes=1)))
+    assert stats.dialled == 1
+
+    # The instant campaign is not in the campaign list and never completes on its own.
+    listed = (await client.get(f"{API}/campaigns", headers=org.h)).json()["items"]
+    assert listed == []
+    assert (
+        await count(
+            engine, "SELECT count(*) FROM campaigns WHERE kind = 'instant' AND status = 'running'"
+        )
+        == 1
+    )
+
+
+async def test_form_post_without_json(client: httpx.AsyncClient, factory: Factory) -> None:
+    _, setup = await live_org(client, factory)
+    r = await client.post(
+        hook_path(setup), data={"Mobile": mobile(2), "Full_Name": "Asha", "consent": "on"}
+    )
+    assert r.status_code == 202, r.text
+
+
+async def test_unknown_key_and_paused(
+    client: httpx.AsyncClient, factory: Factory, engine: AsyncEngine
+) -> None:
+    r = await client.post(f"{API}/leads/nope", json={"phone": mobile(3), "consent": True})
+    assert r.status_code == 404
+    org, setup = await live_org(client, factory)
+    r = await client.post(
+        f"{API}/agents/{org.agent_id}/instant/live", json={"live": False}, headers=org.h
+    )
+    assert r.status_code == 200
+    r = await client.post(hook_path(setup), json={"phone": mobile(3), "consent": True})
+    assert r.json()["status"] == "waiting"  # saved, not called
+    assert await count(engine, "SELECT count(*) FROM calls") == 0
+
+
+@pytest.mark.parametrize(("choice", "status"), [("hold", "held"), ("skip", "skipped")])
+async def test_outside_calling_days(
+    client: httpx.AsyncClient, factory: Factory, engine: AsyncEngine, choice: str, status: str
+) -> None:
+    far = (datetime.now(IST).weekday() + 3) % 7  # neither today nor tomorrow
+    _, setup = await live_org(client, factory, weekdays=[far], after_hours=choice)
+    r = await client.post(hook_path(setup), json={"phone": mobile(4), "consent": True})
+    assert r.json()["status"] == status
+    assert await count(engine, "SELECT count(*) FROM calls") == 0
+
+
+async def test_call_later_waits_for_the_next_calling_day(
+    client: httpx.AsyncClient, factory: Factory
+) -> None:
+    far = (datetime.now(IST).weekday() + 3) % 7
+    org, setup = await live_org(client, factory, weekdays=[far])
+    r = await client.post(hook_path(setup), json={"phone": mobile(5), "consent": True})
+    assert r.json()["status"] == "scheduled"
+    lead = (await client.get(f"{API}/agents/{org.agent_id}/instant/leads", headers=org.h)).json()[0]
+    assert datetime.fromisoformat(lead["call_at"]).astimezone(IST).weekday() == far
+
+
+async def test_page_build_costs_two_credits_and_renders_safely(
+    client: httpx.AsyncClient, factory: Factory, engine: AsyncEngine, builder: FakeBuilder
+) -> None:
+    org = await ready_org(client, factory)
+    used_before = (await client.get(f"{API}/billing", headers=org.h)).json()["minutes"]["used"]
+    builder.replies.append(dict(PAGE))
+    r = await client.post(
+        f"{API}/agents/{org.agent_id}/instant/page/build", json={"notes": ""}, headers=org.h
+    )
+    assert r.status_code == 200, r.text
+    s = r.json()
+    assert s["source_mode"] == "page" and s["page"]["business_name"] == "Sunrise Homes"
+    used_after = (await client.get(f"{API}/billing", headers=org.h)).json()["minutes"]["used"]
+    assert used_after - used_before == 2
+    assert (
+        await count(engine, "SELECT count(*) FROM usage_records WHERE metric = 'credits_spent'")
+        == 1
+    )
+
+    # Edit with AI: free.
+    builder.replies.append(dict(PAGE, headline="Find your home in Bengaluru"))
+    r = await client.post(
+        f"{API}/agents/{org.agent_id}/instant/page/edit",
+        json={"request": "Make the headline about Bengaluru"},
+        headers=org.h,
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["page"]["headline"] == "Find your home in Bengaluru"
+    assert "Make the headline" in builder.requests[-1]["user"]
+    used_edit = (await client.get(f"{API}/billing", headers=org.h)).json()["minutes"]["used"]
+    assert used_edit == used_after
+
+    # Public page: escaped, no script, strict CSP.
+    await client.put(
+        f"{API}/agents/{org.agent_id}/instant", json={"page": dict(PAGE)}, headers=org.h
+    )
+    slug = s["page_url"].rsplit("/", 1)[1]
+    r = await client.get(f"/p/{slug}")
+    assert r.status_code == 200
+    assert "<script>" not in r.text and "&lt;script&gt;" in r.text
+    assert "default-src 'none'" in r.headers["content-security-policy"]
+    assert f'action="/p/{slug}/lead"' in r.text and "Under 50 lakh" in r.text
+
+
+async def test_page_form_creates_a_lead(
+    client: httpx.AsyncClient, factory: Factory, engine: AsyncEngine
+) -> None:
+    org, setup = await live_org(client, factory, source_mode="page")
+    slug = setup["page_url"].rsplit("/", 1)[1]
+    r = await client.post(f"/p/{slug}/lead", data={"name": "Asha", "phone": mobile(6)})
+    assert r.status_code == 422 and "tick the box" in r.text
+    r = await client.post(
+        f"/p/{slug}/lead", data={"name": "Asha", "phone": mobile(6), "consent": "yes"}
+    )
+    assert r.status_code == 200 and "Thank you" in r.text
+    leads = (await client.get(f"{API}/agents/{org.agent_id}/instant/leads", headers=org.h)).json()
+    assert [(x["source"], x["status"]) for x in leads] == [("page", "scheduled")]
+    # The bot trap: accepted politely, nothing stored.
+    r = await client.post(
+        f"/p/{slug}/lead",
+        data={"phone": mobile(7), "consent": "yes", "website": "spam.example"},
+    )
+    assert r.status_code == 200
+    assert await count(engine, "SELECT count(*) FROM instant_leads") == 1
+
+
+async def test_page_build_refused_without_credits(
+    client: httpx.AsyncClient, factory: Factory, engine: AsyncEngine, builder: FakeBuilder
+) -> None:
+    org = await ready_org(client, factory)
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE subscriptions SET plan_id = p.id, status = 'trialing' "
+                "FROM plans p WHERE p.code = 'trial' AND subscriptions.organization_id = :o"
+            ),
+            {"o": org.id},
+        )
+        limit = int(
+            (
+                await conn.execute(text("SELECT minutes_per_month FROM plans WHERE code='trial'"))
+            ).scalar_one()
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO usage_records (id, organization_id, metric, quantity, unit, source,"
+                " usage_date) VALUES (:i, :o, 'credits_spent', :q, 'credits', 'test', :d)"
+            ),
+            {"i": uuid.uuid4(), "o": org.id, "q": limit - 1, "d": datetime.now(UTC).date()},
+        )
+    builder.replies.append(dict(PAGE))
+    r = await client.post(f"{API}/agents/{org.agent_id}/instant/page/build", json={}, headers=org.h)
+    assert r.status_code == 402 and r.json()["error"]["code"] == "plan_credits_exhausted"
+    assert builder.requests == []  # the model was never asked
+
+
+async def test_other_org_cannot_see_the_setup(client: httpx.AsyncClient, factory: Factory) -> None:
+    org, _ = await live_org(client, factory)
+    other = await ready_org(client, factory)
+    r = await client.get(f"{API}/agents/{org.agent_id}/instant", headers=other.h)
+    assert r.status_code == 404
+    r = await client.get(f"{API}/agents/{org.agent_id}/instant/leads", headers=other.h)
+    assert r.status_code == 404
+
+
+# ---------- audit fixes ----------
+
+
+async def _lead_round(
+    client: httpx.AsyncClient,
+    app_engine: AsyncEngine,
+    settings: ApiSettings,
+    org: Org,
+    setup: dict[str, Any],
+    phone: str,
+    provider: FakeProvider,
+    at: datetime,
+) -> None:
+    """One lead that is never answered: first call at `at` (inside calling hours, after the
+    lead's due time whatever the wall clock says), then its one retry."""
+    r = await client.post(hook_path(setup), json={"phone": phone, "consent": True})
+    assert r.json()["status"] == "scheduled", r.text
+    due = at
+    n = len(provider.dialled)
+    await dispatch_once(deps(app_engine, settings, provider=provider, now=due))
+    assert len(provider.dialled) == n + 1
+    await play(app_engine, settings, org, provider.dialled[-1].call_id, due)
+    later = due + timedelta(minutes=31)
+    await dispatch_once(deps(app_engine, settings, provider=provider, now=later))
+    assert len(provider.dialled) == n + 2
+    await play(app_engine, settings, org, provider.dialled[-1].call_id, later)
+
+
+async def test_same_person_twice_gets_fresh_retries(
+    client: httpx.AsyncClient,
+    factory: Factory,
+    engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    settings: ApiSettings,
+) -> None:
+    """Retry keys carry the lead, so a second lead from the same number can be retried too."""
+    org, setup = await live_org(client, factory, max_attempts=2)
+    provider = FakeProvider()
+    phone = mobile(8, 6)  # FakeProvider: no answer
+    first = calling_hours()
+    await _lead_round(client, app_engine, settings, org, setup, phone, provider, first)
+    second = first + timedelta(hours=2)
+    await _lead_round(client, app_engine, settings, org, setup, phone, provider, second)
+    async with engine.connect() as conn:
+        keys = sorted((await conn.execute(text("SELECT idempotency_key FROM calls"))).scalars())
+    assert len(keys) == 4 and len(set(keys)) == 4
+    assert sum(k.endswith("#2") for k in keys) == 2
+    # The instant campaign stays running after both rounds finish.
+    assert (
+        await count(
+            engine, "SELECT count(*) FROM campaigns WHERE kind='instant' AND status='running'"
+        )
+        == 1
+    )
+
+
+async def test_instant_campaign_cannot_be_changed_from_campaigns(
+    client: httpx.AsyncClient, factory: Factory
+) -> None:
+    org, setup = await live_org(client, factory)
+    cid = setup["campaign_id"]
+    for path in ("stop", "pause", "start", "duplicate"):
+        body = {} if path == "stop" else None
+        r = await client.post(f"{API}/campaigns/{cid}/{path}", json=body, headers=org.h)
+        assert r.status_code == 409 and r.json()["error"]["code"] == "instant_campaign", path
+    r = await client.delete(f"{API}/campaigns/{cid}", headers=org.h)
+    assert r.status_code == 409
+
+
+async def test_switch_off_cancels_waiting_calls_and_call_now(
+    client: httpx.AsyncClient, factory: Factory, engine: AsyncEngine
+) -> None:
+    org, setup = await live_org(client, factory)
+    r = await client.post(hook_path(setup), json={"phone": mobile(9), "consent": True})
+    assert r.json()["status"] == "scheduled"
+    r = await client.post(
+        f"{API}/agents/{org.agent_id}/instant/live", json={"live": False}, headers=org.h
+    )
+    assert r.status_code == 200
+    lead = (await client.get(f"{API}/agents/{org.agent_id}/instant/leads", headers=org.h)).json()[0]
+    assert lead["status"] == "held" and lead["call_status"] == "cancelled"
+    # Not live: can't call yet.
+    path = f"{API}/agents/{org.agent_id}/instant/leads/{lead['id']}/call"
+    r = await client.post(path, headers=org.h)
+    assert r.status_code == 409
+    await client.post(
+        f"{API}/agents/{org.agent_id}/instant/live", json={"live": True}, headers=org.h
+    )
+    r = await client.post(path, headers=org.h)
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "scheduled" and r.json()["call_status"] == "queued"
+    r = await client.post(path, headers=org.h)
+    assert r.status_code == 409  # already has a call
+    assert await count(engine, "SELECT count(*) FROM calls WHERE status = 'queued'") == 1
+
+
+async def test_erasure_clears_the_lead(
+    client: httpx.AsyncClient, factory: Factory, engine: AsyncEngine
+) -> None:
+    org, setup = await live_org(client, factory)
+    r = await client.post(
+        hook_path(setup),
+        json={"name": "Ravi", "phone": mobile(10), "consent": True, "city": "Pune"},
+    )
+    lead = (await client.get(f"{API}/agents/{org.agent_id}/instant/leads", headers=org.h)).json()[0]
+    r = await client.post(f"{API}/contacts/{lead['contact_id']}/erase", headers=org.h)
+    assert r.status_code in (200, 202, 204), r.text
+    lead = (await client.get(f"{API}/agents/{org.agent_id}/instant/leads", headers=org.h)).json()[0]
+    assert lead["name"] == "" and lead["phone_e164"] is None and lead["fields"] == {}
+    # The same number again: on the suppression list, so no call.
+    r = await client.post(hook_path(setup), json={"phone": mobile(10), "consent": True})
+    assert r.json()["status"] == "skipped"
+    assert await count(engine, "SELECT count(*) FROM calls WHERE status = 'queued'") == 0
+
+
+async def test_lead_address_is_not_limited_per_ip(
+    client: httpx.AsyncClient, factory: Factory, settings: ApiSettings
+) -> None:
+    """A CRM sends every lead from one server: more than the per-IP page limit must pass."""
+    _, setup = await live_org(client, factory)
+    per_ip = int(settings.rate_instant_ip.split("/")[0])
+    for i in range(per_ip + 2):
+        r = await client.post(hook_path(setup), json={"phone": mobile(100 + i), "consent": True})
+        assert r.status_code == 202, (i, r.text)
+
+
+async def test_oversized_and_deleted_agent(
+    client: httpx.AsyncClient, factory: Factory, engine: AsyncEngine
+) -> None:
+    org, setup = await live_org(client, factory)
+    r = await client.post(
+        hook_path(setup),
+        content=b'{"phone":"' + b"9" * 20_000 + b'"}',
+        headers={"content-type": "application/json"},
+    )
+    assert r.status_code == 413
+    r = await client.post(hook_path(setup), json={"phone": mobile(12), "consent": True})
+    assert r.json()["status"] == "scheduled"
+    r = await client.delete(f"{API}/agents/{org.agent_id}", headers=org.h)
+    assert r.status_code in (200, 204), r.text
+    # Its waiting call is cancelled and the campaign stopped.
+    assert await count(engine, "SELECT count(*) FROM calls WHERE status = 'queued'") == 0
+    assert await count(engine, "SELECT count(*) FROM campaigns WHERE status = 'stopped'") == 1
+    slug = setup["page_url"].rsplit("/", 1)[1]
+    assert (await client.get(f"/p/{slug}")).status_code == 404
+    r = await client.post(hook_path(setup), json={"phone": mobile(11), "consent": True})
+    assert r.status_code == 404

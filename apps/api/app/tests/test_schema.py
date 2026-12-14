@@ -14,7 +14,13 @@ from app.database import models  # noqa: F401  (registers every table)
 from app.database.base import Base
 
 # Global by design: ids only, read by the tenant-less dispatcher (ADR 0007).
-GLOBAL_WITH_ORG_ID = {"dispatch_registry", "call_slots", "analysis_queue", "delivery_queue"}
+GLOBAL_WITH_ORG_ID = {
+    "dispatch_registry",
+    "call_slots",
+    "analysis_queue",
+    "delivery_queue",
+    "instant_routes",  # public page / intake key -> org (migration 0011)
+}
 # Global tables that are reached through membership checks (data-model.md 6.6).
 GLOBAL = {"organizations", "users", "organization_members", "invitations", "refresh_tokens"}
 

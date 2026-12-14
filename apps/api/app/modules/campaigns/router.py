@@ -51,7 +51,9 @@ async def list_campaigns(
     ] = None,
 ) -> Page[CampaignSummary]:
     stmt = select(Campaign).where(
-        Campaign.organization_id == ctx.organization_id, Campaign.deleted_at.is_(None)
+        Campaign.organization_id == ctx.organization_id,
+        Campaign.deleted_at.is_(None),
+        Campaign.kind == "list",  # instant-lead campaigns live on their agent's page
     )
     if status:
         stmt = stmt.where(Campaign.status == status)

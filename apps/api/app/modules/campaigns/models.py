@@ -34,6 +34,11 @@ class Campaign(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
 
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # list: calls a contact list. instant: one always-on campaign per agent that new leads join
+    # (modules/instant); it never completes on its own.
+    kind: Mapped[str] = mapped_column(
+        String(10), nullable=False, default="list", server_default="list"
+    )
     agent_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("agents.id", ondelete="RESTRICT"), nullable=False
     )

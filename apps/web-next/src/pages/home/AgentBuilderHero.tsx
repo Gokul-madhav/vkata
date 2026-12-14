@@ -47,7 +47,7 @@ const TEMPLATES: Template[] = [
 
 const MODES: { key: BuildMode; icon: LucideIcon; ready: boolean }[] = [
   { key: "bulk", icon: Megaphone, ready: true },
-  { key: "instant", icon: Zap, ready: false },
+  { key: "instant", icon: Zap, ready: true },
   { key: "inbound", icon: PhoneIncoming, ready: false },
 ];
 

@@ -15,6 +15,8 @@
 11. **Secrets at rest** (Phase 9): webhook signing secrets and Google tokens are encrypted (Fernet, `ENCRYPTION_KEYS`). No stored credential is ever sent to the browser: a webhook secret is shown once, Google tokens never.
 12. **Outbound webhooks** (Phase 9) are HMAC-signed, go only to public `https://` addresses (checked again after DNS at every send, so they can't be pointed into the private network), and follow no redirects.
 
+13. **Public lead pages** (instant leads). `/p/{slug}` and `/api/v1/leads/{key}` need no login. They find the org through `instant_routes` (ids only), then run inside that org's RLS context. No call is made without a ticked consent box (saved as a consent record with the exact words), and the call still passes the full compliance gate. Rate limited per IP and per agent; the form has a hidden bot trap. The page is built from fixed fields (no HTML from the AI), every value is escaped, and it is served with a strict Content-Security-Policy and no script. The lead address can be replaced at once ("Make a new address"). Erasing a contact also clears their leads (name, number, form answers), and the number stays on the suppression list, so a new lead from it is not called.
+
 Details: `docs/decisions/0005-auth-and-tenancy.md`.
 
 ---

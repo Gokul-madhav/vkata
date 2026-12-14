@@ -63,6 +63,7 @@ All of them run as Docker containers (see `docker-compose.yml`).
 | Webhooks | Plivo (signed requests) | `/api/v1/telephony/...` | `app/modules/telephony/router.py` |
 | Internal | voice-engine only (service token, hidden from public docs) | `/internal/v1/...` | `app/api/internal.py`, `internal_calls.py` |
 | Ops | Health checks | `/health`, `/ready` | `app/api/ops.py` |
+| Public lead pages | People leaving their number (no login, rate limited) | `/p/{slug}`, `/api/v1/leads/{key}` | `app/modules/instant/router.py` |
 
 - **Modules** (`apps/api/app/modules/`): each is a mini-app with `router.py` (URLs), `schemas.py` (request/response shapes), `service.py` (logic), `models.py` (database tables):
 
@@ -83,8 +84,9 @@ All of them run as Docker containers (see `docker-compose.yml`).
 | `conversations` | Transcript segments, turn metrics, follow-ups from the voice-engine |
 | `analytics` | **Dashboard numbers** (Phase 8): totals, answer rate, minutes, outcome/intent/sentiment/satisfaction, campaign and agent tables, trends, latency p50/p95, cost per call; the shared call filters |
 | `followups` | **Follow-up work** (Phase 8): list, assign, due date, priority, notes, schedule a callback |
-| `billing` | **Plans, limits and usage** (Phase 9): the plan each org is on, minutes/concurrency/agents/seats limits, daily usage totals, the billing-provider interface (today: "manual") |
+| `billing` | **Plans, limits and usage** (Phase 9): the plan each org is on, minutes/concurrency/agents/seats limits, daily usage totals, the billing-provider interface (today: "manual"). **Credits:** 1 credit = 1 minute of calls. Things that cost credits but are not calls (a lead web page: `INSTANT_PAGE_CREDITS`, default 2) are saved as a `usage_records` row (`credits_spent`) and count against the same monthly minutes |
 | `integrations` | **Outbound events** (Phase 9): signed webhooks with retries, delivery log and replay; the Google Sheets connector |
+| `instant` | **Instant leads** (Dec 2026): an agent that calls new leads a few minutes after they leave their number. Leads come from a **web page we build** (`GET /p/{slug}`, written by AI from the agent's business info, costs **2 credits**, then changed for free by asking the AI) or from the **owner's own site** (a ready form link, or `POST /api/v1/leads/{key}` from their site, form tool or CRM). Each lead needs consent (a ticked box), which is saved as a consent record. The call joins the agent's always-on campaign (`campaigns.kind = instant`, hidden from the Campaigns list) and goes through the normal dispatcher and compliance gate. Settings: wait time (default 5 min), calling hours/days, what to do with a lead outside hours (call when hours open / hold / don't call), tries, number. A held lead (or one that came while not live) has a **Call now** button. Switching **Take leads** off cancels calls not yet made (their leads become "held"); deleting the agent stops its instant campaign. That campaign can't be changed from the Campaigns screens (409). Calls are always `service` category (web-form consent). The public page is rate limited per IP and per agent (`RATE_INSTANT_IP`, `RATE_INSTANT_AGENT`); the lead address only per agent, because a CRM sends every lead from one server |
 | `analysis` | **Call intelligence** (Phase 7): after a call ends, an AI model reads the transcript and fills in outcome, buying intent, sentiment, satisfaction, objections and a summary, each with quotes as evidence; people can correct any field; follow-up rules |
 
 - **Shared helpers** (`app/common/`): email (console only for now), embeddings, LLM client, rate limiting, S3 storage, idempotency, phone number parsing, task enqueueing.
@@ -171,6 +173,7 @@ Switching from local to AWS is **only a configuration change** (URLs and keys), 
 | 0007 test_numbers | approved test phone numbers (with consent) |
 | 0010 usage_billing_integrations | `plans` (trial/starter/growth), `subscriptions` (every org starts on Trial), `usage_daily`, `webhook_endpoints`, `integrations`, `outbound_deliveries` (the delivery log), `delivery_queue` (global, ids only) |
 | 0009 dashboard | follow-up work fields (assigned_to, due_at, priority, notes, callback_at, callback_call_id), call-history indexes |
+| 0011 instant_leads | `campaigns.kind` (`list` / `instant`), `instant_setups` (one per agent: rules, page content, slug, intake key), `instant_leads` (every lead and what happened), `instant_routes` (global, ids only: public page slug / intake key → org) |
 | 0008 call_intelligence | call_analytics (one AI analysis per call), call_analytics_corrections (append-only human fixes), analysis_queue (global, ids only, like dispatch_registry), follow-up kind `callback` |
 
 Full table details: `docs/data-model.md`.

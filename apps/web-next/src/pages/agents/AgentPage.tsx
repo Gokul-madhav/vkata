@@ -9,6 +9,7 @@ import {
   Gauge,
   History,
   ListChecks,
+  PhoneOutgoing,
   Route,
   ShieldCheck,
   Smile,
@@ -58,12 +59,13 @@ import {
 import { usePageTour, type TourStep } from "../../app/tour";
 import { withVoices } from "../../lib/agentDraft";
 import { dateTime } from "../../lib/format";
+import { InstantPanel } from "./InstantPanel";
 import { KnowledgePanel } from "./KnowledgePanel";
 import { AssistantPanel } from "./AssistantPanel";
 import { Section, TabIntro } from "./layout";
 import { BasicsSection, ComplianceSection, FlowSection, PersonaSection, ProvidersSection, RulesSection, useLanguageName, VoiceSection } from "./sections";
 
-const TABS = ["overview", "flow", "persona", "voice", "rules", "compliance", "providers", "knowledge", "versions"] as const;
+const TABS = ["overview", "flow", "persona", "voice", "rules", "compliance", "providers", "knowledge", "instant", "versions"] as const;
 type TabKey = (typeof TABS)[number];
 const EDIT_TABS: TabKey[] = ["overview", "flow", "persona", "voice", "rules", "compliance", "providers"];
 const TAB_ICONS: Record<TabKey, ReactNode> = {
@@ -75,6 +77,7 @@ const TAB_ICONS: Record<TabKey, ReactNode> = {
   compliance: <ShieldCheck className="size-4" aria-hidden />,
   providers: <Cpu className="size-4" aria-hidden />,
   knowledge: <BookOpen className="size-4" aria-hidden />,
+  instant: <PhoneOutgoing className="size-4" aria-hidden />,
   versions: <History className="size-4" aria-hidden />,
 };
 
@@ -421,6 +424,8 @@ function Editor({
             <TabIntro icon={<BookOpen />} title={t("agent.ui.knowledge")} text={t("agent.ui.knowledgeIntro")} />
             <KnowledgePanel agentId={agent.id} canEdit={canEdit} />
           </>
+        ) : tab === "instant" ? (
+          <InstantPanel agentId={agent.id} canEdit={canEdit} />
         ) : (
           <>
             <TabIntro icon={<History />} title={t("agent.versions")} text={t("agent.ui.versionsIntro")} />

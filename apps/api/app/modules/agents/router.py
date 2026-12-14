@@ -47,6 +47,7 @@ from app.modules.agents.voice_test import TEST_TICKET_PREFIX, new_test_ticket
 from app.modules.audit import actions
 from app.modules.audit.service import record
 from app.modules.billing import service as billing
+from app.modules.instant import service as instant
 
 router = APIRouter(prefix="/agents", tags=["agents"])
 
@@ -114,6 +115,7 @@ async def delete_agent(
     """Soft delete. Its versions stay (calls will reference them); it disappears from lists."""
     agent = await service.get_agent(session, ctx, agent_id, lock=True)
     agent.deleted_at = datetime.now(UTC)
+    await instant.agent_deleted(session, ctx, agent)
     record(
         session,
         action=actions.AGENT_DELETED,

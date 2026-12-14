@@ -1,16 +1,21 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, Check, Loader2, Sparkles } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Globe, Link2, Loader2, Sparkles } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Navigate, useNavigate } from "react-router";
 
 import { buildAgent, getBuilderQuestions, type BuildAnswers, type BuilderQuestions } from "../../api/agentBuilder";
 import { ApiError, errorLines } from "../../api/client";
+import { buildLeadPage, updateInstant } from "../../api/instant";
 import { Button, ErrorState, Input, Notice, Stepper, Textarea, cn, useToast } from "../../components/kit";
 import { clearBrief, loadBrief, uiLanguage, type DraftBrief } from "../home/builderBrief";
 
-const STEPS = ["business", "next", "collect", "objection", "never"] as const;
-type Step = (typeof STEPS)[number];
+const BASE_STEPS = ["business", "next", "collect", "objection", "never"] as const;
+/** Instant-lead agents get one more question: build a web page for the leads, or use their own. */
+const ALL_STEPS = [...BASE_STEPS, "website"] as const;
+type Step = (typeof ALL_STEPS)[number];
+type Site = "page" | "own_site";
+const PAGE_CREDITS = 2;
 
 const EMPTY: BuildAnswers = {
   business: "",
@@ -158,7 +163,11 @@ function Flow({ draft }: { draft: DraftBrief }) {
   const toast = useToast();
   const ui = uiLanguage(i18n.language);
   const body = { ...draft, ui_language: ui };
+  const instant = draft.mode === "instant";
+  const STEPS: readonly Step[] = instant ? ALL_STEPS : BASE_STEPS;
   const [step, setStep] = useState(0);
+  // null = decide later on the agent's Instant leads tab (skipping never spends credits).
+  const [site, setSite] = useState<Site | null>(null);
   const [answers, setAnswers] = useState<BuildAnswers>(EMPTY);
   const [seeded, setSeeded] = useState(false);
   const questions = useQuery({
@@ -180,7 +189,21 @@ function Flow({ draft }: { draft: DraftBrief }) {
       qc.setQueryData(["agent", agent.id], agent);
       await qc.invalidateQueries({ queryKey: ["agents"] });
       toast(t("builder.built", { name: agent.name }), "ok");
-      navigate(`/agents/${agent.id}?created=1&tab=flow`);
+      if (!instant) {
+        navigate(`/agents/${agent.id}?created=1&tab=flow`);
+        return;
+      }
+      // The agent exists either way; a failed page build can be retried on the Instant leads tab.
+      if (site) {
+        try {
+          const setup = site === "page" ? await buildLeadPage(agent.id) : await updateInstant(agent.id, { source_mode: "own_site" });
+          qc.setQueryData(["instant", agent.id], setup);
+          await qc.invalidateQueries({ queryKey: ["billing"] });
+        } catch (e) {
+          toast(errorLines(e)[0] ?? t("builder.website.failed"), "bad");
+        }
+      }
+      navigate(`/agents/${agent.id}?created=1&tab=instant`);
     },
   });
   const set = (patch: Partial<BuildAnswers>) => setAnswers((a) => ({ ...a, ...patch }));
@@ -237,6 +260,7 @@ function Flow({ draft }: { draft: DraftBrief }) {
     collect: t("builder.q.collect"),
     objection: t("builder.q.objection", { objection: data.objection || t("builder.q.objectionDefault") }),
     never: t("builder.q.never"),
+    website: t("builder.website.title"),
   };
 
   return (
@@ -246,7 +270,7 @@ function Flow({ draft }: { draft: DraftBrief }) {
         <Stepper variant="dots" steps={STEPS.map((s) => t(`builder.steps.${s}`))} current={step} onStep={setStep} />
       </div>
       <h1 className="text-center text-2xl font-semibold tracking-tight sm:text-[30px]">{titles[key]}</h1>
-      <p className="mt-2 mb-8 text-center text-sm text-muted">{t(`builder.q.${key}Hint`)}</p>
+      <p className="mt-2 mb-8 text-center text-sm text-muted">{key === "website" ? t("builder.website.hint") : t(`builder.q.${key}Hint`)}</p>
 
       {key === "business" && (
         <Textarea
@@ -298,6 +322,36 @@ function Flow({ draft }: { draft: DraftBrief }) {
             onChange={(e) => set({ never_say_more: e.target.value })}
           />
         </div>
+      )}
+
+      {key === "website" && (
+        <fieldset className="grid gap-3 sm:grid-cols-2">
+          <legend className="sr-only">{titles.website}</legend>
+          {(
+            [
+              { value: "page", icon: <Globe className="size-5" aria-hidden />, title: t("builder.website.yes"), text: t("builder.website.yesText"), badge: t("instant.credits", { n: PAGE_CREDITS }) },
+              { value: "own_site", icon: <Link2 className="size-5" aria-hidden />, title: t("builder.website.no"), text: t("builder.website.noText"), badge: "" },
+            ] as const
+          ).map((o) => (
+            <label
+              key={o.value}
+              className={cn(
+                "flex cursor-pointer flex-col gap-2 rounded-2xl border p-5 transition-all has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent/40",
+                site === o.value
+                  ? "border-accent bg-accent-soft shadow-[0_0_0_3px_color-mix(in_oklab,var(--vk-accent)_12%,transparent)]"
+                  : "border-line bg-surface hover:border-accent/50",
+              )}
+            >
+              <input type="radio" name="website" className="sr-only" checked={site === o.value} onChange={() => setSite(o.value)} />
+              <span className="flex items-center justify-between gap-2">
+                <span className={cn("grid size-10 place-items-center rounded-xl", site === o.value ? "bg-accent text-accent-ink" : "bg-surface-2 text-muted")}>{o.icon}</span>
+                {o.badge && <span className="rounded-full bg-ink px-2 py-0.5 text-[11px] font-semibold text-bg">{o.badge}</span>}
+              </span>
+              <span className="font-semibold">{o.title}</span>
+              <span className="text-[13px] text-muted">{o.text}</span>
+            </label>
+          ))}
+        </fieldset>
       )}
 
       <div className="mt-10 flex items-center justify-center gap-3">

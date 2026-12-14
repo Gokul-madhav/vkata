@@ -61,7 +61,18 @@ async def get_campaign(
     row = (await session.execute(stmt.with_for_update() if lock else stmt)).scalar_one_or_none()
     if row is None:
         raise AppError("campaign_not_found", "Campaign not found", 404)
+    if lock and row.kind == "instant":
+        raise instant_managed()
     return row
+
+
+def instant_managed() -> AppError:
+    """Instant-lead campaigns are run from their agent's Instant leads tab, not here."""
+    return AppError(
+        "instant_campaign",
+        "This campaign calls instant leads. Change it on the agent's Instant leads tab.",
+        409,
+    )
 
 
 async def progress_for(
@@ -287,6 +298,8 @@ def _jsonable(v: Any) -> Any:
 async def duplicate_campaign(
     session: AsyncSession, ctx: OrgContext, c: Campaign, request: Request
 ) -> Campaign:
+    if c.kind == "instant":
+        raise instant_managed()
     fields = {k: getattr(c, k) for k in CampaignCreate.model_fields}
     fields["name"] = f"{c.name} (copy)"[:120]
     body = CampaignCreate.model_validate(fields)
@@ -584,6 +597,8 @@ async def finish_if_idle(session: AsyncSession, c: Campaign, now: datetime) -> b
         await cancel_queued(session, c.organization_id, campaign_id=c.id, reason="campaign stopped")
         c.status, c.stopped_at = "stopped", now
     elif c.status == "running":
+        if c.kind == "instant":
+            return False  # always on: new leads keep joining
         open_jobs = await session.scalar(
             select(func.count())
             .select_from(CampaignContact)

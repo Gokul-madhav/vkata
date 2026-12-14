@@ -31,7 +31,7 @@ from datetime import UTC, datetime, timedelta
 
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.settings import ApiSettings
@@ -476,6 +476,12 @@ async def on_call_ended(s: AsyncSession, call: Call, settings: ApiSettings, now:
     ):
         # The provider refused the request before anything rang (rate limit, its own
         # concurrency limit, unreachable): dial again soon, with the same attempt number.
+        same_round = (
+            # Instant leads reuse one job per person; count only this lead's calls.
+            Call.idempotency_key.startswith(_round(call), autoescape=True)
+            if c.kind == "instant"
+            else true()
+        )
         redials = int(
             await s.scalar(
                 select(func.count())
@@ -484,6 +490,7 @@ async def on_call_ended(s: AsyncSession, call: Call, settings: ApiSettings, now:
                     Call.campaign_contact_id == job.id,
                     Call.attempt_no == call.attempt_no,
                     Call.id != call.id,
+                    same_round,
                 )
             )
             or 0
@@ -495,7 +502,7 @@ async def on_call_ended(s: AsyncSession, call: Call, settings: ApiSettings, now:
                     job,
                     c,
                     call.attempt_no,
-                    f"call:{job.id}:{call.attempt_no}:r{redials + 1}",
+                    _retry_key(call, job, c, call.attempt_no, f":r{redials + 1}"),
                     now,
                 )
             )
@@ -513,7 +520,7 @@ async def on_call_ended(s: AsyncSession, call: Call, settings: ApiSettings, now:
     )
     if retry:
         attempt = call.attempt_no + 1
-        s.add(_next_call(call, job, c, attempt, f"call:{job.id}:{attempt}", now))
+        s.add(_next_call(call, job, c, attempt, _retry_key(call, job, c, attempt), now))
         job.status = "queued"
         job.next_attempt_at = now + timedelta(minutes=c.retry_interval_min)
     else:
@@ -521,6 +528,22 @@ async def on_call_ended(s: AsyncSession, call: Call, settings: ApiSettings, now:
     await s.flush()
     if c.status in ("running", "stopping"):
         await finish_if_idle(s, c, now)
+
+
+def _round(call: Call) -> str:
+    """The key of the first call of this round (`lead:<id>` for an instant lead)."""
+    return call.idempotency_key.split("#", 1)[0]
+
+
+def _retry_key(
+    call: Call, job: CampaignContact, c: Campaign, attempt: int, suffix: str = ""
+) -> str:
+    """Idempotency key of a retry or redial. A list campaign has one round per job. An instant
+    campaign starts a new round on the same job each time the person leaves their number
+    again, so its keys carry the round (else the second round's retry repeats the first's)."""
+    if c.kind == "instant":
+        return f"{_round(call)}#{attempt}{suffix}"
+    return f"call:{job.id}:{attempt}{suffix}"
 
 
 def _next_call(  # noqa: PLR0917

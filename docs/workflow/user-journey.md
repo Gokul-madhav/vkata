@@ -27,4 +27,5 @@ What happens behind each step:
 | **Test console** | api searches the knowledge for your question, sends prompt + knowledge to Claude, shows the reply and which chunks were used |
 | **Publish** | The draft is copied into an **immutable agent_version** (database trigger blocks any change). Calls always use a fixed version, so you know exactly what the agent said |
 | **Import contacts** | File stored in MinIO, worker reads rows, validates phone numbers, de-duplicates |
+| **Instant leads agent** | Pick "Instant leads" on Home. The builder asks one more question: *build a web page for your business?* Yes = an AI-written page with a call-back form (2 credits). No = a form link and a lead address for your own site. Then on the agent's **Instant leads** tab: choose the number, calling hours and wait time, publish the agent, switch on **Take leads**. Each lead gets a call about 5 min later; the tab lists every lead and its call. "Edit with AI" changes the page for free |
 | **Start campaign** | Preflight checks (agent published, compliance OK, valid window). In one transaction, creates a `queued` call for each contact. Returns immediately (202) |

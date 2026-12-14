@@ -22,6 +22,7 @@ from app.modules.conversations.models import (
     TurnMetric,
     UsageRecord,
 )
+from app.modules.instant.models import InstantLead, InstantRoute, InstantSetup
 from app.modules.integrations.models import (
     DeliveryQueue,
     Integration,
@@ -53,6 +54,9 @@ __all__ = [
     "DispatchRegistry",
     "FollowUpTask",
     "IdempotencyKey",
+    "InstantLead",
+    "InstantRoute",
+    "InstantSetup",
     "Integration",
     "Invitation",
     "KnowledgeChunk",

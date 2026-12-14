@@ -73,8 +73,8 @@
     "plan": "{{plan}} plan",
     "paused": "Calls paused",
     "manage": "Billing & usage",
-    "left": "Minutes left",
-    "add": "Add minutes"
+    "left": "Credits left",
+    "add": "Add credits"
   },
   "palette": {
     "title": "Command palette",
@@ -511,7 +511,8 @@
       "knowledge": "Knowledge",
       "versions": "Versions",
       "review": "Review",
-      "flow": "Call flow"
+      "flow": "Call flow",
+      "instant": "Instant leads"
     },
     "settings": "Agent settings",
     "testConsole": "Test console",
@@ -1403,6 +1404,10 @@
       "analysis_output_tokens": {
         "label": "Call analysis: output tokens",
         "help": "Analysis written by the model."
+      },
+      "credits_spent": {
+        "label": "Credits used (not calls)",
+        "help": "For example building a lead web page. 1 credit = 1 call minute."
       }
     }
   },
@@ -1605,7 +1610,7 @@
       "bulk": "Campaign",
       "bulkBody": "Calls a list of contacts",
       "instant": "Instant leads",
-      "instantBody": "Calls new leads in seconds",
+      "instantBody": "Calls new leads minutes after they sign up",
       "inbound": "Incoming calls",
       "inboundBody": "Answers your calls",
       "soon": "Coming later"
@@ -1649,7 +1654,8 @@
       "next": "Next step",
       "collect": "Details",
       "objection": "Objection",
-      "never": "Never say"
+      "never": "Never say",
+      "website": "Website"
     },
     "q": {
       "business": "What's the business, and what does it offer?",
@@ -1733,6 +1739,15 @@
         "max_call_duration_s": "Max call length",
         "handoff": "Human handoff"
       }
+    },
+    "website": {
+      "title": "Should we build a web page for your business?",
+      "hint": "People leave their number on the page, and your agent calls them a few minutes later.",
+      "yes": "Yes, build my page",
+      "yesText": "We write a one-page website about your business with a call-back form. You can change it any time by asking the AI.",
+      "no": "No, I have my own website",
+      "noText": "You get a link and a web address your site or form can send leads to. The agent calls every lead that arrives.",
+      "failed": "The agent is ready, but the page wasn't built. Try again on the Instant leads tab."
     }
   },
   "welcome": {
@@ -1762,15 +1777,15 @@
       },
       "modes": {
         "title": "Pick how it calls",
-        "body": "A campaign works through a list of contacts. Instant leads and incoming calls arrive later."
+        "body": "A campaign works through a list of contacts. Instant leads calls people a few minutes after they leave their number. Incoming calls arrive later."
       },
       "agents": {
         "title": "Test it, then make it live",
         "body": "Each agent has its own page: what it says, its voice, what it knows and a test console. You publish it from there."
       },
       "minutes": {
-        "title": "Calls use minutes",
-        "body": "You pay by the minute of talk time. See what is left here, and add more before you go live."
+        "title": "Calls use credits",
+        "body": "1 credit is 1 minute of talk time. Building a lead web page costs 2 credits. See what is left here, and add more before you go live."
       },
       "number": {
         "title": "Your calling number",
@@ -1860,6 +1875,134 @@
         "title": "Start a campaign",
         "body": "Pick the agent, the list and the calling hours."
       }
+    }
+  },
+  "instant": {
+    "title": "Instant leads",
+    "intro": "When someone leaves their number on your page or website, this agent calls them a few minutes later, inside your calling hours.",
+    "credits": "{{n}} credits",
+    "copy": "Copy",
+    "copied": "Copied",
+    "liveOn": "Live: new leads get a call about {{n}} min after they arrive",
+    "liveOff": "Not live yet: leads are saved but not called",
+    "goLive": "Take leads",
+    "blockers": {
+      "publish": "Publish the agent first (top right)."
+    },
+    "source": {
+      "title": "Where leads come from",
+      "hint": "Pick one. You can switch any time.",
+      "pageTitle": "A web page we build for you",
+      "pageText": "A one-page site about your business with a call-back form. Edit it by asking the AI.",
+      "ownTitle": "My own website or form",
+      "ownText": "Share a ready form link, or send leads from your site, Google Form tool or CRM to a web address.",
+      "page": "Web page",
+      "webhook": "Your site",
+      "test": "Test"
+    },
+    "page": {
+      "emptyTitle": "Build your page",
+      "emptyText": "We use what the agent knows about your business. Nothing is made up: no prices, reviews or addresses that you didn't give.",
+      "notes": "Anything to add? (optional)",
+      "notesHint": "For example: offers, areas you serve, the tone you like.",
+      "build": "Build my page ({{n}} credits)",
+      "building": "Writing your page…",
+      "built": "Your page is ready. {{n}} credits used.",
+      "open": "Open",
+      "preview": "Page preview",
+      "link": "Your page link",
+      "share": "Share this link in ads, WhatsApp, Instagram bio or a QR code. Every number left here gets a call.",
+      "editTitle": "Edit with AI",
+      "editHint": "Say what to change in plain words. Edits are free.",
+      "editPlaceholder": "e.g. Make the headline shorter and add that we're open on Sundays",
+      "apply": "Apply change",
+      "editing": "Changing…",
+      "edited": "Page updated",
+      "rebuild": "Rebuild ({{n}} credits)",
+      "rebuildTitle": "Rebuild the page?",
+      "rebuildBody": "We write the page again from the start. This uses {{n}} credits. To change only some parts, use Edit with AI instead (free)."
+    },
+    "own": {
+      "linkTitle": "Ready-made form link",
+      "linkText": "No website? Share this simple form. It works on any phone.",
+      "formLink": "Form link",
+      "hookTitle": "Send leads from your site",
+      "hookText": "Your website, form tool or CRM sends each lead here. Keep it private.",
+      "hookUrl": "Lead address (URL)",
+      "rotate": "Make a new address",
+      "rotateTitle": "Make a new lead address?",
+      "rotateBody": "The old address stops working at once. Update your website or form tool with the new one.",
+      "devTitle": "For your web developer",
+      "devText": "Send a POST with JSON or a normal form. Each lead needs a phone number and the person's agreement to be called (consent = true).",
+      "html": "HTML form",
+      "api": "From code (JSON)",
+      "fields": "Fields: phone (required), name, consent (required: true / yes), consent_text (the words they agreed to). Any other fields are saved with the lead and shown here."
+    },
+    "rules": {
+      "title": "When to call",
+      "hint": "The agent never calls outside these hours or days. Calling rules from the law always apply too.",
+      "wait": "Wait before calling (minutes)",
+      "waitHint": "5 minutes feels quick but not pushy.",
+      "number": "Call from",
+      "pickNumber": "Choose a number",
+      "after": "Lead arrives outside calling hours",
+      "afterHint": "What to do with a lead that comes at night or on a day off.",
+      "callLater": "Call when calling hours open",
+      "hold": "Keep it for me to decide",
+      "skip": "Don't call",
+      "from": "Calling hours from",
+      "to": "Calling hours until",
+      "attempts": "Tries per lead",
+      "attemptsHint": "If they don't pick up, try again 30 minutes later.",
+      "days": "Calling days",
+      "business": "Business name (on the page and form)",
+      "consent": "What people agree to",
+      "consentHint": "Shown next to the tick box. People must tick it before we call.",
+      "save": "Save rules",
+      "saved": "Saved",
+      "undo": "Undo changes"
+    },
+    "days": {
+      "0": "Mon",
+      "1": "Tue",
+      "2": "Wed",
+      "3": "Thu",
+      "4": "Fri",
+      "5": "Sat",
+      "6": "Sun"
+    },
+    "test": {
+      "title": "Try it",
+      "hint": "Send a lead yourself to see the call happen.",
+      "notLive": "Turn on Take leads first, or the test lead is only saved.",
+      "name": "Name",
+      "phone": "Your mobile number",
+      "consent": "I agree to get a call on this number",
+      "send": "Send test lead"
+    },
+    "status": {
+      "scheduled": "Call planned",
+      "held": "Waiting for you",
+      "skipped": "Not called",
+      "waiting": "Saved, not live",
+      "duplicate": "Already planned"
+    },
+    "leads": {
+      "title": "Recent leads",
+      "emptyTitle": "No leads yet",
+      "emptyText": "Leads from your page or website show up here with their call.",
+      "when": "Arrived",
+      "who": "Lead",
+      "from": "From",
+      "status": "Status",
+      "call": "Call",
+      "noName": "No name",
+      "open": "Open call",
+      "callStatus": "Call: {{status}}",
+      "at": "at {{time}}",
+      "callNow": "Call now",
+      "called": "Call planned",
+      "callFailed": "Couldn't plan the call"
     }
   }
 }

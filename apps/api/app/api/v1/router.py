@@ -17,6 +17,7 @@ from app.modules.compliance.router import router as compliance_router
 from app.modules.contacts.imports_router import router as contact_imports_router
 from app.modules.contacts.router import router as contacts_router
 from app.modules.followups.router import router as followups_router
+from app.modules.instant.router import router as instant_router
 from app.modules.integrations.router import router as integrations_router
 from app.modules.knowledge.router import router as knowledge_router
 from app.modules.members.router import router as members_router
@@ -44,3 +45,4 @@ api_v1.include_router(analytics_router)
 api_v1.include_router(followups_router)
 api_v1.include_router(billing_router)
 api_v1.include_router(integrations_router)
+api_v1.include_router(instant_router)

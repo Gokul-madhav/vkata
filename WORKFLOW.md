@@ -1,7 +1,7 @@
 # vkata: how the whole project works
 
 > **What this file is:** a short map of the project guide. The full guide is split into small files in `docs/workflow/`, so you only open the part you need.
-> **Last updated:** 2026-12-14 (new "Studio" look for web-next: guided tours, setup guide, welcome screen)
+> **Last updated:** 2026-12-14 (instant leads: lead web page or own-site link, call ~5 min after each lead; credits)
 
 ## In one minute
 
