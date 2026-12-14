@@ -8,6 +8,7 @@ import {
   KeyRound,
   Link2,
   Loader2,
+  Palette,
   PhoneOutgoing,
   RefreshCw,
   Send,
@@ -35,7 +36,9 @@ import {
   type InstantSetup,
   type InstantUpdate,
   type Lead,
+  type LeadPage,
   type LeadStatus,
+  type PageBrief,
 } from "../../api/instant";
 import {
   Button,
@@ -57,6 +60,7 @@ import {
 } from "../../components/kit";
 import { dateTime } from "../../lib/format";
 import { Section, TabIntro, Tip } from "./layout";
+import { BriefWizard, LookAndForm } from "./PageBrief";
 
 const DAYS = [0, 1, 2, 3, 4, 5, 6] as const;
 const STATUS_TONE: Record<LeadStatus, Tone> = {
@@ -143,14 +147,15 @@ function PagePart({ setup, agentId, canEdit }: { setup: InstantSetup; agentId: s
   const { t } = useTranslation();
   const qc = useQueryClient();
   const toast = useToast();
-  const [notes, setNotes] = useState("");
   const [change, setChange] = useState("");
-  const [confirmRebuild, setConfirmRebuild] = useState(false);
+  const [rebuilding, setRebuilding] = useState(false);
+  const [confirmRebuild, setConfirmRebuild] = useState<PageBrief | null>(null);
   const done = (s: InstantSetup) => qc.setQueryData(["instant", agentId], s);
   const build = useMutation({
-    mutationFn: () => buildLeadPage(agentId, notes),
+    mutationFn: (brief: PageBrief) => buildLeadPage(agentId, brief),
     onSuccess: (s) => {
       done(s);
+      setRebuilding(false);
       void qc.invalidateQueries({ queryKey: ["billing"] });
       toast(t("instant.page.built", { n: s.page_credits }), "ok");
     },
@@ -163,38 +168,55 @@ function PagePart({ setup, agentId, canEdit }: { setup: InstantSetup; agentId: s
       toast(t("instant.page.edited"), "ok");
     },
   });
+  const look = useMutation({
+    mutationFn: (page: LeadPage) => updateInstant(agentId, { page }),
+    onSuccess: (s) => {
+      done(s);
+      toast(t("pagebrief.lookSaved"), "ok");
+    },
+  });
   // A new URL whenever the content changes, so the preview reloads after an edit.
   // Shown from the api directly: the public (tunnel) address may put a warning page first.
   const slug = setup.page_url.slice(setup.page_url.lastIndexOf("/p/") + 3);
   const preview = `${API_BASE_URL}/p/${slug}?v=${hash(JSON.stringify(setup.page))}`;
 
-  if (!setup.page) {
+  if (!setup.page || rebuilding) {
     return (
       <div className="flex flex-col gap-4">
-        <div className="rounded-2xl border border-dashed border-accent/40 bg-accent-soft/40 p-5">
-          <p className="font-semibold">{t("instant.page.emptyTitle")}</p>
-          <p className="mt-1 text-sm text-muted">{t("instant.page.emptyText")}</p>
-          <div className="mt-4">
-            <Field label={t("instant.page.notes")} hint={t("instant.page.notesHint")}>
-              {(p) => <Textarea {...p} value={notes} maxLength={1500} disabled={!canEdit} onChange={(e) => setNotes(e.target.value)} />}
-            </Field>
-          </div>
-          <Button
-            className="mt-4"
-            disabled={!canEdit || build.isPending}
-            icon={build.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Sparkles className="size-4" aria-hidden />}
-            onClick={() => build.mutate()}
-          >
-            {build.isPending ? t("instant.page.building") : t("instant.page.build", { n: setup.page_credits })}
-          </Button>
-        </div>
+        <BriefWizard
+          start={setup.page?.brief ?? { business_name: setup.business_name }}
+          credits={setup.page_credits}
+          busy={build.isPending}
+          disabled={!canEdit}
+          onBuild={(b) => (setup.page ? setConfirmRebuild(b) : build.mutate(b))}
+          footer={
+            rebuilding ? (
+              <Button variant="ghost" className="ml-auto" disabled={build.isPending} onClick={() => setRebuilding(false)}>
+                {t("common.cancel")}
+              </Button>
+            ) : undefined
+          }
+        />
+        <Tip>{t("instant.page.emptyText")}</Tip>
         <Notice tone="bad" lines={build.isError ? errorLines(build.error) : []} />
+        <ConfirmDialog
+          open={confirmRebuild !== null}
+          onClose={() => setConfirmRebuild(null)}
+          title={t("instant.page.rebuildTitle")}
+          confirmLabel={t("instant.page.rebuild", { n: setup.page_credits })}
+          onConfirm={() => {
+            if (confirmRebuild) build.mutate(confirmRebuild);
+            setConfirmRebuild(null);
+          }}
+        >
+          {t("instant.page.rebuildBody", { n: setup.page_credits })}
+        </ConfirmDialog>
       </div>
     );
   }
   return (
     <div className="grid items-start gap-5 xl:grid-cols-[3fr_2fr]">
-      <div className="overflow-hidden rounded-2xl border border-line bg-surface-2 shadow-card">
+      <div className="overflow-hidden rounded-2xl border border-line bg-surface-2 shadow-card xl:sticky xl:top-4">
         <div className="flex items-center gap-2 border-b border-line bg-surface px-3 py-2">
           <span aria-hidden className="flex gap-1">
             <span className="size-2.5 rounded-full bg-line" />
@@ -207,7 +229,7 @@ function PagePart({ setup, agentId, canEdit }: { setup: InstantSetup; agentId: s
             <ExternalLink className="size-3.5" aria-hidden />
           </a>
         </div>
-        <iframe title={t("instant.page.preview")} src={preview} className="h-[560px] w-full bg-white" sandbox="allow-forms" />
+        <iframe title={t("instant.page.preview")} src={preview} className="h-[640px] w-full bg-white" sandbox="allow-forms" />
       </div>
       <div className="flex flex-col gap-4">
         <CopyField label={t("instant.page.link")} value={setup.page_url} />
@@ -235,25 +257,22 @@ function PagePart({ setup, agentId, canEdit }: { setup: InstantSetup; agentId: s
             >
               {edit.isPending ? t("instant.page.editing") : t("instant.page.apply")}
             </Button>
-            <Button variant="ghost" disabled={!canEdit || build.isPending} icon={<RefreshCw className="size-4" aria-hidden />} onClick={() => setConfirmRebuild(true)}>
+            <Button variant="ghost" disabled={!canEdit || build.isPending} icon={<RefreshCw className="size-4" aria-hidden />} onClick={() => setRebuilding(true)}>
               {t("instant.page.rebuild", { n: setup.page_credits })}
             </Button>
           </div>
-          <Notice tone="bad" className="mt-3" lines={edit.isError ? errorLines(edit.error) : build.isError ? errorLines(build.error) : []} />
+          <Notice tone="bad" className="mt-3" lines={edit.isError ? errorLines(edit.error) : []} />
+        </div>
+        <div className="rounded-2xl border border-line p-4">
+          <p className="flex items-center gap-2 font-semibold">
+            <Palette className="size-4 text-accent" aria-hidden />
+            {t("pagebrief.lookFormTitle")}
+          </p>
+          <p className="mt-1 mb-3 text-[13px] text-muted">{t("pagebrief.lookFormHint")}</p>
+          <LookAndForm key={hash(JSON.stringify(setup.page))} page={setup.page} busy={look.isPending} disabled={!canEdit} onSave={(p) => look.mutate(p)} />
+          <Notice tone="bad" className="mt-3" lines={look.isError ? errorLines(look.error) : []} />
         </div>
       </div>
-      <ConfirmDialog
-        open={confirmRebuild}
-        onClose={() => setConfirmRebuild(false)}
-        title={t("instant.page.rebuildTitle")}
-        confirmLabel={t("instant.page.rebuild", { n: setup.page_credits })}
-        onConfirm={() => {
-          setConfirmRebuild(false);
-          build.mutate();
-        }}
-      >
-        {t("instant.page.rebuildBody", { n: setup.page_credits })}
-      </ConfirmDialog>
     </div>
   );
 }

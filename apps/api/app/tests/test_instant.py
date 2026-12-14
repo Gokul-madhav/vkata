@@ -450,3 +450,136 @@ async def test_oversized_and_deleted_agent(
     assert (await client.get(f"/p/{slug}")).status_code == 404
     r = await client.post(hook_path(setup), json={"phone": mobile(11), "consent": True})
     assert r.status_code == 404
+
+
+# Structured outputs reject these keywords with HTTP 400 (seen live: "For 'array' type,
+# property 'maxItems' is not supported"). Fake models in tests can't catch that.
+UNSUPPORTED = {"maxItems", "maxLength", "minLength", "pattern", "maximum", "minimum", "format"}
+
+
+def _bad_keys(node: Any, path: str = "") -> list[str]:
+    found: list[str] = []
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k in UNSUPPORTED and not (k == "format" and isinstance(v, dict)):
+                found.append(f"{path}/{k}")
+            if k == "minItems" and v not in (0, 1):
+                found.append(f"{path}/minItems={v}")
+            found += _bad_keys(v, f"{path}/{k}")
+    elif isinstance(node, list):
+        for i, v in enumerate(node):
+            found += _bad_keys(v, f"{path}[{i}]")
+    return found
+
+
+def test_model_schemas_use_only_supported_keywords() -> None:
+    from app.modules.agent_builder import service as builder  # noqa: PLC0415
+    from app.modules.analysis.schema import OUTPUT_SCHEMA  # noqa: PLC0415
+    from app.modules.instant.page import SCHEMA  # noqa: PLC0415
+
+    for name, schema in {
+        "instant page": SCHEMA,
+        "builder questions": builder.QUESTIONS_SCHEMA,
+        "builder agent": builder.AGENT_SCHEMA,
+        "builder assist": builder.ASSIST_SCHEMA,
+        "call analysis": OUTPUT_SCHEMA,
+    }.items():
+        assert _bad_keys(schema) == [], name
+
+
+def test_page_question_options_are_clipped() -> None:
+    from app.modules.instant.page import clip_page  # noqa: PLC0415
+
+    page = clip_page(
+        {
+            "business_name": "Rao Realty",
+            "headline": "Homes near you",
+            "question": {
+                "label": "Budget?",
+                "options": [f"Option {i} " + "x" * 90 for i in range(12)],
+            },
+        }
+    )
+    opts = page["question"]["options"]
+    assert len(opts) == 8 and all(len(o) <= 60 for o in opts)
+
+
+async def test_page_from_a_brief_with_chosen_look_and_fields(
+    client: httpx.AsyncClient, factory: Factory, builder: FakeBuilder
+) -> None:
+    org, setup = await live_org(client, factory, source_mode="page")
+    brief = {
+        "business_name": "Sunrise Bakery",
+        "what_you_do": "Birthday and wedding cakes, fresh to order. <b>Eggless</b> too.",
+        "customers": "Families",
+        "location": "Hyderabad",
+        "strengths": "Designed with you",
+        "offers": "Free delivery above Rs 1500",
+        "style": "bold",
+        "accent": "gold",
+        "form_fields": ["best_time", "service", "email"],
+        "ask_question": False,
+    }
+    # The model answers with other choices: the owner's choices win.
+    builder.replies.append(dict(PAGE, style="minimal", accent="teal", form_fields=["budget"]))
+    r = await client.post(
+        f"{API}/agents/{org.agent_id}/instant/page/build", json={"brief": brief}, headers=org.h
+    )
+    assert r.status_code == 200, r.text
+    page = r.json()["page"]
+    assert (page["style"], page["accent"]) == ("bold", "gold")
+    assert page["form_fields"] == ["best_time", "service", "email"]
+    assert page["question"] is None and page["business_name"] == "Sunrise Bakery"
+    assert page["brief"]["what_you_do"].startswith("Birthday")  # kept for a rebuild
+    sent = builder.requests[-1]["user"]
+    assert "Free delivery above Rs 1500" in sent and "Families" in sent
+
+    # Wrong choices are refused.
+    bad = dict(brief, form_fields=["password"])
+    r = await client.post(
+        f"{API}/agents/{org.agent_id}/instant/page/build", json={"brief": bad}, headers=org.h
+    )
+    assert r.status_code == 422
+
+    # The page shows the chosen fields, escaped.
+    slug = setup["page_url"].rsplit("/", 1)[1]
+    html_ = (await client.get(f"/p/{slug}")).text
+    assert 'name="best_time"' in html_ and 'name="email"' in html_ and 'name="service"' in html_
+    assert 'name="budget"' not in html_ and 'name="question"' not in html_
+    assert "<script>" not in html_ and "&lt;script&gt;" in html_
+
+    # A lead's answers arrive under readable names.
+    r = await client.post(
+        f"/p/{slug}/lead",
+        data={
+            "name": "Asha",
+            "phone": mobile(8),
+            "consent": "yes",
+            "best_time": "Evening (4-8)",
+            "email": "asha@example.com",
+            "service": "",
+        },
+    )
+    assert r.status_code == 200, r.text
+    leads = (await client.get(f"{API}/agents/{org.agent_id}/instant/leads", headers=org.h)).json()
+    assert leads[0]["fields"] == {"Best time to call": "Evening (4-8)", "Email": "asha@example.com"}
+
+    # Changing the look and fields later is free and keeps the brief.
+    used = (await client.get(f"{API}/billing", headers=org.h)).json()["minutes"]["used"]
+    r = await client.put(
+        f"{API}/agents/{org.agent_id}/instant",
+        json={"page": dict(page, style="elegant", form_fields=["city"])},
+        headers=org.h,
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["page"]["style"] == "elegant" and r.json()["page"]["brief"]
+    assert (await client.get(f"{API}/billing", headers=org.h)).json()["minutes"]["used"] == used
+    assert 'name="city"' in (await client.get(f"/p/{slug}")).text
+
+
+def test_old_pages_still_render() -> None:
+    from app.modules.instant.page import render_page  # noqa: PLC0415
+
+    old = {k: v for k, v in PAGE.items() if k not in ("style", "form_fields", "steps")}
+    out = render_page(old, business="X", consent_text="ok")
+    assert "Share your number" in out and "--bg:#f6f7fb" in out  # default steps, fresh look

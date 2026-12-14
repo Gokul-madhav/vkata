@@ -1907,7 +1907,7 @@
     },
     "page": {
       "emptyTitle": "Build your page",
-      "emptyText": "We use what the agent knows about your business. Nothing is made up: no prices, reviews or addresses that you didn't give.",
+      "emptyText": "We only use facts you give us: no made-up prices, reviews or addresses. You can change anything later with AI, for free.",
       "notes": "Anything to add? (optional)",
       "notesHint": "For example: offers, areas you serve, the tone you like.",
       "build": "Build my page ({{n}} credits)",
@@ -2071,5 +2071,98 @@
     "linkTitle": "Signing you in",
     "linkOtherDevice": "You opened the link on a different device or browser. Enter your email to finish signing in.",
     "linkBad": "This sign-in link is not valid any more. Ask for a new one from the sign-in page."
+  },
+  "pagebrief": {
+    "title": "Let's build your page",
+    "intro": "Tell us about your business in your own words. Our AI turns it into a polished page that gets people to leave their number.",
+    "stepBusiness": "Your business",
+    "stepLook": "Look",
+    "stepForm": "Form",
+    "name": "Business name",
+    "namePh": "e.g. Sunrise Bakery",
+    "location": "City or area",
+    "locationPh": "e.g. Banjara Hills, Hyderabad",
+    "optional": "Optional",
+    "what": "What do you do?",
+    "whatHint": "Plain words are fine. What you sell or offer, and what the customer gets.",
+    "whatPh": "e.g. Custom birthday and wedding cakes, made fresh to order. Eggless options. Home delivery in Hyderabad.",
+    "customers": "Who are your customers?",
+    "customersPh": "e.g. Families planning birthdays, couples, offices",
+    "strengths": "What makes you special?",
+    "strengthsPh": "e.g. Every cake designed with you, real butter, delivered on time",
+    "offers": "Offers or prices to show",
+    "offersHint": "Optional. Only what you type here appears; the AI never invents prices.",
+    "offersPh": "e.g. Free delivery on orders above ₹1,500",
+    "needWhat": "Add the business name and a line about what you do.",
+    "lookTitle": "Choose a look",
+    "colour": "Colour",
+    "colourAuto": "Let AI choose",
+    "colours": {
+      "violet": "Violet",
+      "teal": "Teal",
+      "blue": "Blue",
+      "green": "Green",
+      "orange": "Orange",
+      "rose": "Rose",
+      "slate": "Slate",
+      "gold": "Gold"
+    },
+    "styles": {
+      "fresh": {
+        "name": "Fresh",
+        "hint": "Light, modern, friendly",
+        "sample": "Fresh & bright"
+      },
+      "bold": {
+        "name": "Bold",
+        "hint": "Dark, glowing, premium",
+        "sample": "Bold & dark"
+      },
+      "elegant": {
+        "name": "Elegant",
+        "hint": "Cream, serif, classy",
+        "sample": "Elegant & calm"
+      },
+      "warm": {
+        "name": "Warm",
+        "hint": "Soft peach, welcoming",
+        "sample": "Warm & cosy"
+      },
+      "minimal": {
+        "name": "Minimal",
+        "hint": "White, clean, sharp",
+        "sample": "Simple & clean"
+      }
+    },
+    "formTitle": "Which details should the form ask?",
+    "formHint": "Fewer fields means more people fill it in. Name and mobile number are always asked.",
+    "always": "Always",
+    "fields": {
+      "name": "Name",
+      "phone": "Mobile number",
+      "email": "Email",
+      "city": "City / area",
+      "best_time": "Best time to call",
+      "service": "What they're looking for",
+      "budget": "Budget",
+      "message": "Message"
+    },
+    "fieldHints": {
+      "email": "For sending details after the call",
+      "city": "Where they are",
+      "best_time": "Morning, afternoon or evening",
+      "service": "A list of your services",
+      "budget": "What they want to spend",
+      "message": "Anything they want to tell you"
+    },
+    "askQuestion": "Let AI add one helpful question",
+    "askQuestionHint": "For example 'Which course are you interested in?' with a few choices, so the call starts well.",
+    "back": "Back",
+    "next": "Next",
+    "lookFormTitle": "Look & form",
+    "lookFormHint": "Change the style, colour and form fields. No credits used.",
+    "saveLook": "Save look & form",
+    "free": "Free",
+    "lookSaved": "Page updated"
   }
 }

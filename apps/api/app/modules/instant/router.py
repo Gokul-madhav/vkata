@@ -132,6 +132,7 @@ async def build_page(
         settings=settings,
         notes=body.notes,
         request=request,
+        brief=body.brief.model_dump() if body.brief else None,
     )
     await session.commit()
     return await service.setup_out(session, setup, agent, settings, request)
@@ -360,8 +361,13 @@ async def page_lead(
             _render(setup, "Too many tries. Please wait a few minutes and try again."), 429
         )
     name, phone, consent, _, fields = service.parse_payload(data)
-    if "question" in fields and setup.page and (setup.page.get("question") or {}).get("label"):
-        fields = {setup.page["question"]["label"][:40]: fields.pop("question"), **fields}
+    typed = {k: str(data.get(k) or "") for k in ("question", *pages.FORM_FIELDS)}
+    page = setup.page or {}
+    # Readable names for the lead list: the page's own question, and the chosen extra fields.
+    labels = {f: pages.FORM_FIELDS[f] for f in page.get("form_fields") or []}
+    if (page.get("question") or {}).get("label"):
+        labels["question"] = page["question"]["label"][:40]
+    fields = {labels.get(k, k): v for k, v in fields.items() if v.strip()}
     try:
         lead = await service.intake(
             session,
@@ -384,16 +390,15 @@ async def page_lead(
             else "Something went wrong. Please try again."
         )
         # Render before the rollback: a rollback expires the loaded setup.
-        body = _render(
-            setup, msg, {"name": name, "phone": phone, "question": str(data.get("question") or "")}
-        )
+        body = _render(setup, msg, {"name": name, "phone": phone, **typed})
         await session.rollback()
         return _html(body, 422)
     await session.commit()
-    accent = pages.ACCENTS.get((setup.page or {}).get("accent", ""), pages.ACCENTS["violet"])
+    accent = pages.ACCENTS.get(page.get("accent", ""), pages.ACCENTS["violet"])
+    style = page.get("style") or "fresh"
     text = (
         "Thanks! We'll call you in a few minutes."
         if lead.status == "scheduled" and setup.delay_s <= 900
         else "Thanks! We'll call you soon."
     )
-    return _html(pages.render_message("Thank you", text, accent))
+    return _html(pages.render_message("Thank you", text, accent, style))

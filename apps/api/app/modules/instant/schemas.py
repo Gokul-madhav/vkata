@@ -80,9 +80,30 @@ class LiveIn(BaseModel):
     live: bool
 
 
+class PageBriefIn(BaseModel):
+    """What the owner tells us before the page is written."""
+
+    model_config = ConfigDict(extra="forbid")
+    business_name: str = Field(default="", max_length=80)
+    what_you_do: str = Field(default="", max_length=800)
+    customers: str = Field(default="", max_length=400)
+    location: str = Field(default="", max_length=120)
+    strengths: str = Field(default="", max_length=800)
+    offers: str = Field(default="", max_length=500)
+    style: Literal["fresh", "bold", "elegant", "warm", "minimal"] = "fresh"
+    accent: Literal[
+        "auto", "violet", "teal", "blue", "green", "orange", "rose", "slate", "gold"
+    ] = "auto"
+    form_fields: list[Literal["email", "city", "best_time", "service", "budget", "message"]] = (
+        Field(default_factory=list, max_length=6)
+    )
+    ask_question: bool = True
+
+
 class BuildPageIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     notes: str = Field(default="", max_length=1500)
+    brief: PageBriefIn | None = None
 
 
 class EditPageIn(BaseModel):

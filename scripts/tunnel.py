@@ -5,10 +5,11 @@ Usage: python scripts/tunnel.py              (or `make tunnel`): print the .env 
                                              (used by start-vakta.bat)
 
 Fixed address: put your free ngrok domain in .env as NGROK_API_DOMAIN (dashboard.ngrok.com →
-Domains), e.g. NGROK_API_DOMAIN=calm-otter-12.ngrok-free.app. The api then keeps the same
-public URL on every start, so Plivo, lead-page links and website forms never need updating.
-(A free ngrok account has one domain, so the voice-engine keeps a changing URL; that one is
-only used inside each call's instructions, so nothing outside needs it.)
+Domains), e.g. NGROK_API_DOMAIN=calm-otter-12.ngrok-free.app. Then one fixed public address
+serves both: call audio (/ws/plivo) goes to the voice-engine, everything else to the api. It
+stays the same on every start, so Plivo, lead-page links and website forms never need
+updating. (A free account has one domain, and every endpoint on it shares it, so the
+voice-engine sits behind an internal ngrok endpoint instead of its own address.)
 
 If ngrok stops on its own, it is started again after a few seconds.
 Stop with Ctrl+C. Standard library only, so it runs on the host without installing anything.
@@ -53,6 +54,8 @@ def wait_for_tunnels(timeout_s: float = 20, *, fatal: bool = True) -> dict[str, 
             urls = {
                 t["name"]: t["public_url"] for t in tunnels if t["public_url"].startswith("https")
             }
+            if fixed_domain() and "api" in urls:
+                return {"api": urls["api"], "voice": urls["api"]}  # same address, routed by path
             if {"api", "voice"} <= urls.keys():
                 return urls
         except OSError:
@@ -78,18 +81,44 @@ def env_value(key: str) -> str:
     return ""
 
 
-def project_config() -> str:
-    """The project tunnels, with the api on the fixed domain when NGROK_API_DOMAIN is set."""
+VOICE_INTERNAL = "https://vkata-voice.internal"
+FIXED_CONFIG = """# Written by scripts/tunnel.py for NGROK_API_DOMAIN. One public address:
+# call audio (/ws/plivo) -> voice-engine (internal endpoint), everything else -> api.
+version: "3"
+endpoints:
+  - name: api
+    url: https://{domain}
+    upstream:
+      url: 8000
+    traffic_policy:
+      on_http_request:
+        - expressions:
+            - "req.url.path.startsWith('/ws/plivo')"
+          actions:
+            - type: forward-internal
+              config:
+                url: {voice}
+  - name: voice
+    url: {voice}
+    upstream:
+      url: 8001
+"""
+
+
+def fixed_domain() -> str:
     raw = env_value(DOMAIN_KEY).lower().removeprefix("https://").rstrip("/")
-    if not raw:
-        return str(PROJECT_CONFIG)
-    if not _DOMAIN.match(raw):
+    if raw and not _DOMAIN.match(raw):
         sys.exit(f"{DOMAIN_KEY} in .env is not a domain name: {raw!r}")
-    text = PROJECT_CONFIG.read_text(encoding="utf-8").replace(
-        "    addr: 8000\n", f"    addr: 8000\n    domain: {raw}\n", 1
-    )
+    return raw
+
+
+def project_config() -> str:
+    """The project tunnels; with NGROK_API_DOMAIN, one fixed address that serves both."""
+    domain = fixed_domain()
+    if not domain:
+        return str(PROJECT_CONFIG)
     out = Path(tempfile.gettempdir()) / "vkata-ngrok.yml"
-    out.write_text(text, encoding="utf-8")
+    out.write_text(FIXED_CONFIG.format(domain=domain, voice=VOICE_INTERNAL), encoding="utf-8")
     return str(out)
 
 

@@ -12,20 +12,44 @@ export interface PageItem {
   text: string;
 }
 
+export type PageStyle = "fresh" | "bold" | "elegant" | "warm" | "minimal";
+export type FormField = "email" | "city" | "best_time" | "service" | "budget" | "message";
+
+/** What the owner tells us before the page is written (kept on the page for a rebuild). */
+export interface PageBrief {
+  business_name: string;
+  what_you_do: string;
+  customers: string;
+  location: string;
+  strengths: string;
+  offers: string;
+  style: PageStyle;
+  accent: string;
+  form_fields: FormField[];
+  ask_question: boolean;
+}
+
 export interface LeadPage {
   business_name: string;
+  tagline?: string;
   headline: string;
   subheadline: string;
   about: string;
   highlights: PageItem[];
   services: PageItem[];
   faqs: { q: string; a: string }[];
+  steps?: PageItem[];
+  cta_title?: string;
+  cta_text?: string;
   form_title: string;
   form_note: string;
   button_label: string;
   question: { label: string; options: string[] } | null;
   location: string;
   accent: string;
+  style?: PageStyle;
+  form_fields?: FormField[];
+  brief?: PageBrief | null;
 }
 
 export interface InstantSetup {
@@ -94,8 +118,8 @@ export const updateInstant = (agentId: string, body: InstantUpdate) =>
   apiRequest<InstantSetup>("PUT", base(agentId), { body });
 export const setInstantLive = (agentId: string, live: boolean) =>
   apiRequest<InstantSetup>("POST", `${base(agentId)}/live`, { body: { live } });
-export const buildLeadPage = (agentId: string, notes = "") =>
-  apiRequest<InstantSetup>("POST", `${base(agentId)}/page/build`, { body: { notes } });
+export const buildLeadPage = (agentId: string, brief?: PageBrief, notes = "") =>
+  apiRequest<InstantSetup>("POST", `${base(agentId)}/page/build`, { body: { notes, brief } });
 export const editLeadPage = (agentId: string, request: string) =>
   apiRequest<InstantSetup>("POST", `${base(agentId)}/page/edit`, { body: { request } });
 export const rotateIntakeKey = (agentId: string) => apiRequest<InstantSetup>("POST", `${base(agentId)}/key`);

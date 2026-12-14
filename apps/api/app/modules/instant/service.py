@@ -362,6 +362,7 @@ async def build_page(
     settings: ApiSettings,
     notes: str,
     request: Request,
+    brief: dict[str, Any] | None = None,
 ) -> None:
     """Write the page with AI and charge its credits (refused before the model call when too
     few are left; not charged if writing fails, because nothing is committed then)."""
@@ -381,12 +382,15 @@ async def build_page(
         business=f"Business name: {setup.business_name}\n{cfg.business_info}",
         objective=cfg.primary_objective,
         extra=notes,
+        brief=pages.PageBrief.model_validate(brief) if brief else None,
     )
     await billing.charge_credits(session, ctx.organization_id, cost, "instant_page")
     now = datetime.now(UTC)
     setup.page, setup.page_built_at, setup.updated_at = page, now, now
     if setup.source_mode == "undecided":
         setup.source_mode = "page"
+    if brief and brief.get("business_name"):
+        setup.business_name = page["business_name"]
     record(
         session,
         action=actions.INSTANT_PAGE_BUILT,

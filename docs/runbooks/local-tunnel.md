@@ -10,7 +10,7 @@ Plivo must reach your machine over the internet: the **Answer URL** and webhooks
    ```
    NGROK_API_DOMAIN=<your-name>.ngrok-free.app
    ```
-   The api then has the same public address on every start, so Plivo, lead-page links, website forms and the incoming-calls setup never need updating. The voice-engine keeps a changing address (a free account has one domain); that is fine, because it is only used inside each call's instructions and the script writes it to `.env` for you.
+   Then one fixed address serves everything, the same on every start, so Plivo, lead-page links, website forms and the incoming-calls setup never need updating. Call audio (`/ws/plivo`) is sent to the voice-engine and everything else to the api: a free account has one domain and every endpoint on it shares it, so the voice-engine runs behind an internal ngrok endpoint (`https://vkata-voice.internal`) and a routing rule on the public one. `PUBLIC_API_URL` and `PUBLIC_VOICE_WS_URL` both use the fixed domain; the script writes them to `.env`.
 
 ## Every session
 
