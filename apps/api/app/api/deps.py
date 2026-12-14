@@ -25,6 +25,7 @@ from app.common.llm import ChatModel
 from app.common.storage import ObjectStorage
 from app.common.tasks import TaskQueue
 from app.core.errors import AppError
+from app.core.firebase import FirebaseVerifier
 from app.core.security import decode_token
 from app.core.settings import ApiSettings
 from app.database.session import get_session
@@ -77,6 +78,17 @@ def get_storage(request: Request) -> ObjectStorage:
     return storage
 
 
+def get_firebase(request: Request) -> FirebaseVerifier:
+    verifier: FirebaseVerifier | None = getattr(request.app.state, "firebase", None)
+    if verifier is None:
+        raise AppError(
+            "firebase_off",
+            "Firebase sign-in is not set up on this server (FIREBASE_PROJECT_ID).",
+            404,
+        )
+    return verifier
+
+
 SettingsDep = Annotated[ApiSettings, Depends(get_settings_dep)]
 RedisDep = Annotated[Redis, Depends(get_redis)]
 EmailDep = Annotated[EmailSender, Depends(get_email_sender)]
@@ -84,6 +96,7 @@ EmbedderDep = Annotated[EmbeddingProvider, Depends(get_embedder)]
 ChatDep = Annotated[ChatModel, Depends(get_chat_model)]
 TasksDep = Annotated[TaskQueue, Depends(get_task_queue)]
 StorageDep = Annotated[ObjectStorage, Depends(get_storage)]
+FirebaseDep = Annotated[FirebaseVerifier, Depends(get_firebase)]
 
 
 def get_telephony(request: Request) -> TelephonyProvider:

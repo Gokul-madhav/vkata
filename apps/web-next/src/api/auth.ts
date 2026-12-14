@@ -48,6 +48,19 @@ export async function register(input: RegisterInput): Promise<void> {
   setAccessToken(t.access_token);
 }
 
+export interface FirebaseSignUp {
+  full_name?: string;
+  organization_name?: string;
+  email?: string;
+}
+
+/** Swap a Firebase ID token for a Vakta session. A new account first answers
+ * `signup_details_needed` (details.missing lists the fields to ask for). */
+export async function firebaseSignIn(id_token: string, extra: FirebaseSignUp = {}): Promise<void> {
+  const t = await apiRequest<Tokens>("POST", "/api/v1/auth/firebase", { body: { id_token, ...extra }, auth: false });
+  setAccessToken(t.access_token);
+}
+
 export async function logout(): Promise<void> {
   try {
     await apiRequest<undefined>("POST", "/api/v1/auth/logout", { auth: false });

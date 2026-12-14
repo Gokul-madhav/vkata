@@ -365,7 +365,7 @@ async def test_instant_campaign_cannot_be_changed_from_campaigns(
     org, setup = await live_org(client, factory)
     cid = setup["campaign_id"]
     for path in ("stop", "pause", "start", "duplicate"):
-        body = {} if path == "stop" else None
+        body: dict[str, str] | None = {} if path == "stop" else None
         r = await client.post(f"{API}/campaigns/{cid}/{path}", json=body, headers=org.h)
         assert r.status_code == 409 and r.json()["error"]["code"] == "instant_campaign", path
     r = await client.delete(f"{API}/campaigns/{cid}", headers=org.h)

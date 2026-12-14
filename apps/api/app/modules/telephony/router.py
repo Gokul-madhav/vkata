@@ -23,6 +23,7 @@ from app.common.tasks import TaskQueue
 from app.core.settings import ApiSettings
 from app.database.tenant import set_tenant
 from app.modules.calls.models import CallWebhookEvent
+from app.modules.inbound import service as inbound
 from app.modules.telephony.callbacks import CALLBACK_KINDS, verify_callback
 from app.modules.telephony.plivo.events import parse
 from app.modules.telephony.plivo.signature import validate_v3_signature
@@ -55,6 +56,62 @@ async def _form(request: Request) -> tuple[dict[str, Any], dict[str, str]]:
     params: dict[str, Any] = {k: v[0] if len(v) == 1 else v for k, v in multi.items()}
     flat = {k: v[0] for k, v in multi.items()}
     return params, flat
+
+
+def _plivo_signed(settings: ApiSettings, request: Request, params: dict[str, Any]) -> bool:
+    return validate_v3_signature(
+        method="POST",
+        uri=public_url(settings, request),
+        nonce=request.headers.get("X-Plivo-Signature-V3-Nonce"),
+        signature_header=request.headers.get("X-Plivo-Signature-V3"),
+        auth_token=settings.plivo_auth_token.get_secret_value(),
+        params=params,
+    )
+
+
+@router.post("/plivo/inbound/answer")
+async def plivo_inbound_answer(
+    request: Request, session: SessionDep, settings: SettingsDep, tasks: TasksDep
+) -> Response:
+    """Answer URL of the incoming-calls Application (modules/inbound). Only Plivo's V3
+    signature can be checked here: the URL is fixed, not minted per call."""
+    params, payload = await _form(request)
+    if not _plivo_signed(settings, request, params):
+        log.warning("incoming call with an invalid V3 signature")
+        return Response(status_code=403)
+    body, follow = await inbound.answer(session, settings, payload, provider="plivo")
+    await session.commit()
+    for f in follow:
+        _enqueue_safely(tasks, f.task, *f.args)
+    return Response(content=body, media_type=XML)
+
+
+@router.post("/plivo/inbound/hangup")
+async def plivo_inbound_hangup(
+    request: Request, session: SessionDep, settings: SettingsDep, tasks: TasksDep
+) -> Response:
+    """Hangup URL of the incoming-calls Application: stored and processed like any hangup."""
+    params, payload = await _form(request)
+    if not _plivo_signed(settings, request, params):
+        log.warning("incoming hangup with an invalid V3 signature")
+        return Response(status_code=403)
+    ids = await inbound.call_for_hangup(session, payload)
+    if ids is None:
+        return Response(status_code=200)  # refused before a call row was made
+    org_id, call_id = ids
+    event_id = await record_webhook(
+        session,
+        organization_id=org_id,
+        call_id=call_id,
+        provider="plivo",
+        event=parse("hangup", payload),
+        payload=payload,
+        signature_valid=True,
+    )
+    await session.commit()
+    if event_id is not None:
+        _enqueue_safely(tasks, PROCESS_WEBHOOK, str(org_id), str(event_id))
+    return Response(status_code=200)
 
 
 @router.post("/plivo/{kind}")

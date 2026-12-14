@@ -330,7 +330,8 @@
     "emptyTitle": "No calls found",
     "emptyBody": "Change the filters, place a test call, or start a campaign.",
     "drawerTitle": "Call",
-    "openFull": "Open full page"
+    "openFull": "Open full page",
+    "incoming": "Incoming"
   },
   "call": {
     "title": "Call to {{to}}",
@@ -408,7 +409,10 @@
       "caller": "Caller",
       "user": "Caller",
       "system": "System"
-    }
+    },
+    "caller": "Caller",
+    "calledNumber": "Called our number",
+    "hiddenCaller": "Hidden number"
   },
   "analysis": {
     "afterEnd": "The analysis runs after the call ends.",
@@ -512,7 +516,8 @@
       "versions": "Versions",
       "review": "Review",
       "flow": "Call flow",
-      "instant": "Instant leads"
+      "instant": "Instant leads",
+      "incoming": "Incoming calls"
     },
     "settings": "Agent settings",
     "testConsole": "Test console",
@@ -1612,7 +1617,7 @@
       "instant": "Instant leads",
       "instantBody": "Calls new leads minutes after they sign up",
       "inbound": "Incoming calls",
-      "inboundBody": "Answers your calls",
+      "inboundBody": "Answers calls to your number",
       "soon": "Coming later"
     },
     "templates": {
@@ -1777,7 +1782,7 @@
       },
       "modes": {
         "title": "Pick how it calls",
-        "body": "A campaign works through a list of contacts. Instant leads calls people a few minutes after they leave their number. Incoming calls arrive later."
+        "body": "A campaign works through a list of contacts. Instant leads calls people a few minutes after they leave their number. Incoming calls answers people who phone your number."
       },
       "agents": {
         "title": "Test it, then make it live",
@@ -2004,5 +2009,67 @@
       "called": "Call planned",
       "callFailed": "Couldn't plan the call"
     }
+  },
+  "inbound": {
+    "title": "Incoming calls",
+    "intro": "When someone phones one of your numbers, this agent picks up and talks to them. Every call is saved with its recording, transcript and summary.",
+    "liveOn": "Answering calls to {{numbers}}",
+    "liveOff": "Not answering calls yet",
+    "needPublish": "Publish the agent first (top right). Callers always talk to the published version.",
+    "needNumber": "Choose at least one number below.",
+    "needConnect": "Connect the number to Vakta (Phone line, on the right).",
+    "howToTest": "Test it: call {{number}} from your phone.",
+    "numbersTitle": "Numbers it answers",
+    "numbersHint": "Each number is answered by one agent. Picking a number here moves it from any other agent.",
+    "free": "Not answered by any agent",
+    "answeredBy": "Answered by {{name}} now",
+    "numberOff": "Switched off in Numbers & compliance",
+    "save": "Save numbers",
+    "saved": "Saved",
+    "undo": "Undo changes",
+    "moveTip": "The number must be able to receive calls with your phone company (Plivo). The 140 and 1600 series are usually for outgoing calls only.",
+    "noNumbersTitle": "No numbers yet",
+    "noNumbersText": "Add the number people call in Numbers & compliance, then come back here.",
+    "addNumber": "Go to Numbers & compliance",
+    "connectionTitle": "Phone line",
+    "connectionHint": "Vakta tells Plivo to send calls on these numbers here. It does this again each time Vakta starts.",
+    "reconnect": "Connect again",
+    "testMode": "Test mode: there is no real phone line, so no one can call in.",
+    "checked": "Checked {{time}}",
+    "rulesTip": "If all lines are busy or this month's minutes are used up, the caller hears a short message and the call ends. Incoming calls use minutes like outgoing ones.",
+    "callsTitle": "Recent incoming calls",
+    "callsEmptyTitle": "No incoming calls yet",
+    "callsEmptyText": "Calls to your numbers show up here.",
+    "hiddenCaller": "Hidden number"
+  },
+  "fbauth": {
+    "google": "Continue with Google",
+    "or": "or",
+    "methods": "Ways to sign in",
+    "tabEmail": "Email",
+    "tabPhone": "Phone",
+    "emailLink": "Email me a sign-in link instead",
+    "linkSent": "We sent a sign-in link to {{email}}. Open it on this device to sign in. No password needed.",
+    "passwordHint": "At least 8 characters.",
+    "mobile": "Mobile number",
+    "mobileHint": "With the country code. We'll send a 6-digit code by SMS.",
+    "sendCode": "Send code",
+    "sending": "Sending…",
+    "codeSent": "We sent a 6-digit code to {{phone}}.",
+    "code": "Code from the SMS",
+    "verify": "Verify and sign in",
+    "changeNumber": "Use a different number",
+    "finishTitle": "Finish creating your account",
+    "finishFor": "Signed in as {{email}}. A few details and you're in.",
+    "finishText": "A few details and you're in.",
+    "emailWhy": "For invites, reports and account messages. We'll send a link to confirm it.",
+    "unverified": "This email already has a Vakta account. Confirm the email first (open the link we send), then sign in again.",
+    "sendConfirm": "Send the confirm link",
+    "confirmSent": "Sent. Check your inbox.",
+    "resetSent": "If an account with a password exists for {{email}}, a reset link is on its way.",
+    "resetTip": "Signed in with Google, phone or an email link before? You don't need a password: just use that again.",
+    "linkTitle": "Signing you in",
+    "linkOtherDevice": "You opened the link on a different device or browser. Enter your email to finish signing in.",
+    "linkBad": "This sign-in link is not valid any more. Ask for a new one from the sign-in page."
   }
 }

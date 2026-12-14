@@ -68,6 +68,9 @@ export function CallsPage() {
           <Link to={`?${new URLSearchParams({ ...Object.fromEntries(params), call: c.id })}`} className="font-medium tabular-nums hover:underline">
             {c.to_masked}
           </Link>
+          {c.direction === "inbound" && (
+            <span className="ml-1.5 rounded-full bg-accent-soft px-1.5 py-0.5 text-[11px] font-medium text-accent">{t("calls.incoming")}</span>
+          )}
           {c.contact_name && <span className="block text-xs text-muted">{c.contact_name}</span>}
         </>
       ),

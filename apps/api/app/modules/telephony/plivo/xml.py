@@ -65,3 +65,12 @@ def hangup_response() -> str:
     root = ET.Element("Response")
     ET.SubElement(root, "Hangup")
     return _render(root)
+
+
+def speak_hangup_response(text: str) -> str:
+    """Say one sentence, then hang up (an incoming call we can't take)."""
+    root = ET.Element("Response")
+    speak = ET.SubElement(root, "Speak", {"voice": "WOMAN", "language": "en-US"})
+    speak.text = text
+    ET.SubElement(root, "Hangup")
+    return _render(root)

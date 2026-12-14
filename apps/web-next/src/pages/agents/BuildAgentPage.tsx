@@ -190,7 +190,7 @@ function Flow({ draft }: { draft: DraftBrief }) {
       await qc.invalidateQueries({ queryKey: ["agents"] });
       toast(t("builder.built", { name: agent.name }), "ok");
       if (!instant) {
-        navigate(`/agents/${agent.id}?created=1&tab=flow`);
+        navigate(`/agents/${agent.id}?created=1&tab=${draft.mode === "inbound" ? "incoming" : "flow"}`);
         return;
       }
       // The agent exists either way; a failed page build can be retried on the Instant leads tab.

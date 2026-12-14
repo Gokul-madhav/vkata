@@ -52,6 +52,11 @@ class ApiSettings(BaseServiceSettings):
     refresh_cookie_name: str = "vk_refresh"
     # Browsers accept Secure cookies on http://localhost, so this stays true locally too.
     cookie_secure: bool = True
+    # Firebase Authentication. Set the project id to turn on "/auth/firebase" (web-next signs
+    # in with Firebase). AUTH_PASSWORD_LOGIN=false turns off vkata's own email + password
+    # endpoints (register, login, forgot/reset password) once no app uses them.
+    firebase_project_id: str = ""
+    auth_password_login: bool = True
     email_verify_ttl_h: int = 48
     password_reset_ttl_min: int = 60
     invitation_ttl_days: int = 7
@@ -131,6 +136,8 @@ class ApiSettings(BaseServiceSettings):
     # ---- Phase 5: telephony (ADR 0002, docs/telephony.md) ----
     plivo_auth_id: str = ""
     plivo_auth_token: SecretStr = SecretStr("")
+    # Incoming calls (modules/inbound): the Plivo Application our answering numbers point to.
+    plivo_inbound_app_name: str = "vkata-inbound"
     plivo_api_base: str = "https://api.plivo.com/v1"
     plivo_timeout_s: float = 10.0
     # Comma-separated E.164 numbers. When set, only these numbers are ever dialled (any

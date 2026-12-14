@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -19,11 +20,13 @@ from app.common.llm import create_chat_model
 from app.common.storage import ObjectStorage
 from app.common.tasks import create_task_queue
 from app.core.errors import install_error_handlers
+from app.core.firebase import FirebaseVerifier
 from app.core.settings import ApiSettings, get_settings
 from app.database.session import create_engine, create_sessionmaker
 from app.middleware.request_id import RequestIdMiddleware
 from app.modules.agent_builder.llm import AnthropicBuilder
 from app.modules.campaigns import live
+from app.modules.inbound.router import connect as inbound_connect
 from app.modules.instant.router import public as instant_public
 from app.modules.knowledge.models import EMBEDDING_DIM
 from app.modules.knowledge.service import NoScanner
@@ -39,6 +42,13 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
     live.configure(settings.redis_url)  # Phase 8: live campaign publisher
     init_sentry(settings, release=ops.API_VERSION)
 
+    async def _sync_inbound(app: FastAPI) -> None:
+        try:
+            async with app.state.sessionmaker() as s:
+                await inbound_connect(s, settings, app.state.redis)
+        except Exception:
+            log.exception("incoming-call numbers were not connected at start-up")
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         engine = create_engine(settings)
@@ -49,9 +59,18 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
         )
         app.state.http = httpx.AsyncClient(timeout=settings.ready_timeout_s)
         log.info("api started", extra={"environment": settings.environment})
+        # Incoming calls: point the answering numbers at this api's public address (it
+        # changes with every local tunnel). In the background: start-up never waits on Plivo.
+        sync = (
+            asyncio.create_task(_sync_inbound(app))
+            if settings.telephony_provider == "plivo" and settings.public_api_url
+            else None
+        )
         try:
             yield
         finally:
+            if sync is not None and not sync.done():
+                sync.cancel()
             await app.state.http.aclose()
             if getattr(app.state, "outbound_http", None) is not None:
                 await app.state.outbound_http.aclose()
@@ -68,6 +87,9 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.state.email_sender = create_email_sender(settings)
+    app.state.firebase = (
+        FirebaseVerifier(settings.firebase_project_id) if settings.firebase_project_id else None
+    )
     # Clients are created lazily by their libraries: no network calls at startup.
     app.state.storage = ObjectStorage.from_settings(settings)
     app.state.embedder = create_embedder(settings, EMBEDDING_DIM)

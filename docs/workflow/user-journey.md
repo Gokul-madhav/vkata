@@ -20,6 +20,7 @@ What happens behind each step:
 
 | Step | Behind the scenes |
 |---|---|
+| **Sign up / sign in (Firebase)** | On web-next, with Firebase set up: Google, phone code, email link, or email + password. Firebase proves who you are; the api swaps its token for a Vakta session. A new person answers one short form (name, business name, and an email if they used their phone), which creates the account and organization. Someone who already had a Vakta password signs in once with Google or an email link (same email), and the accounts are joined |
 | **Sign up** | api hashes the password (Argon2id), creates the user **and** an organization, you become owner |
 | **Verify email** | A signed link is "sent" (locally it's printed in `make logs S=api`, line `DEV EMAIL`) |
 | **Create agent** | Saved as a **draft** with a revision number (stops two people overwriting each other) |
@@ -28,4 +29,5 @@ What happens behind each step:
 | **Publish** | The draft is copied into an **immutable agent_version** (database trigger blocks any change). Calls always use a fixed version, so you know exactly what the agent said |
 | **Import contacts** | File stored in MinIO, worker reads rows, validates phone numbers, de-duplicates |
 | **Instant leads agent** | Pick "Instant leads" on Home. The builder asks one more question: *build a web page for your business?* Yes = an AI-written page with a call-back form (2 credits). No = a form link and a lead address for your own site. Then on the agent's **Instant leads** tab: choose the number, calling hours and wait time, publish the agent, switch on **Take leads**. Each lead gets a call about 5 min later; the tab lists every lead and its call. "Edit with AI" changes the page for free |
+| **Incoming calls agent** | Pick "Incoming calls" on Home and build the agent. On its **Incoming calls** tab: publish it, tick the number(s) it should answer (one agent per number), and check "Phone line" says Connected. Then call the number. Incoming calls show in Calls with an "Incoming" tag |
 | **Start campaign** | Preflight checks (agent published, compliance OK, valid window). In one transaction, creates a `queued` call for each contact. Returns immediately (202) |

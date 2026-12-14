@@ -196,6 +196,13 @@ async def update_number(
     before = {k: getattr(row, k) for k in changes}
     for key, value in changes.items():
         setattr(row, key, value.strip() if isinstance(value, str) and key == "label" else value)
+    if "status" in changes:
+        # A switched-off number stops answering incoming calls at once (and starts again
+        # when switched back on).
+        from app.modules.inbound.service import sync_routes  # noqa: PLC0415  (import cycle)
+
+        await session.flush()
+        await sync_routes(session, ctx.organization_id)
     record(
         session,
         action=actions.PHONE_NUMBER_UPDATED,

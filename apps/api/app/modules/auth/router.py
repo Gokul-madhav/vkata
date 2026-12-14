@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from app.api.deps import CurrentUser, EmailDep, RedisDep, SessionDep, SettingsDep
+from app.api.deps import CurrentUser, EmailDep, FirebaseDep, RedisDep, SessionDep, SettingsDep
 from app.common import rate_limit
 from app.common.rate_limit import Limit
 from app.core.errors import AppError, error_body
@@ -26,6 +26,7 @@ from app.core.settings import ApiSettings
 from app.modules.audit import service as audit
 from app.modules.audit.actions import (
     EMAIL_VERIFIED,
+    FIREBASE_LINKED,
     LOGGED_IN,
     LOGGED_OUT,
     LOGIN_FAILED,
@@ -36,6 +37,7 @@ from app.modules.auth import service
 from app.modules.auth.models import RefreshToken, User
 from app.modules.auth.schemas import (
     AuthTokens,
+    FirebaseSignIn,
     ForgotPasswordRequest,
     LoginRequest,
     MembershipOut,
@@ -85,6 +87,15 @@ def _tokens(settings: ApiSettings, user: User) -> AuthTokens:
     return AuthTokens(access_token=token, expires_in=settings.access_token_ttl_s)
 
 
+def _password_login_on(settings: ApiSettings) -> None:
+    if not settings.auth_password_login:
+        raise AppError(
+            "password_login_off",
+            "Email and password sign-in moved. Use the sign-in options on the login page.",
+            410,
+        )
+
+
 def _refresh_cookie(request: Request, settings: ApiSettings) -> str | None:
     return request.cookies.get(settings.refresh_cookie_name)
 
@@ -99,6 +110,7 @@ async def register(
     redis: RedisDep,
     email_sender: EmailDep,
 ) -> AuthTokens:
+    _password_login_on(settings)
     await rate_limit.hit(redis, Limit.parse("signup_ip", settings.rate_signup_ip), _ip(request))
     check_password(body.password, body.email)
     exists = await session.scalar(select(User.id).where(User.email == body.email))
@@ -140,6 +152,7 @@ async def login(
     settings: SettingsDep,
     redis: RedisDep,
 ) -> AuthTokens:
+    _password_login_on(settings)
     await rate_limit.hit(redis, Limit.parse("login_ip", settings.rate_login_ip), _ip(request))
     email_limit = Limit.parse("login_email", settings.rate_login_email)
     await rate_limit.hit(redis, email_limit, body.email)
@@ -167,6 +180,121 @@ async def login(
     )  # fmt: skip
     refresh = await service.issue_refresh_token(session, settings, user.id)
     await session.commit()
+    _set_refresh_cookie(response, settings, refresh)
+    return _tokens(settings, user)
+
+
+# Not an Argon2 hash: password login can never match it.
+NO_PASSWORD = "!firebase"  # noqa: S105
+
+
+@router.post("/firebase", response_model=AuthTokens)
+async def firebase_sign_in(  # noqa: PLR0912  (one branch per account case)
+    body: FirebaseSignIn,
+    request: Request,
+    response: Response,
+    session: SessionDep,
+    settings: SettingsDep,
+    redis: RedisDep,
+    email_sender: EmailDep,
+    firebase: FirebaseDep,
+) -> AuthTokens:
+    """Swap a Firebase ID token for a vkata session (the same tokens as /login).
+
+    Finds the account by Firebase user id; else links an existing account with the same
+    email, only when Firebase has proved that email; else creates the account and its
+    organization (needs `organization_name`, and an `email` for phone sign-in)."""
+    await rate_limit.hit(redis, Limit.parse("login_ip", settings.rate_login_ip), _ip(request))
+    fb = await firebase.verify(body.id_token)
+    user = (
+        await session.execute(select(User).where(User.firebase_uid == fb.uid))
+    ).scalar_one_or_none()
+    created = False
+    if user is None and fb.email:
+        user = (
+            await session.execute(select(User).where(User.email == fb.email))
+        ).scalar_one_or_none()
+        if user is not None:
+            if user.firebase_uid is not None:
+                raise AppError(
+                    "account_linked_elsewhere",
+                    "This email's Vakta account signs in another way. Use that sign-in option.",
+                    409,
+                )
+            if not fb.email_verified:
+                raise AppError(
+                    "email_unverified_existing",
+                    "This email already has a Vakta account. Confirm the email first "
+                    "(open the link we sent), then sign in again.",
+                    409,
+                )
+            user.firebase_uid = fb.uid
+            audit.record(
+                session, action=FIREBASE_LINKED, entity_type="user", entity_id=user.id,
+                actor_user_id=user.id, after={"provider": fb.provider}, request=request,
+            )  # fmt: skip
+    if user is None:
+        email = fb.email or body.email
+        full_name = body.full_name or fb.name
+        given = {
+            "email": email,
+            "full_name": full_name,
+            "organization_name": body.organization_name,
+        }
+        missing = [k for k, v in given.items() if not v]
+        if missing:
+            raise AppError(
+                "signup_details_needed",
+                "Tell us a little about you to finish creating your account.",
+                422,
+                details={"missing": missing, "email": fb.email, "full_name": fb.name},
+            )
+        assert email and full_name and body.organization_name  # noqa: S101  (checked above)
+        if fb.email is None:
+            taken = await session.scalar(select(User.id).where(User.email == email))
+            if taken is not None:
+                raise AppError(
+                    "email_taken",
+                    "An account with this email already exists. Sign in with that email instead.",
+                    409,
+                )
+        user = User(
+            email=email,
+            password_hash=NO_PASSWORD,
+            full_name=full_name,
+            firebase_uid=fb.uid,
+            email_verified_at=service.now() if fb.email and fb.email_verified else None,
+        )
+        session.add(user)
+        try:
+            await session.flush()
+        except IntegrityError as e:  # the same person signing up twice at once
+            raise AppError("email_taken", "An account with this email already exists", 409) from e
+        org, _ = await create_organization(
+            session, owner=user, name=body.organization_name, request=request
+        )
+        audit.record(
+            session, action=REGISTERED, entity_type="user", entity_id=user.id,
+            organization_id=org.id, actor_user_id=user.id,
+            after={"provider": fb.provider}, request=request,
+        )  # fmt: skip
+        created = True
+    if not user.is_active:
+        raise AppError("invalid_credentials", "This account is switched off.", 401)
+    if fb.phone:
+        user.phone_e164 = fb.phone
+    if fb.email_verified and fb.email == user.email.lower() and user.email_verified_at is None:
+        user.email_verified_at = service.now()
+    user.last_login_at = service.now()
+    if not created:
+        audit.record(
+            session, action=LOGGED_IN, entity_type="user", entity_id=user.id,
+            actor_user_id=user.id, after={"provider": fb.provider}, request=request,
+        )  # fmt: skip
+    refresh = await service.issue_refresh_token(session, settings, user.id)
+    await session.commit()
+    if created and user.email_verified_at is None:
+        await service.send_verification_email(settings, email_sender, user)
     _set_refresh_cookie(response, settings, refresh)
     return _tokens(settings, user)
 
@@ -255,6 +383,7 @@ async def forgot_password(
     email_sender: EmailDep,
 ) -> None:
     """Always 204, whether or not the account exists (no account enumeration)."""
+    _password_login_on(settings)
     await rate_limit.hit(redis, Limit.parse("reset_ip", settings.rate_reset_ip), _ip(request))
     await rate_limit.hit(redis, Limit.parse("reset_email", settings.rate_reset_email), body.email)
     user = (
@@ -272,6 +401,7 @@ async def reset_password(
     settings: SettingsDep,
     redis: RedisDep,
 ) -> None:
+    _password_login_on(settings)
     await rate_limit.hit(redis, Limit.parse("reset_ip", settings.rate_reset_ip), _ip(request))
     claims = decode_token(settings, "reset_password", body.token)
     user = await session.get(User, claims.user_id)

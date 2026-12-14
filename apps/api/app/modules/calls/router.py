@@ -79,6 +79,7 @@ def _summary(c: Call) -> CallSummary:
         contact_id=c.contact_id,
         attempt_no=c.attempt_no,
         provider=c.provider,
+        direction=c.direction,
         to_masked=mask(c.to_e164),
         status=c.status,
         outcome=c.outcome,

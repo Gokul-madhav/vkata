@@ -123,8 +123,9 @@ async def apply_transition(
             .values(call_id=row.id, organization_id=row.organization_id, due_at=when, attempts=0)
             .on_conflict_do_nothing()
         )
-        # Phase 9: outbound event (webhooks, integrations) for calls that were dialled.
-        if row.dispatched_at is not None:
+        # Phase 9: outbound event (webhooks, integrations) for calls that were dialled, and
+        # for incoming calls (never dialled by us).
+        if row.dispatched_at is not None or row.direction == "inbound":
             await emit(
                 session, row.organization_id, "call.completed", {"call_id": str(row.id)}, now=when
             )

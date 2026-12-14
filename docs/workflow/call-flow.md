@@ -4,6 +4,7 @@
 
 1. **Queued.** Campaign start (or a test call) creates a call row with status `queued`.
    **Instant leads:** a lead from a lead page or the owner's site creates the `queued` call itself, due "now + wait time" (default 5 min). If that falls outside calling hours, the owner's choice applies: call when hours next open (+ the wait), keep it for a person, or don't call. The same number already waiting for a call is not queued twice. Each lead is a new "round" on the same job, so its retries get their own keys (`lead:<id>`, `lead:<id>#2`, …).
+   **Incoming calls** skip steps 1-5: the person calls one of our numbers, Plivo asks the incoming-calls Answer URL, vkata creates the call (`ringing` → `answered`, direction `inbound`), takes a slot and answers with the same XML as step 7. No consent, DND or calling-window check (the person called us); disclosures, recording, analysis, cost and minutes work as for outgoing calls. The hangup arrives on the Application's Hangup URL and is processed like step 11.
 2. **Dispatcher wakes up.** Every 2 seconds, beat tells the worker "dispatch". The worker picks due calls from the database (`FOR UPDATE SKIP LOCKED`, so two workers never pick the same call).
 3. **Validating.** The **compliance gate** checks consent, DND, suppression list, calling window, KYC, number series… If anything fails → `blocked_compliance` (with every reason listed).
 4. **Capacity check.** Redis counters make sure we don't exceed calls-per-second or the campaign's concurrency. If full → back to `queued`.

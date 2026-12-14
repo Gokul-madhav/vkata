@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 
 import * as authApi from "../api/auth";
 import type { Me, Membership, RegisterInput } from "../api/auth";
+import { firebaseSignOut } from "./firebase";
 import { onSessionEnded, refreshAccessToken, setAccessToken, setCurrentOrgId } from "../api/client";
 
 const ORG_KEY = "vkata-org";
@@ -34,6 +35,8 @@ interface AuthValue {
   selectOrg: (organizationId: string) => void;
   login: (email: string, password: string) => Promise<void>;
   register: (input: RegisterInput) => Promise<void>;
+  /** Firebase sign-in: swap its ID token for a Vakta session (new accounts send `extra`). */
+  firebaseSignIn: (idToken: string, extra?: authApi.FirebaseSignUp) => Promise<void>;
   logout: () => Promise<void>;
   /** Re-read /auth/me, optionally switching to an org (after create / accept invite). */
   reload: (selectOrganizationId?: string) => Promise<void>;
@@ -111,9 +114,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         await authApi.register(input);
         applyMe(await authApi.getMe(), null);
       },
+      firebaseSignIn: async (idToken, extra) => {
+        await authApi.firebaseSignIn(idToken, extra);
+        applyMe(await authApi.getMe(), readStoredOrg());
+      },
       logout: async () => {
         try {
           await authApi.logout();
+          await firebaseSignOut().catch(() => undefined);
         } finally {
           signOutLocally();
         }

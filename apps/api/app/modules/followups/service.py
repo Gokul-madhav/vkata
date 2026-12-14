@@ -53,6 +53,13 @@ async def schedule_callback(
     if task.status != "open":
         raise AppError("followup_closed", "This follow-up is already closed.", 409)
     source = await session.get(Call, task.call_id) if task.call_id else None
+    if source is not None and source.direction == "inbound":
+        raise AppError(
+            "callback_needs_campaign",
+            "Incoming calls can't be called back automatically yet. "
+            "Call the person back yourself, or add them to a campaign.",
+            422,
+        )
     if source is None or source.campaign_contact_id is None or source.campaign_id is None:
         raise AppError(
             "callback_needs_campaign",

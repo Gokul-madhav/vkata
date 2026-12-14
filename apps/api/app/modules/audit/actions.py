@@ -2,6 +2,7 @@
 
 REGISTERED = "auth.registered"
 LOGGED_IN = "auth.login"
+FIREBASE_LINKED = "auth.firebase_linked"
 LOGIN_FAILED = "auth.login_failed"
 LOGGED_OUT = "auth.logout"
 EMAIL_VERIFIED = "auth.email_verified"
@@ -75,3 +76,4 @@ INSTANT_PAGE_BUILT = "instant.page_built"
 INSTANT_PAGE_EDITED = "instant.page_edited"
 INSTANT_KEY_ROTATED = "instant.key_rotated"
 INSTANT_LEAD_CALLED = "instant.lead_called"
+INBOUND_NUMBERS_SET = "inbound.numbers_set"

@@ -16,6 +16,7 @@ class CallSummary(BaseModel):
     contact_id: uuid.UUID | None
     attempt_no: int
     provider: str
+    direction: str = "outbound"  # inbound: to_masked is the caller
     to_masked: str
     status: str
     outcome: str | None

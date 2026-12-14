@@ -16,6 +16,16 @@ ENV VITE_API_BASE_URL=${VITE_API_BASE_URL}
 # Link back to the old app during the transition (Phase 15 removes it).
 ARG VITE_OLD_APP_URL=http://localhost:5173
 ENV VITE_OLD_APP_URL=${VITE_OLD_APP_URL}
+# Firebase Authentication (web config: public values, they identify the Firebase project).
+# All four set = Firebase sign-in; empty = vkata's own email + password login.
+ARG VITE_FIREBASE_API_KEY=""
+ARG VITE_FIREBASE_AUTH_DOMAIN=""
+ARG VITE_FIREBASE_PROJECT_ID=""
+ARG VITE_FIREBASE_APP_ID=""
+ENV VITE_FIREBASE_API_KEY=${VITE_FIREBASE_API_KEY} \
+    VITE_FIREBASE_AUTH_DOMAIN=${VITE_FIREBASE_AUTH_DOMAIN} \
+    VITE_FIREBASE_PROJECT_ID=${VITE_FIREBASE_PROJECT_ID} \
+    VITE_FIREBASE_APP_ID=${VITE_FIREBASE_APP_ID}
 RUN npm run build
 
 FROM deps AS dev

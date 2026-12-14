@@ -159,6 +159,21 @@ async def answer_call(
         return xml.hangup_response(), []
     _note_ids(call, event, when)
     outcome = await handle_provider_event(s, call.id, "answered", settings, occurred_at=when)
+    first_answer = outcome.applied or outcome.previous == "answered"
+    return await connect_xml(s, settings, call, provider, when, first_answer=first_answer)
+
+
+async def connect_xml(
+    s: AsyncSession,
+    settings: ApiSettings,
+    call: Call,
+    provider: str,
+    when: datetime,
+    *,
+    first_answer: bool,
+) -> tuple[str, list[FollowUp]]:
+    """XML that connects an answered call (outgoing or incoming) to the voice-engine, and
+    the recording to start, if any."""
     version = await s.get(AgentVersion, call.agent_version_id)
     config: dict[str, Any] = dict(version.config) if version else {}
     max_s = int(config.get("max_call_duration_s") or 300)
@@ -174,7 +189,6 @@ async def answer_call(
         speak_text=speak,
     )
     follow: list[FollowUp] = []
-    first_answer = outcome.applied or outcome.previous == "answered"
     spoken_then_record = settings.answer_speak_disclosures and should_record(settings, config)
     if first_answer and (spoken_then_record or records_silently(settings, config)):
         follow.append(FollowUp(START_RECORDING, (str(call.organization_id), str(call.id))))

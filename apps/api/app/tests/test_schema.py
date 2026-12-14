@@ -20,6 +20,7 @@ GLOBAL_WITH_ORG_ID = {
     "analysis_queue",
     "delivery_queue",
     "instant_routes",  # public page / intake key -> org (migration 0011)
+    "inbound_routes",  # dialled number -> org (migration 0012)
 }
 # Global tables that are reached through membership checks (data-model.md 6.6).
 GLOBAL = {"organizations", "users", "organization_members", "invitations", "refresh_tokens"}

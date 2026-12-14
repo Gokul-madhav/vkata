@@ -167,8 +167,15 @@ export function CallDetailView({ callId, compact = false }: { callId: string; co
   const firstStored = c.recordings.findIndex((r) => r.stored);
 
   const facts = [
-    { label: t("call.from"), value: c.from_e164 ?? "—" },
-    { label: t("call.to"), value: c.to_masked },
+    ...(c.direction === "inbound"
+      ? [
+          { label: t("call.caller"), value: c.to_masked || t("call.hiddenCaller") },
+          { label: t("call.calledNumber"), value: c.from_e164 ?? "—" },
+        ]
+      : [
+          { label: t("call.from"), value: c.from_e164 ?? "—" },
+          { label: t("call.to"), value: c.to_masked },
+        ]),
     {
       label: t("call.contact"),
       value: c.contact ? (

@@ -9,6 +9,8 @@ export interface CallSummary {
   contact_id: string | null;
   attempt_no: number;
   provider: string;
+  /** inbound: the person called us, and to_masked is the caller. */
+  direction?: "inbound" | "outbound";
   to_masked: string;
   status: string;
   outcome: string | null;
@@ -157,6 +159,7 @@ export interface CallFilters {
   outcome?: string;
   intent?: string;
   sentiment?: string;
+  direction?: "inbound" | "outbound";
 }
 
 export function filterQuery(

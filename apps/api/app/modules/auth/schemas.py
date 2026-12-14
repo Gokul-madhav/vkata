@@ -27,6 +27,17 @@ class RegisterRequest(BaseModel):
     organization_name: OrgName
 
 
+class FirebaseSignIn(BaseModel):
+    """A Firebase ID token, plus the sign-up details a new account needs (asked for only when
+    the API answers `signup_details_needed`)."""
+
+    id_token: Annotated[str, StringConstraints(min_length=20, max_length=4096)]
+    full_name: FullName | None = None
+    organization_name: OrgName | None = None
+    # Only used when Firebase knows no email (phone sign-in).
+    email: Email | None = None
+
+
 class LoginRequest(BaseModel):
     email: Email
     password: Password

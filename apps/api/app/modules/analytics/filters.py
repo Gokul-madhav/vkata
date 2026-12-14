@@ -31,6 +31,7 @@ class CallFilters:
     outcome: str | None = None
     intent: str | None = None
     sentiment: str | None = None
+    direction: str | None = None  # inbound | outbound
     tz: str = "Asia/Kolkata"
 
     def bounds(self) -> tuple[datetime | None, datetime | None]:
@@ -54,6 +55,8 @@ class CallFilters:
             cond.append(Call.campaign_id == self.campaign_id)
         if self.status:
             cond.append(Call.status == self.status)
+        if self.direction:
+            cond.append(Call.direction == self.direction)
         if self.agent_id is not None:
             # Aliased: the analytics queries join these tables themselves.
             av = aliased(AgentVersion)
@@ -85,6 +88,7 @@ def call_filters(  # noqa: PLR0917  (one query parameter each)
     outcome: Annotated[str | None, Query(max_length=30)] = None,
     intent: Annotated[str | None, Query(max_length=10)] = None,
     sentiment: Annotated[str | None, Query(max_length=10)] = None,
+    direction: Annotated[str | None, Query(pattern=r"^(inbound|outbound)$")] = None,
 ) -> CallFilters:
     """FastAPI dependency: the filters from the query string."""
     return CallFilters(
@@ -96,4 +100,5 @@ def call_filters(  # noqa: PLR0917  (one query parameter each)
         outcome=outcome or None,
         intent=intent or None,
         sentiment=sentiment or None,
+        direction=direction or None,
     )

@@ -29,6 +29,10 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Firebase Authentication: the Firebase user id this account signs in with, and the
+    # phone number Firebase proved (phone sign-in).
+    firebase_uid: Mapped[str | None] = mapped_column(String(128), unique=True)
+    phone_e164: Mapped[str | None] = mapped_column(String(20))
 
 
 class RefreshToken(UUIDPrimaryKeyMixin, Base):

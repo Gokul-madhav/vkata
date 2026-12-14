@@ -1,4 +1,5 @@
 import { lazy, Suspense, type ComponentType } from "react";
+import { firebaseOn } from "../auth/firebase";
 import { createBrowserRouter, Outlet } from "react-router";
 
 import { LoadingBlock } from "../components/kit";
@@ -31,9 +32,19 @@ export const routes = [
       {
         element: <AnonymousOnly />,
         children: [
-          { path: "login", element: page(() => import("../pages/auth/AuthPages"), "LoginPage") },
-          { path: "register", element: page(() => import("../pages/auth/AuthPages"), "RegisterPage") },
-          { path: "forgot-password", element: page(() => import("../pages/auth/AuthPages"), "ForgotPasswordPage") },
+          // Firebase sign-in when the VITE_FIREBASE_* settings are set, else Vakta's own login.
+          ...(firebaseOn
+            ? [
+                { path: "login", element: page(() => import("../pages/auth/FirebaseAuth"), "FirebaseLoginPage") },
+                { path: "login/email-link", element: page(() => import("../pages/auth/FirebaseAuth"), "EmailLinkPage") },
+                { path: "register", element: page(() => import("../pages/auth/FirebaseAuth"), "FirebaseRegisterPage") },
+                { path: "forgot-password", element: page(() => import("../pages/auth/FirebaseAuth"), "FirebaseForgotPage") },
+              ]
+            : [
+                { path: "login", element: page(() => import("../pages/auth/AuthPages"), "LoginPage") },
+                { path: "register", element: page(() => import("../pages/auth/AuthPages"), "RegisterPage") },
+                { path: "forgot-password", element: page(() => import("../pages/auth/AuthPages"), "ForgotPasswordPage") },
+              ]),
         ],
       },
       { path: "reset-password", element: page(() => import("../pages/auth/AuthPages"), "ResetPasswordPage") },
