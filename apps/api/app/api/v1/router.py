@@ -7,8 +7,10 @@ from app.modules.agent_builder.router import router as agent_builder_router
 from app.modules.agents.router import router as agents_router
 from app.modules.analysis.router import router as analysis_router
 from app.modules.analytics.router import router as analytics_router
+from app.modules.assistant.router import router as assistant_router
 from app.modules.audit.router import router as audit_router
 from app.modules.auth.router import router as auth_router
+from app.modules.billing.payments_router import router as payments_router
 from app.modules.billing.router import router as billing_router
 from app.modules.calls.router import router as calls_router
 from app.modules.campaigns.live_router import router as campaign_live_router
@@ -48,3 +50,5 @@ api_v1.include_router(billing_router)
 api_v1.include_router(integrations_router)
 api_v1.include_router(instant_router)
 api_v1.include_router(inbound_router)
+api_v1.include_router(assistant_router)
+api_v1.include_router(payments_router)

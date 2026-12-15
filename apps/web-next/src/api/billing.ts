@@ -56,3 +56,32 @@ export const listPlans = () => apiRequest<Plan[]>("GET", "/api/v1/billing/plans"
 export const changePlan = (code: string) => apiRequest<Plan>("POST", "/api/v1/billing/plan", { body: { code } });
 export const refreshUsage = () => apiRequest<Billing>("POST", "/api/v1/billing/usage/refresh");
 export const listInvoices = () => apiRequest<Invoice[]>("GET", "/api/v1/billing/invoices");
+
+/** Buying credits with Razorpay (billing/payments_router.py). */
+export interface CreditPack {
+  code: string;
+  credits: number;
+  rupees: number;
+}
+export interface CreditPacks {
+  enabled: boolean;
+  key_id: string;
+  packs: CreditPack[];
+}
+export interface CreditOrder {
+  order_id: string;
+  key_id: string;
+  amount_paise: number;
+  currency: string;
+  credits: number;
+  name: string;
+}
+export interface RazorpayResult {
+  razorpay_order_id: string;
+  razorpay_payment_id: string;
+  razorpay_signature: string;
+}
+export const listCreditPacks = () => apiRequest<CreditPacks>("GET", "/api/v1/billing/credits/packs");
+export const createCreditOrder = (pack: string) => apiRequest<CreditOrder>("POST", "/api/v1/billing/credits/order", { body: { pack } });
+export const verifyCreditPayment = (r: RazorpayResult) =>
+  apiRequest<{ status: string; credits: number }>("POST", "/api/v1/billing/credits/verify", { body: r });

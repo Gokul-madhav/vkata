@@ -28,7 +28,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from app.core.errors import AppError
 from app.modules.agents.models import Agent
-from app.modules.billing.models import Plan, Subscription, UsageDaily
+from app.modules.billing.models import CreditPurchase, Plan, Subscription, UsageDaily
 from app.modules.calls.models import Call
 from app.modules.campaigns.models import CallSlot
 from app.modules.conversations.models import UsageRecord
@@ -143,12 +143,34 @@ async def minutes_used(
     return (Decimal(int(seconds or 0)) / 60 + Decimal(spent or 0)).quantize(Decimal("0.01"))
 
 
+async def bought_credits(
+    session: AsyncSession, org_id: uuid.UUID, start: datetime, end: datetime
+) -> int:
+    """Credits bought (paid) in the period: they add to that period's allowance."""
+    total = await session.scalar(
+        select(func.coalesce(func.sum(CreditPurchase.credits), 0)).where(
+            CreditPurchase.organization_id == org_id,
+            CreditPurchase.status == "paid",
+            CreditPurchase.paid_at >= start,
+            CreditPurchase.paid_at < end,
+        )
+    )
+    return int(total or 0)
+
+
+async def period_allowance(session: AsyncSession, org_id: uuid.UUID, st: PlanState) -> int:
+    """This period's credits: the plan's minutes plus credits bought in the period."""
+    return st.plan.minutes_per_month + await bought_credits(
+        session, org_id, st.period_start, st.period_end
+    )
+
+
 async def credits_left(
     session: AsyncSession, org_id: uuid.UUID, now: datetime | None = None
 ) -> Decimal:
     st = await plan_state(session, org_id, now)
     used = await minutes_used(session, org_id, st.period_start, st.period_end)
-    return Decimal(st.plan.minutes_per_month) - used
+    return Decimal(await period_allowance(session, org_id, st)) - used
 
 
 async def charge_credits(
@@ -186,7 +208,7 @@ async def dial_block_reason(
     if st.subscription is not None and st.subscription.status in INACTIVE:
         return "subscription_inactive"
     used = await minutes_used(session, org_id, st.period_start, st.period_end)
-    if used >= st.plan.minutes_per_month:
+    if used >= await period_allowance(session, org_id, st):
         return "minutes_exhausted"
     return None
 
@@ -194,7 +216,8 @@ async def dial_block_reason(
 BLOCK_MESSAGES = {
     "subscription_inactive": "The subscription is cancelled. Choose a plan in Billing & usage.",
     "minutes_exhausted": (
-        "This month's call minutes are used up. Calls start again next period or on a bigger plan."
+        "This month's credits are used up. Buy more credits in Billing, or calls start again "
+        "next period."
     ),
 }
 

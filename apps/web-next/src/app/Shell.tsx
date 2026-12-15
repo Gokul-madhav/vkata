@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { Assistant } from "./Assistant";
 import {
   ArrowUpRight,
   BookOpen,
@@ -563,6 +564,7 @@ function ShellFrame() {
       </div>
 
       <SetupGuide />
+      <Assistant />
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} commands={commands} />
     </div>
   );

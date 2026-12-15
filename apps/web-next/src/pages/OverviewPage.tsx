@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { NextStep } from "./home/NextStep";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router";
@@ -77,6 +78,7 @@ export function OverviewPage() {
           }}
         />
       )}
+      {canBuild && !first && agents.data && <NextStep />}
       {canBuild && <AgentBuilderHero first={first} />}
       <PageHeader title={t("overview.title")} subtitle={t("overview.subtitle")} />
       {q.isPending ? (

@@ -47,6 +47,7 @@ export const routes = [
               ]),
         ],
       },
+      { path: "welcome", element: page(() => import("../pages/landing/LandingPage"), "LandingPage") },
       { path: "reset-password", element: page(() => import("../pages/auth/AuthPages"), "ResetPasswordPage") },
       { path: "verify-email", element: page(() => import("../pages/auth/AuthPages"), "VerifyEmailPage") },
       { path: "invite", element: page(() => import("../pages/auth/AuthPages"), "AcceptInvitePage") },

@@ -142,7 +142,14 @@ describe("web-next shell", () => {
 
   it("sends signed-out users to the sign-in page", async () => {
     mockApi({}, { signedOut: true });
-    renderApp("/");
+    renderApp("/calls");
     expect(await screen.findByRole("heading", { name: "Sign in to Vakta" })).toBeInTheDocument();
+  });
+
+  it("shows first-time visitors the landing page", async () => {
+    mockApi({}, { signedOut: true });
+    renderApp("/");
+    expect(await screen.findByRole("heading", { level: 1, name: /Every lead called back/ })).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: /Build my agent free/ })[0]).toHaveAttribute("href", "/register");
   });
 });

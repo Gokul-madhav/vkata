@@ -16,7 +16,9 @@ Nothing here dials: no call can skip the gate.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import logging
 import re
 import secrets
 import uuid
@@ -30,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import OrgContext
 from app.common.phones import InvalidPhone, normalize_in
+from app.common.storage import ObjectStorage
 from app.core.errors import AppError
 from app.core.settings import ApiSettings
 from app.database.tenant import set_tenant
@@ -48,10 +51,13 @@ from app.modules.compliance.gate import MESSAGES
 from app.modules.compliance.models import PhoneNumber
 from app.modules.contacts.models import ConsentRecord, Contact
 from app.modules.contacts.service import consent_expiry, existing_by_phone, suppressed_phones
+from app.modules.instant import media
 from app.modules.instant import page as pages
 from app.modules.instant.models import InstantLead, InstantRoute, InstantSetup
-from app.modules.instant.schemas import LeadOut, Reason, SetupOut, SetupUpdate
+from app.modules.instant.schemas import LeadOut, MediaOut, Reason, SetupOut, SetupUpdate
 from app.modules.organizations.models import Organization
+
+log = logging.getLogger(__name__)
 
 DEFAULT_CONSENT = (
     "I agree that {business} may call me on this number about my enquiry. The call may be "
@@ -63,6 +69,8 @@ PHONE_KEYS = ("phone", "mobile", "phone_number", "number", "contact", "whatsapp"
 NAME_KEYS = ("name", "full_name", "fullname", "first_name")
 TRUE = {"1", "true", "yes", "on", "y", "agree", "agreed"}
 SKIP_KEYS = {"consent", "consent_text", "website"}  # website = the form's bot trap
+
+log = logging.getLogger(__name__)
 
 
 # ---------- set-up ----------
@@ -204,6 +212,8 @@ async def setup_out(
         page=setup.page,
         page_built_at=setup.page_built_at,
         page_credits=settings.instant_page_credits,
+        media=MediaOut(**media.current(setup.media)),
+        page_path=f"/p/{setup.slug}",
         page_url=f"{base}/p/{setup.slug}",
         intake_url=f"{base}/api/v1/leads/{setup.intake_key}",
         intake_key=setup.intake_key,
@@ -431,6 +441,105 @@ async def edit_page(
 
 
 # ---------- leads ----------
+
+
+# ---------- logo and photos ----------
+
+
+async def add_media(
+    session: AsyncSession,
+    ctx: OrgContext,
+    setup: InstantSetup,
+    *,
+    storage: ObjectStorage,
+    data: bytes,
+    kind: str,
+    request: Request | None,
+) -> None:
+    """Clean and store one picture. A new logo replaces the old one; up to MAX_PHOTOS photos."""
+    await session.refresh(setup, with_for_update=True)  # two uploads at once: one at a time
+    m = media.current(setup.media)
+    if kind == "photo" and len(m["photos"]) >= media.MAX_PHOTOS:
+        raise AppError(
+            "too_many_photos",
+            f"A page can have up to {media.MAX_PHOTOS} photos. Remove one first.",
+            422,
+        )
+    clean = await asyncio.to_thread(media.process, data, kind)
+    image_id = uuid.uuid4().hex
+    await asyncio.to_thread(
+        storage.put_bytes,
+        media.key(setup.organization_id, setup.agent_id, image_id),
+        clean,
+        "image/webp",
+    )
+    old = m["logo"] if kind == "logo" else None
+    if kind == "logo":
+        m["logo"] = image_id
+    else:
+        m["photos"].append(image_id)
+    setup.media, setup.updated_at = m, datetime.now(UTC)
+    record(
+        session,
+        action=actions.INSTANT_MEDIA_ADDED,
+        entity_type="instant_setup",
+        entity_id=setup.id,
+        organization_id=ctx.organization_id,
+        actor_user_id=ctx.user.id,
+        request=request,
+        after={"kind": kind, "image_id": image_id, "bytes": len(clean)},
+    )
+    if old:
+        await _drop_file(storage, setup, old)
+
+
+async def remove_media(
+    session: AsyncSession,
+    ctx: OrgContext,
+    setup: InstantSetup,
+    *,
+    storage: ObjectStorage,
+    image_id: str,
+    request: Request | None,
+) -> None:
+    await session.refresh(setup, with_for_update=True)
+    m = media.current(setup.media)
+    if image_id not in media.ids(m):
+        raise AppError("not_found", "That picture isn't on this page.", 404)
+    m["photos"] = [p for p in m["photos"] if p != image_id]
+    if m["logo"] == image_id:
+        m["logo"] = None
+    setup.media, setup.updated_at = m, datetime.now(UTC)
+    record(
+        session,
+        action=actions.INSTANT_MEDIA_REMOVED,
+        entity_type="instant_setup",
+        entity_id=setup.id,
+        organization_id=ctx.organization_id,
+        actor_user_id=ctx.user.id,
+        request=request,
+        before={"image_id": image_id},
+    )
+    await _drop_file(storage, setup, image_id)
+
+
+async def make_cover(session: AsyncSession, setup: InstantSetup, image_id: str) -> None:
+    """The first photo is the big one at the top of the page."""
+    await session.refresh(setup, with_for_update=True)
+    m = media.current(setup.media)
+    if image_id not in m["photos"]:
+        raise AppError("not_found", "That photo isn't on this page.", 404)
+    m["photos"] = [image_id, *(p for p in m["photos"] if p != image_id)]
+    setup.media, setup.updated_at = m, datetime.now(UTC)
+
+
+async def _drop_file(storage: ObjectStorage, setup: InstantSetup, image_id: str) -> None:
+    try:
+        await asyncio.to_thread(
+            storage.delete, media.key(setup.organization_id, setup.agent_id, image_id)
+        )
+    except Exception:  # a leftover file is harmless: it is no longer listed, so never served
+        log.warning("instant media delete failed", exc_info=True)
 
 
 async def resolve(session: AsyncSession, key: str, kind: str) -> InstantSetup | None:

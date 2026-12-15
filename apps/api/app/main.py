@@ -25,6 +25,7 @@ from app.core.settings import ApiSettings, get_settings
 from app.database.session import create_engine, create_sessionmaker
 from app.middleware.request_id import RequestIdMiddleware
 from app.modules.agent_builder.llm import AnthropicBuilder
+from app.modules.assistant.llm import AnthropicAssistant
 from app.modules.campaigns import live
 from app.modules.inbound.router import connect as inbound_connect
 from app.modules.instant.router import public as instant_public
@@ -95,6 +96,7 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
     app.state.embedder = create_embedder(settings, EMBEDDING_DIM)
     app.state.chat_model = create_chat_model(settings)
     app.state.agent_builder = AnthropicBuilder(settings)
+    app.state.assistant = AnthropicAssistant(settings)
     app.state.task_queue = create_task_queue(settings)
     app.state.file_scanner = NoScanner()
 

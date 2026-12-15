@@ -11,18 +11,28 @@ organization's RLS context. They are rate limited per IP and per agent.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from typing import Annotated, Any
 from urllib.parse import parse_qsl
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, File, Form, Query, Request, UploadFile
 from fastapi.responses import HTMLResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import Manager, OrgContext, RedisDep, SessionDep, SettingsDep, Viewer
+from app.api.deps import (
+    Manager,
+    OrgContext,
+    RedisDep,
+    SessionDep,
+    SettingsDep,
+    StorageDep,
+    Viewer,
+)
 from app.common import rate_limit
 from app.common.rate_limit import Limit
+from app.common.storage import StorageError
 from app.core.errors import AppError
 from app.core.settings import ApiSettings
 from app.modules.agent_builder.llm import BuilderModel
@@ -30,8 +40,8 @@ from app.modules.agents.models import Agent
 from app.modules.agents.service import get_agent
 from app.modules.audit import actions
 from app.modules.audit.service import record
+from app.modules.instant import media, service
 from app.modules.instant import page as pages
-from app.modules.instant import service
 from app.modules.instant.models import InstantSetup
 from app.modules.instant.schemas import (
     BuildPageIn,
@@ -105,6 +115,64 @@ async def set_live(
     await service.set_live(
         session, ctx, setup, agent, live=body.live, settings=settings, request=request
     )
+    await session.commit()
+    return await service.setup_out(session, setup, agent, settings, request)
+
+
+@router.post("/agents/{agent_id}/instant/media", response_model=SetupOut)
+async def add_media(
+    agent_id: uuid.UUID,
+    ctx: Manager,
+    session: SessionDep,
+    settings: SettingsDep,
+    storage: StorageDep,
+    redis: RedisDep,
+    request: Request,
+    file: Annotated[UploadFile, File(description="JPG, PNG or WebP, up to 8 MB")],
+    kind: Annotated[str, Form(pattern="^(logo|photo)$")] = "photo",
+) -> SetupOut:
+    """Add the logo (replaces the old one) or a photo for the lead page. Free."""
+    await rate_limit.hit(
+        redis, Limit.parse("agent_builder_user", settings.rate_agent_builder_user), str(ctx.user.id)
+    )
+    agent, setup = await _load(session, ctx, agent_id)
+    data = await file.read(media.MAX_UPLOAD_BYTES + 1)
+    await service.add_media(
+        session, ctx, setup, storage=storage, data=data, kind=kind, request=request
+    )
+    await session.commit()
+    return await service.setup_out(session, setup, agent, settings, request)
+
+
+@router.delete("/agents/{agent_id}/instant/media/{image_id}", response_model=SetupOut)
+async def remove_media(
+    agent_id: uuid.UUID,
+    image_id: str,
+    ctx: Manager,
+    session: SessionDep,
+    settings: SettingsDep,
+    storage: StorageDep,
+    request: Request,
+) -> SetupOut:
+    agent, setup = await _load(session, ctx, agent_id)
+    await service.remove_media(
+        session, ctx, setup, storage=storage, image_id=image_id[:40], request=request
+    )
+    await session.commit()
+    return await service.setup_out(session, setup, agent, settings, request)
+
+
+@router.post("/agents/{agent_id}/instant/media/{image_id}/cover", response_model=SetupOut)
+async def make_cover(
+    agent_id: uuid.UUID,
+    image_id: str,
+    ctx: Manager,
+    session: SessionDep,
+    settings: SettingsDep,
+    request: Request,
+) -> SetupOut:
+    agent, setup = await _load(session, ctx, agent_id)
+    await service.make_cover(session, setup, image_id[:40])
     await session.commit()
     return await service.setup_out(session, setup, agent, settings, request)
 
@@ -332,6 +400,32 @@ async def show_page(slug: str, session: SessionDep) -> Response:
     return _html(_render(setup))
 
 
+@public.get("/p/{slug}/img/{image_id}")
+async def page_image(
+    slug: str, image_id: str, session: SessionDep, storage: StorageDep
+) -> Response:
+    """A picture on a lead page: only while the page lists it."""
+    image_id = image_id.removesuffix(".webp")[:40]
+    setup = await service.resolve(session, slug[:48], "page")
+    if setup is None or image_id not in media.ids(setup.media):
+        return Response(status_code=404)
+    try:
+        data = await asyncio.to_thread(
+            storage.get_bytes, media.key(setup.organization_id, setup.agent_id, image_id)
+        )
+    except StorageError:
+        return Response(status_code=404)
+    return Response(
+        data,
+        media_type="image/webp",
+        headers={
+            "Cache-Control": "public, max-age=86400, immutable",  # ids never change content
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'",
+        },
+    )
+
+
 def _render(setup: InstantSetup, error: str = "", values: dict[str, str] | None = None) -> str:
     page = setup.page if setup.source_mode == "page" else None
     return pages.render_page(
@@ -341,6 +435,8 @@ def _render(setup: InstantSetup, error: str = "", values: dict[str, str] | None 
         error=error,
         values=values,
         action=f"/p/{setup.slug}/lead",
+        media=media.current(setup.media) if page else None,
+        img_base=f"/p/{setup.slug}/img/",
     )
 
 

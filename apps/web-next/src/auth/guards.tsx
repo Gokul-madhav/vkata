@@ -22,6 +22,8 @@ export function RequireAuth() {
   const location = useLocation();
   if (status === "loading") return <FullPageLoading />;
   if (status === "anonymous") {
+    // A first-time visitor at the bare address sees the landing page, not a login form.
+    if (location.pathname === "/" && !location.search) return <Navigate to="/welcome" replace />;
     return (
       <Navigate
         to={withNext("/login", location.pathname + location.search)}

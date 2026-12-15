@@ -52,6 +52,11 @@ export interface LeadPage {
   brief?: PageBrief | null;
 }
 
+export interface PageMedia {
+  logo: string | null;
+  photos: string[];
+}
+
 export interface InstantSetup {
   agent_id: string;
   live: boolean;
@@ -71,6 +76,9 @@ export interface InstantSetup {
   page: LeadPage | null;
   page_built_at: string | null;
   page_credits: number;
+  media: PageMedia;
+  /** Pictures are at `${API_BASE_URL}${page_path}/img/${id}`. */
+  page_path: string;
   page_url: string;
   intake_url: string;
   intake_key: string;
@@ -122,6 +130,16 @@ export const buildLeadPage = (agentId: string, brief?: PageBrief, notes = "") =>
   apiRequest<InstantSetup>("POST", `${base(agentId)}/page/build`, { body: { notes, brief } });
 export const editLeadPage = (agentId: string, request: string) =>
   apiRequest<InstantSetup>("POST", `${base(agentId)}/page/edit`, { body: { request } });
+export const uploadPageMedia = (agentId: string, file: File, kind: "logo" | "photo") => {
+  const body = new FormData();
+  body.append("file", file);
+  body.append("kind", kind);
+  return apiRequest<InstantSetup>("POST", `${base(agentId)}/media`, { body });
+};
+export const removePageMedia = (agentId: string, imageId: string) =>
+  apiRequest<InstantSetup>("DELETE", `${base(agentId)}/media/${imageId}`);
+export const coverPageMedia = (agentId: string, imageId: string) =>
+  apiRequest<InstantSetup>("POST", `${base(agentId)}/media/${imageId}/cover`);
 export const rotateIntakeKey = (agentId: string) => apiRequest<InstantSetup>("POST", `${base(agentId)}/key`);
 export const sendTestLead = (agentId: string, body: { name: string; phone: string; consent: boolean }) =>
   apiRequest<Lead>("POST", `${base(agentId)}/test-lead`, { body });

@@ -32,6 +32,7 @@ from app.database.models import Organization, OrganizationMember, User
 from app.database.session import create_engine
 from app.main import create_app
 from app.modules.agent_builder.llm import FakeBuilder
+from app.modules.assistant.llm import FakeAssistant
 from app.modules.billing.service import create_subscription
 from app.modules.knowledge.models import EMBEDDING_DIM
 from app.modules.members.roles import Role
@@ -186,6 +187,11 @@ def builder() -> FakeBuilder:
 
 
 @pytest.fixture
+def assistant() -> FakeAssistant:
+    return FakeAssistant()
+
+
+@pytest.fixture
 def tasks() -> RecordingTaskQueue:
     return RecordingTaskQueue()
 
@@ -199,6 +205,7 @@ def app(
     embedder: FakeEmbeddings,
     chat: FakeChat,
     builder: FakeBuilder,
+    assistant: FakeAssistant,
     tasks: RecordingTaskQueue,
 ) -> FastAPI:
     application = create_app(settings)
@@ -207,6 +214,7 @@ def app(
     application.state.embedder = embedder
     application.state.chat_model = chat
     application.state.agent_builder = builder
+    application.state.assistant = assistant
     application.state.task_queue = tasks
     return application
 

@@ -108,7 +108,7 @@ async def get_billing(ctx: Viewer, session: SessionDep, settings: SettingsDep) -
         self_serve=provider.self_serve,
         period_start=st.period_start,
         period_end=st.period_end,
-        minutes=Meter(used=float(used), limit=st.plan.minutes_per_month),
+        minutes=Meter(used=float(used), limit=await service.period_allowance(session, org, st)),
         concurrent_calls=Meter(
             used=await service.live_calls(session, org), limit=st.plan.max_concurrent_calls
         ),

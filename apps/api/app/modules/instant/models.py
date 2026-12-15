@@ -73,6 +73,9 @@ class InstantSetup(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
     intake_key: Mapped[str] = mapped_column(String(48), nullable=False)
     page: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     page_built_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The owner's logo and photos for the page: {"logo": id | None, "photos": [id, ...]}.
+    # Files live in object storage under media.key(setup, id).
+    media: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     business_name: Mapped[str] = mapped_column(String(80), nullable=False, default="")
     consent_text: Mapped[str] = mapped_column(String(400), nullable=False, default="")
 

@@ -8,6 +8,7 @@ import {
   KeyRound,
   Link2,
   Loader2,
+  ImageIcon,
   Palette,
   PhoneOutgoing,
   RefreshCw,
@@ -61,6 +62,8 @@ import {
 import { dateTime } from "../../lib/format";
 import { Section, TabIntro, Tip } from "./layout";
 import { BriefWizard, LookAndForm } from "./PageBrief";
+import { MediaPicker } from "./PageMedia";
+import { ShareKit } from "./ShareKit";
 
 const DAYS = [0, 1, 2, 3, 4, 5, 6] as const;
 const STATUS_TONE: Record<LeadStatus, Tone> = {
@@ -178,13 +181,15 @@ function PagePart({ setup, agentId, canEdit }: { setup: InstantSetup; agentId: s
   // A new URL whenever the content changes, so the preview reloads after an edit.
   // Shown from the api directly: the public (tunnel) address may put a warning page first.
   const slug = setup.page_url.slice(setup.page_url.lastIndexOf("/p/") + 3);
-  const preview = `${API_BASE_URL}/p/${slug}?v=${hash(JSON.stringify(setup.page))}`;
+  const preview = `${API_BASE_URL}/p/${slug}?v=${hash(JSON.stringify([setup.page, setup.media]))}`;
 
   if (!setup.page || rebuilding) {
     return (
       <div className="flex flex-col gap-4">
         <BriefWizard
           start={setup.page?.brief ?? { business_name: setup.business_name }}
+          setup={setup}
+          agentId={agentId}
           credits={setup.page_credits}
           busy={build.isPending}
           disabled={!canEdit}
@@ -233,7 +238,7 @@ function PagePart({ setup, agentId, canEdit }: { setup: InstantSetup; agentId: s
       </div>
       <div className="flex flex-col gap-4">
         <CopyField label={t("instant.page.link")} value={setup.page_url} />
-        <Tip>{t("instant.page.share")}</Tip>
+        <ShareKit url={setup.page_url} business={setup.page.business_name} />
         <div className="rounded-2xl border border-line p-4">
           <p className="flex items-center gap-2 font-semibold">
             <Wand2 className="size-4 text-accent" aria-hidden />
@@ -262,6 +267,14 @@ function PagePart({ setup, agentId, canEdit }: { setup: InstantSetup; agentId: s
             </Button>
           </div>
           <Notice tone="bad" className="mt-3" lines={edit.isError ? errorLines(edit.error) : []} />
+        </div>
+        <div className="rounded-2xl border border-line p-4">
+          <p className="flex items-center gap-2 font-semibold">
+            <ImageIcon className="size-4 text-accent" aria-hidden />
+            {t("pagemedia.title")}
+          </p>
+          <p className="mt-1 mb-3 text-[13px] text-muted">{t("pagemedia.cardHint")}</p>
+          <MediaPicker setup={setup} agentId={agentId} disabled={!canEdit} />
         </div>
         <div className="rounded-2xl border border-line p-4">
           <p className="flex items-center gap-2 font-semibold">

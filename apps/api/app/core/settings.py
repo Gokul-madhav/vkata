@@ -200,6 +200,15 @@ class ApiSettings(BaseServiceSettings):
     agent_builder_fallbacks: bool = True
     agent_builder_timeout_s: float = 150.0
     rate_agent_builder_user: str = "40/600"
+    # Buying credits with Razorpay. Off until the key id and secret are set (test keys in dev).
+    razorpay_key_id: str = ""
+    razorpay_key_secret: SecretStr = SecretStr("")
+    razorpay_webhook_secret: SecretStr = SecretStr("")
+    # Credit packs: "code:credits:rupees,..." (1 credit = 1 call minute).
+    credit_packs: str = "starter:100:499,growth:500:2299,scale:1000:3999"
+    # In-app assistant (chat bubble): effort for its model turns, and its own rate limit.
+    assistant_effort: str = "low"
+    rate_assistant_user: str = "60/600"
     # Instant leads (modules/instant): public lead form / intake URL, per visitor IP and per
     # agent; and what building a lead web page costs (1 credit = 1 minute of calls).
     rate_instant_ip: str = "20/600"

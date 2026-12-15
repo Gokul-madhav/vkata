@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { RingMeButton } from "./RingMe";
 import {
   AudioLines,
   BookOpen,
@@ -371,6 +372,7 @@ function Editor({
             <Button variant="secondary" data-tour="agent-assistant" icon={<Sparkles className="size-4" aria-hidden />} onClick={onAssistant}>
               {t("builder.assistant.open")}
             </Button>
+            <RingMeButton agentId={agent.id} published={agent.status === "published"} />
             <ButtonLink
               to={`/agents/${agent.id}/test`}
               variant="secondary"

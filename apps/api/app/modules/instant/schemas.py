@@ -19,6 +19,11 @@ class Reason(BaseModel):
     message: str
 
 
+class MediaOut(BaseModel):
+    logo: str | None = None
+    photos: list[str] = []
+
+
 class SetupOut(BaseModel):
     agent_id: uuid.UUID
     live: bool
@@ -38,6 +43,9 @@ class SetupOut(BaseModel):
     page: dict[str, Any] | None
     page_built_at: datetime | None
     page_credits: int
+    media: MediaOut
+    # Pictures are served at {page_path}/img/{id} (a path on the api).
+    page_path: str
     # Public addresses (built from PUBLIC_API_URL, else the request's own host).
     page_url: str
     intake_url: str

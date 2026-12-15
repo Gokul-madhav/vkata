@@ -583,3 +583,115 @@ def test_old_pages_still_render() -> None:
     old = {k: v for k, v in PAGE.items() if k not in ("style", "form_fields", "steps")}
     out = render_page(old, business="X", consent_text="ok")
     assert "Share your number" in out and "--bg:#f6f7fb" in out  # default steps, fresh look
+
+
+# ---------- logo and photos ----------
+
+
+def _picture(w: int = 800, h: int = 600, fmt: str = "JPEG", exif: bool = False) -> bytes:
+    import io  # noqa: PLC0415
+
+    from PIL import Image  # noqa: PLC0415
+
+    img = Image.new("RGB", (w, h), (200, 120, 40))
+    out = io.BytesIO()
+    if exif:
+        ex = Image.Exif()
+        ex[0x010F], ex[0x0110] = "PhoneMaker", "Model X"  # camera details
+        img.save(out, fmt, exif=ex)
+    else:
+        img.save(out, fmt)
+    return out.getvalue()
+
+
+async def _upload(
+    client: httpx.AsyncClient, org: Org, data: bytes, kind: str = "photo", name: str = "a.jpg"
+) -> httpx.Response:
+    return await client.post(
+        f"{API}/agents/{org.agent_id}/instant/media",
+        files={"file": (name, data, "image/jpeg")},
+        data={"kind": kind},
+        headers=org.h,
+    )
+
+
+async def test_logo_and_photos_on_the_page(client: httpx.AsyncClient, factory: Factory) -> None:
+    org, setup = await live_org(client, factory, source_mode="page")
+    await client.put(
+        f"{API}/agents/{org.agent_id}/instant", json={"page": dict(PAGE)}, headers=org.h
+    )
+    slug = setup["page_url"].rsplit("/", 1)[1]
+
+    r = await _upload(client, org, _picture(300, 300, "PNG"), kind="logo", name="logo.png")
+    assert r.status_code == 200, r.text
+    logo = r.json()["media"]["logo"]
+    r = await _upload(client, org, _picture(4000, 3000, exif=True))
+    assert r.status_code == 200, r.text
+    first = r.json()["media"]["photos"][0]
+    r = await _upload(client, org, _picture())
+    second = r.json()["media"]["photos"][1]
+    assert r.json()["page_path"] == f"/p/{slug}"
+
+    # Served cleaned: WebP, shrunk to web size, no EXIF (GPS) left.
+    import io  # noqa: PLC0415
+
+    from PIL import Image  # noqa: PLC0415
+
+    r = await client.get(f"/p/{slug}/img/{first}")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/webp"
+    with Image.open(io.BytesIO(r.content)) as img:
+        assert img.format == "WEBP" and max(img.size) == 1600
+        assert not img.getexif()
+
+    # The page uses them: logo in the bar, first photo as the big top picture.
+    page_html = (await client.get(f"/p/{slug}")).text
+    assert f"/p/{slug}/img/{logo}" in page_html and f"/p/{slug}/img/{first}" in page_html
+    assert 'class="hero photo"' in page_html
+
+    # Make the second photo the cover.
+    r = await client.post(
+        f"{API}/agents/{org.agent_id}/instant/media/{second}/cover", headers=org.h
+    )
+    assert r.json()["media"]["photos"] == [second, first]
+
+    # Removed: no longer served.
+    r = await client.delete(f"{API}/agents/{org.agent_id}/instant/media/{first}", headers=org.h)
+    assert r.status_code == 200 and r.json()["media"]["photos"] == [second]
+    assert (await client.get(f"/p/{slug}/img/{first}")).status_code == 404
+    # A new logo replaces the old one.
+    r = await _upload(client, org, _picture(200, 200, "PNG"), kind="logo", name="l2.png")
+    assert r.json()["media"]["logo"] != logo
+    assert (await client.get(f"/p/{slug}/img/{logo}")).status_code == 404
+
+    # Another org can't add, remove or see them.
+    other = await ready_org(client, factory)
+    r = await client.post(
+        f"{API}/agents/{org.agent_id}/instant/media",
+        files={"file": ("a.jpg", _picture(), "image/jpeg")},
+        headers=other.h,
+    )
+    assert r.status_code == 404
+    r = await client.delete(f"{API}/agents/{org.agent_id}/instant/media/{second}", headers=other.h)
+    assert r.status_code == 404
+
+
+async def test_bad_pictures_are_refused(client: httpx.AsyncClient, factory: Factory) -> None:
+    org, setup = await live_org(client, factory, source_mode="page")
+    slug = setup["page_url"].rsplit("/", 1)[1]
+    r = await _upload(client, org, b"<svg onload=alert(1)></svg>", name="x.svg")
+    assert r.status_code == 415
+    r = await _upload(client, org, b"GIF89a" + b"\0" * 100, name="x.gif")
+    assert r.status_code == 415
+    r = await _upload(client, org, _picture(120, 90))
+    assert r.status_code == 422  # too small for a photo
+    r = await _upload(client, org, _picture(), kind="banner")
+    assert r.status_code == 422
+    r = await _upload(client, org, b"\xff\xd8" + b"\0" * (8 * 1024 * 1024 + 10))
+    assert r.status_code == 413
+    for _ in range(6):
+        assert (await _upload(client, org, _picture(400, 300))).status_code == 200
+    r = await _upload(client, org, _picture(400, 300))
+    assert r.status_code == 422 and "up to 6" in r.text
+    # Unknown or made-up ids are never served.
+    assert (await client.get(f"/p/{slug}/img/{'a' * 32}")).status_code == 404
+    assert (await client.get(f"/p/{slug}/img/..%2F..%2Fsecret")).status_code == 404

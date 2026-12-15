@@ -86,3 +86,40 @@ class UsageDaily(UUIDPrimaryKeyMixin, TenantMixin, Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+class CreditPurchase(UUIDPrimaryKeyMixin, TenantMixin, Base):
+    """Credits bought with Razorpay. Paid credits add to the billing period they were paid in."""
+
+    __tablename__ = "credit_purchases"
+    __table_args__ = (
+        CheckConstraint("status IN ('created','paid','failed')", name="status"),
+        CheckConstraint("credits > 0 AND amount_paise > 0", name="positive"),
+        Index("ix_credit_purchases_org_paid", "organization_id", "paid_at"),
+    )
+
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    pack: Mapped[str] = mapped_column(String(20), nullable=False)
+    credits: Mapped[int] = mapped_column(Integer, nullable=False)
+    amount_paise: Mapped[int] = mapped_column(Integer, nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False, server_default="INR")
+    provider_order_id: Mapped[str] = mapped_column(String(40), nullable=False, unique=True)
+    provider_payment_id: Mapped[str | None] = mapped_column(String(40))
+    status: Mapped[str] = mapped_column(String(10), nullable=False, server_default="created")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class PaymentRoute(Base):
+    """Global, ids only: provider order id -> organization and purchase (webhooks have no
+    tenant until they are matched)."""
+
+    __tablename__ = "payment_routes"
+
+    provider_order_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    organization_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    purchase_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("credit_purchases.id", ondelete="CASCADE"), nullable=False
+    )

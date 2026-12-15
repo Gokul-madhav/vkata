@@ -1,0 +1,238 @@
+"""Buying credits with Razorpay.
+
+GET  /billing/credits/packs    the packs, and whether payments are switched on (public key id)
+POST /billing/credits/order    an order for a pack (admins and owners)
+POST /billing/credits/verify   the browser's checkout result: signature checked, credits added
+POST /billing/razorpay/webhook Razorpay's `order.paid` / `payment.captured` (signature checked)
+
+Marking paid is idempotent (one purchase per Razorpay order), so the browser and the webhook
+can both arrive.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import uuid
+from datetime import UTC, datetime
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Request
+from fastapi.responses import Response
+from pydantic import BaseModel, StringConstraints
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import Admin, SessionDep, SettingsDep, Viewer
+from app.core.errors import AppError
+from app.database.tenant import set_tenant
+from app.modules.audit import actions
+from app.modules.audit.service import record
+from app.modules.billing import razorpay
+from app.modules.billing.models import CreditPurchase, PaymentRoute
+
+log = logging.getLogger(__name__)
+router = APIRouter(prefix="/billing", tags=["billing"])
+
+Id = Annotated[str, StringConstraints(max_length=40, pattern=r"^[A-Za-z0-9_]+$")]
+
+
+class PackOut(BaseModel):
+    code: str
+    credits: int
+    rupees: int
+
+
+class PacksOut(BaseModel):
+    enabled: bool
+    key_id: str
+    packs: list[PackOut]
+
+
+class OrderIn(BaseModel):
+    pack: Annotated[str, StringConstraints(max_length=20)]
+
+
+class OrderOut(BaseModel):
+    order_id: str
+    key_id: str
+    amount_paise: int
+    currency: str
+    credits: int
+    name: str
+
+
+class VerifyIn(BaseModel):
+    razorpay_order_id: Id
+    razorpay_payment_id: Id
+    razorpay_signature: Annotated[str, StringConstraints(max_length=128)]
+
+
+class PurchaseOut(BaseModel):
+    status: str
+    credits: int
+
+
+@router.get("/credits/packs", response_model=PacksOut)
+async def credit_packs(ctx: Viewer, settings: SettingsDep) -> PacksOut:
+    on = razorpay.enabled(settings)
+    return PacksOut(
+        enabled=on,
+        key_id=settings.razorpay_key_id if on else "",
+        packs=[
+            PackOut(code=p.code, credits=p.credits, rupees=p.rupees)
+            for p in razorpay.packs(settings)
+        ],
+    )
+
+
+@router.post("/credits/order", response_model=OrderOut)
+async def create_order(
+    body: OrderIn, ctx: Admin, session: SessionDep, settings: SettingsDep
+) -> OrderOut:
+    if not razorpay.enabled(settings):
+        raise AppError("payments_off", "Payments aren't set up yet. Add the Razorpay keys.", 409)
+    pack = next((p for p in razorpay.packs(settings) if p.code == body.pack), None)
+    if pack is None:
+        raise AppError("unknown_pack", "That credit pack doesn't exist.", 422)
+    purchase_id = uuid.uuid4()
+    order_id = await razorpay.create_order(
+        settings,
+        pack,
+        receipt=f"cr_{purchase_id.hex[:30]}",
+        notes={"organization_id": str(ctx.organization_id), "purchase_id": str(purchase_id)},
+    )
+    session.add(
+        CreditPurchase(
+            id=purchase_id,
+            organization_id=ctx.organization_id,
+            user_id=ctx.user.id,
+            pack=pack.code,
+            credits=pack.credits,
+            amount_paise=pack.paise,
+            currency="INR",
+            provider_order_id=order_id,
+            status="created",
+        )
+    )
+    await session.flush()
+    session.add(
+        PaymentRoute(
+            provider_order_id=order_id, organization_id=ctx.organization_id, purchase_id=purchase_id
+        )
+    )
+    await session.commit()
+    return OrderOut(
+        order_id=order_id,
+        key_id=settings.razorpay_key_id,
+        amount_paise=pack.paise,
+        currency="INR",
+        credits=pack.credits,
+        name=f"{pack.credits} Vakta credits",
+    )
+
+
+async def _mark_paid(
+    session: AsyncSession,
+    purchase: CreditPurchase,
+    payment_id: str,
+    *,
+    actor: uuid.UUID | None,
+    request: Request | None,
+) -> None:
+    if purchase.status == "paid":
+        return  # already counted (browser and webhook can both arrive)
+    purchase.status, purchase.provider_payment_id = "paid", payment_id
+    purchase.paid_at = datetime.now(UTC)
+    record(
+        session,
+        action=actions.BILLING_CREDITS_BOUGHT,
+        entity_type="credit_purchase",
+        entity_id=purchase.id,
+        organization_id=purchase.organization_id,
+        actor_user_id=actor,
+        request=request,
+        after={"credits": purchase.credits, "amount_paise": purchase.amount_paise},
+    )
+
+
+@router.post("/credits/verify", response_model=PurchaseOut)
+async def verify(
+    body: VerifyIn, ctx: Admin, session: SessionDep, settings: SettingsDep, request: Request
+) -> PurchaseOut:
+    purchase = (
+        await session.execute(
+            select(CreditPurchase)
+            .where(
+                CreditPurchase.organization_id == ctx.organization_id,
+                CreditPurchase.provider_order_id == body.razorpay_order_id,
+            )
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if purchase is None:
+        raise AppError("not_found", "No such payment.", 404)
+    # Signed with our stored order id, never one the browser made up.
+    if not razorpay.verify_payment(
+        settings, purchase.provider_order_id, body.razorpay_payment_id, body.razorpay_signature
+    ):
+        raise AppError("bad_signature", "The payment couldn't be verified.", 400)
+    await _mark_paid(
+        session, purchase, body.razorpay_payment_id, actor=ctx.user.id, request=request
+    )
+    await session.commit()
+    return PurchaseOut(status=purchase.status, credits=purchase.credits)
+
+
+def _paid_event(event: dict[str, Any]) -> tuple[str, str, int] | None:
+    """(order id, payment id, amount in paise) from order.paid / payment.captured."""
+    name = event.get("event")
+    payload = event.get("payload") or {}
+    payment = ((payload.get("payment") or {}).get("entity")) or {}
+    if name == "order.paid":
+        order = ((payload.get("order") or {}).get("entity")) or {}
+        return (
+            str(order.get("id") or ""),
+            str(payment.get("id") or ""),
+            int(order.get("amount_paid") or order.get("amount") or 0),
+        )
+    if name == "payment.captured":
+        return (
+            str(payment.get("order_id") or ""),
+            str(payment.get("id") or ""),
+            int(payment.get("amount") or 0),
+        )
+    return None
+
+
+@router.post("/razorpay/webhook", include_in_schema=False)
+async def webhook(  # noqa: PLR0911  (each early answer is a different case)
+    request: Request, session: SessionDep, settings: SettingsDep
+) -> Response:
+    """No login: trusted only through the webhook signature."""
+    body = await request.body()
+    if len(body) > 200_000:
+        return Response(status_code=413)
+    if not razorpay.verify_webhook(settings, body, request.headers.get("x-razorpay-signature", "")):
+        return Response(status_code=400)
+    try:
+        event = json.loads(body)
+    except ValueError:
+        return Response(status_code=400)
+    paid = _paid_event(event) if isinstance(event, dict) else None
+    if paid is None or not paid[0]:
+        return Response(status_code=200)  # other events: acknowledged, nothing to do
+    order_id, payment_id, amount = paid
+    route = await session.get(PaymentRoute, order_id[:40])
+    if route is None:
+        return Response(status_code=200)  # not ours
+    await set_tenant(session, org_id=route.organization_id)
+    purchase = await session.get(CreditPurchase, route.purchase_id, with_for_update=True)
+    if purchase is None:
+        return Response(status_code=200)
+    if amount and amount != purchase.amount_paise:
+        log.warning("razorpay amount mismatch for %s", order_id)
+        return Response(status_code=200)
+    await _mark_paid(session, purchase, payment_id[:40], actor=None, request=None)
+    await session.commit()
+    return Response(status_code=200)

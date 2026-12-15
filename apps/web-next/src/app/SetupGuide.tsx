@@ -1,17 +1,12 @@
-import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Check, ChevronDown, Minus } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router";
 
-import { listAgents } from "../api/agents";
 import { atLeast } from "../api/auth";
-import { listCalls } from "../api/calls";
-import { listCampaigns } from "../api/campaigns";
-import { listNumbers } from "../api/compliance";
-import { listContacts } from "../api/contacts";
 import { useAuth } from "../auth/AuthProvider";
 import { cn } from "../components/kit";
+import { useSetupItems, type SetupItem } from "./setupItems";
 
 const STATE_KEY = "vakta-setup-guide";
 type View = "bar" | "open" | "small" | "hidden";
@@ -23,33 +18,6 @@ function readView(): View {
   } catch {
     return "bar";
   }
-}
-
-interface Item {
-  key: string;
-  done: boolean;
-  to: string;
-}
-
-/** Six first steps, each ticked from real records. */
-function useSetupItems(enabled: boolean): Item[] | null {
-  const opts = { enabled, staleTime: 60_000 };
-  const agents = useQuery({ queryKey: ["agents"], queryFn: listAgents, ...opts });
-  const calls = useQuery({ queryKey: ["setup", "calls"], queryFn: () => listCalls({ page_size: 1 }), ...opts });
-  const numbers = useQuery({ queryKey: ["phone-numbers"], queryFn: listNumbers, ...opts });
-  const contacts = useQuery({ queryKey: ["setup", "contacts"], queryFn: () => listContacts(), ...opts });
-  const campaigns = useQuery({ queryKey: ["campaigns", "all"], queryFn: listCampaigns, ...opts });
-  if (!agents.data) return null;
-  const firstAgent = agents.data.items[0];
-  const agentTo = firstAgent ? `/agents/${firstAgent.id}` : "/?build=1";
-  return [
-    { key: "agent", done: agents.data.items.length > 0, to: "/?build=1" },
-    { key: "test", done: (calls.data?.total ?? 0) > 0, to: firstAgent ? `${agentTo}/test` : "/?build=1" },
-    { key: "publish", done: agents.data.items.some((a) => a.status === "published"), to: agentTo },
-    { key: "number", done: (numbers.data ?? []).some((n) => n.status === "active"), to: "/settings/compliance" },
-    { key: "contacts", done: (contacts.data?.items.length ?? 0) > 0, to: "/contacts/import" },
-    { key: "campaign", done: (campaigns.data?.items ?? []).some((c) => c.status !== "draft"), to: "/campaigns/new" },
-  ];
 }
 
 function Ring({ done, total, size = 44 }: { done: number; total: number; size?: number }) {
@@ -100,7 +68,7 @@ export function SetupGuide() {
   const doneCount = items.filter((i) => i.done).length;
   if (doneCount === items.length) return null;
   const nextIndex = items.findIndex((i) => !i.done);
-  const next = items[nextIndex] as Item;
+  const next = items[nextIndex] as SetupItem;
   // The builder questions take the whole page: keep the guide small there.
   const compact = view === "small" || pathname.startsWith("/agents/build");
 
@@ -111,7 +79,7 @@ export function SetupGuide() {
         onClick={() => setView("open")}
         aria-label={t("setup.openGuide", { done: doneCount, total: items.length })}
         title={t("setup.title")}
-        className="fixed right-5 bottom-5 z-40 grid size-14 place-items-center rounded-full bg-hero-1 shadow-pop ring-1 ring-white/10 transition-transform hover:scale-105"
+        className="fixed right-[88px] bottom-5 z-40 grid size-14 place-items-center rounded-full bg-hero-1 shadow-pop ring-1 ring-white/10 transition-transform hover:scale-105"
       >
         <Ring done={doneCount} total={items.length} />
       </button>
@@ -122,7 +90,7 @@ export function SetupGuide() {
     return (
       <section
         aria-label={t("setup.title")}
-        className="vk-rise fixed right-5 bottom-5 z-40 w-[min(360px,calc(100vw-40px))] overflow-hidden rounded-[20px] border border-line bg-surface shadow-pop"
+        className="vk-rise fixed right-[88px] bottom-5 z-40 w-[min(360px,calc(100vw-108px))] overflow-hidden rounded-[20px] border border-line bg-surface shadow-pop"
       >
         <header className="vk-hero flex items-center gap-3 px-5 py-4 text-white">
           <Ring done={doneCount} total={items.length} />
@@ -182,7 +150,7 @@ export function SetupGuide() {
   }
 
   return (
-    <div className="vk-rise fixed right-5 bottom-5 z-40 flex max-w-[calc(100vw-40px)] items-center gap-3 rounded-full bg-hero-1 py-2 pr-2 pl-2 text-white shadow-pop ring-1 ring-white/10">
+    <div className="vk-rise fixed right-[88px] bottom-5 z-40 flex max-w-[calc(100vw-108px)] items-center gap-3 rounded-full bg-hero-1 py-2 pr-2 pl-2 text-white shadow-pop ring-1 ring-white/10">
       <button
         type="button"
         onClick={() => setView("open")}
