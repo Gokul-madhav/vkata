@@ -1,7 +1,7 @@
 # vkata: how the whole project works
 
 > **What this file is:** a short map of the project guide. The full guide is split into small files in `docs/workflow/`, so you only open the part you need.
-> **Last updated:** 2026-12-16 (assistant chat bubble, buying credits with Razorpay, landing page; lead pages: photos, logo and new design; fixed ngrok address; Firebase sign-in for web-next; incoming calls)
+> **Last updated:** 2026-12-19 (new Compliance page and Call flow tab, both easy to read and without form boxes until you click; new Home page; trial orange colours with `?look=persimmon`; all Sarvam voices, one voice for all languages; calmer agents when scolded, friendly answers about themselves; error pages and self-reload after an update; landing page with a sample call, rules check and plan finder; incoming calls: monthly add-on, 3 s ring and own greeting; unlink a calling number; Vakta admin: platform admin screens for KYC/DLT approval, plans, prices, credit packs and numbers; earlier: assistant chat bubble, Razorpay credits, landing page, lead page photos, Firebase sign-in, incoming calls)
 
 ## In one minute
 

@@ -32,7 +32,7 @@ function Ring({ done, total, size = 44 }: { done: number; total: number; size?: 
           cy={size / 2}
           r={r}
           fill="none"
-          stroke="#a68cff"
+          stroke="var(--vk-hero-accent)"
           strokeWidth="3.5"
           strokeLinecap="round"
           strokeDasharray={c}
@@ -64,7 +64,8 @@ export function SetupGuide() {
       // storage blocked
     }
   };
-  if (!allowed || view === "hidden" || !items) return null;
+  // Home shows the same steps at the top of the page (pages/home/SetupStrip.tsx).
+  if (!allowed || view === "hidden" || pathname === "/" || !items) return null;
   const doneCount = items.filter((i) => i.done).length;
   if (doneCount === items.length) return null;
   const nextIndex = items.findIndex((i) => !i.done);

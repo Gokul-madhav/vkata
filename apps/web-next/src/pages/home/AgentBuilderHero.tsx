@@ -4,7 +4,7 @@ import {
   ChevronDown,
   GraduationCap,
   Landmark,
-  LayoutGrid,
+  Languages,
   Laptop,
   Megaphone,
   Mic,
@@ -32,23 +32,21 @@ interface Template {
   key: string;
   icon: LucideIcon;
   language: LanguageCode;
-  /** Two colours for the card's cover. */
-  cover: [string, string];
 }
 
 const TEMPLATES: Template[] = [
-  { key: "realEstate", icon: Building2, language: "te-IN", cover: ["#dbeafe", "#a7c8f5"] },
-  { key: "education", icon: GraduationCap, language: "te-IN", cover: ["#fde7d4", "#f6b98d"] },
-  { key: "bfsi", icon: Landmark, language: "hi-IN", cover: ["#e6defd", "#b9a5f7"] },
-  { key: "clinic", icon: Stethoscope, language: "en-IN", cover: ["#d9f2e6", "#97d8b7"] },
-  { key: "d2c", icon: ShoppingBag, language: "hi-IN", cover: ["#fde2ea", "#f3a5bd"] },
-  { key: "itServices", icon: Laptop, language: "te-IN", cover: ["#dff3f7", "#93d0de"] },
+  { key: "realEstate", icon: Building2, language: "te-IN" },
+  { key: "education", icon: GraduationCap, language: "te-IN" },
+  { key: "bfsi", icon: Landmark, language: "hi-IN" },
+  { key: "clinic", icon: Stethoscope, language: "en-IN" },
+  { key: "d2c", icon: ShoppingBag, language: "hi-IN" },
+  { key: "itServices", icon: Laptop, language: "te-IN" },
 ];
 
-const MODES: { key: BuildMode; icon: LucideIcon; ready: boolean }[] = [
-  { key: "bulk", icon: Megaphone, ready: true },
-  { key: "instant", icon: Zap, ready: true },
-  { key: "inbound", icon: PhoneIncoming, ready: true },
+const MODES: { key: BuildMode; icon: LucideIcon }[] = [
+  { key: "bulk", icon: Megaphone },
+  { key: "instant", icon: Zap },
+  { key: "inbound", icon: PhoneIncoming },
 ];
 
 /** The empty box "types" example jobs, so a first-time user sees what to write. */
@@ -136,21 +134,82 @@ export function AgentBuilderHero({ first }: { first: boolean }) {
     ? t(first ? "builder.hero.titleFirstName" : "builder.hero.titleName", { name: firstName })
     : t(first ? "builder.hero.titleFirst" : "builder.hero.title");
 
+  const pick = (tp: Template) => {
+    setBrief(t(`builder.templates.${tp.key}.brief`));
+    setLanguage(tp.language);
+    box.current?.focus();
+    box.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  };
+  const pill = "inline-flex h-10 items-center gap-2 rounded-full border border-white/15 bg-white/[0.06] px-3.5 text-sm text-white/85 hover:bg-white/10";
+
   return (
-    <section aria-labelledby={`${id}-title`} className="mb-14">
-      <div data-tour="hero" className="rounded-[26px] bg-accent-soft/70 p-2 ring-1 ring-accent/15">
-        <div className="vk-hero rounded-[20px] p-5 text-white shadow-pop sm:p-7">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <h2 id={`${id}-title`} className="text-xl font-semibold sm:text-[24px]">
-              {title}
-            </h2>
-            <label className="relative inline-flex items-center text-xl sm:text-[24px]">
-              <span className="text-white/45">{t("builder.hero.in")}&nbsp;</span>
+    <section aria-labelledby={`${id}-title`}>
+      <div data-tour="hero" className={cn("vk-hero rounded-[20px] text-white ring-1 ring-white/10 shadow-pop", first ? "p-5 sm:p-8" : "p-5 sm:p-6")}>
+        <h2 id={`${id}-title`} className={cn("font-semibold", first ? "text-2xl sm:text-[28px]" : "text-xl")}>
+          {title}
+        </h2>
+        {first && <p className="mt-2 max-w-2xl text-white/70">{t("builder.hero.subtitle")}</p>}
+
+        <fieldset className={first ? "mt-6" : "mt-4"} data-tour="modes">
+          <legend className="sr-only">{t("builder.hero.modeLabel")}</legend>
+          <div className={cn("gap-2", first ? "grid sm:grid-cols-3" : "flex flex-wrap")}>
+            {MODES.map(({ key, icon: Icon }) => {
+              const on = mode === key;
+              return (
+                <label
+                  key={key}
+                  title={first ? undefined : t(`builder.mode.${key}Body`)}
+                  className={cn(
+                    "relative flex cursor-pointer items-center border text-sm transition-colors has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-white",
+                    first ? "gap-3 rounded-2xl p-3" : "h-9 gap-2 rounded-full px-3.5",
+                    on
+                      ? "border-[var(--vk-hero-accent)] bg-[color-mix(in_srgb,var(--vk-hero-accent)_16%,transparent)] text-white"
+                      : "border-white/15 text-white/75 hover:border-white/35 hover:text-white",
+                  )}
+                >
+                  <input type="radio" name={`${id}-mode`} value={key} checked={on} onChange={() => setMode(key)} className="sr-only" />
+                  <Icon className={cn("shrink-0", first ? "mx-1 size-5" : "size-4", on && "text-[var(--vk-hero-accent)]")} aria-hidden />
+                  <span className="min-w-0">
+                    <span className="block font-semibold">{t(`builder.mode.${key}`)}</span>
+                    {first && <span className="block text-[13px] text-white/65">{t(`builder.mode.${key}Body`)}</span>}
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        </fieldset>
+
+        <div className="mt-3 rounded-2xl border border-white/15 bg-black/20 p-4 transition-colors focus-within:border-white/40">
+          <label htmlFor={`${id}-brief`} className="sr-only">
+            {t("builder.hero.label")}
+          </label>
+          <textarea
+            id={`${id}-brief`}
+            ref={box}
+            value={brief}
+            maxLength={2000}
+            rows={first ? 4 : 2}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            onChange={(e) => setBrief(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) go();
+            }}
+            placeholder={brief || focused ? t("builder.hero.placeholder") : `${hint}|`}
+            className={cn(
+              "block w-full resize-none bg-transparent text-[16px] leading-relaxed text-white outline-none placeholder:text-white/55",
+              brief && "max-h-72 [field-sizing:content]",
+              first ? "min-h-[104px]" : "min-h-[54px]",
+            )}
+          />
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <span className={cn(pill, "relative pr-0 pl-3.5")}>
+              <Languages className="size-4 shrink-0" aria-hidden />
               <select
                 aria-label={t("builder.hero.language")}
                 value={language}
                 onChange={(e) => setLanguage(e.target.value as LanguageCode)}
-                className="cursor-pointer appearance-none rounded-control bg-transparent pr-6 font-semibold text-[#c4b2ff] focus-visible:outline-2 focus-visible:outline-white/60 [&>option]:text-[#16151b]"
+                className="h-full cursor-pointer appearance-none rounded-r-full bg-transparent pr-9 [field-sizing:content] focus-visible:outline-white [&>option]:text-[#16151b]"
               >
                 {LANGS.map((l) => (
                   <option key={l} value={l}>
@@ -158,48 +217,18 @@ export function AgentBuilderHero({ first }: { first: boolean }) {
                   </option>
                 ))}
               </select>
-              <ChevronDown className="pointer-events-none absolute right-0 size-4 text-[#c4b2ff]" aria-hidden />
-            </label>
-            <label className="ml-auto inline-flex cursor-pointer items-center gap-2 text-sm text-white/85 sm:ml-3">
+              <ChevronDown className="pointer-events-none absolute right-3 size-4" aria-hidden />
+            </span>
+            <label className={cn(pill, "cursor-pointer")}>
               <input
                 type="checkbox"
                 checked={natural}
                 onChange={(e) => setNatural(e.target.checked)}
-                className="size-4 accent-white"
+                className="size-4 accent-[var(--vk-hero-accent)]"
               />
               {t("builder.hero.natural")}
             </label>
-          </div>
-
-          <div className="mt-5 rounded-2xl border border-white/10 bg-white/[0.045] p-4 transition-colors focus-within:border-white/25 focus-within:bg-white/[0.07]">
-            <label htmlFor={`${id}-brief`} className="sr-only">
-              {t("builder.hero.label")}
-            </label>
-            <textarea
-              id={`${id}-brief`}
-              ref={box}
-              value={brief}
-              maxLength={2000}
-              rows={4}
-              onFocus={() => setFocused(true)}
-              onBlur={() => setFocused(false)}
-              onChange={(e) => setBrief(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) go();
-              }}
-              placeholder={brief || focused ? t("builder.hero.placeholder") : `${hint}|`}
-              className="block min-h-[104px] w-full resize-none bg-transparent text-[16px] leading-relaxed text-white outline-none placeholder:text-white/45"
-            />
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => document.getElementById(`${id}-templates`)?.scrollIntoView({ behavior: "smooth" })}
-                className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/12 bg-white/[0.06] px-3.5 text-sm text-white/85 hover:bg-white/10"
-              >
-                <LayoutGrid className="size-4" aria-hidden />
-                {t("builder.hero.templates")}
-              </button>
-              <span className="ml-auto" />
+            <span className="ml-auto flex items-center gap-2">
               {dictation.supported && (
                 <button
                   type="button"
@@ -208,9 +237,9 @@ export function AgentBuilderHero({ first }: { first: boolean }) {
                   title={dictation.listening ? t("builder.hero.stopMic") : t("builder.hero.speak")}
                   onClick={dictation.toggle}
                   className={cn(
-                    "grid size-11 place-items-center rounded-full border transition-colors",
+                    "grid size-10 place-items-center rounded-full border transition-colors",
                     dictation.listening
-                      ? "animate-pulse border-[#c4b2ff] bg-[#c4b2ff]/20 text-white"
+                      ? "animate-pulse border-[var(--vk-hero-accent)] bg-[var(--vk-hero-accent)]/20 text-white"
                       : "border-white/15 bg-white/[0.06] text-white/85 hover:bg-white/10",
                   )}
                 >
@@ -221,103 +250,60 @@ export function AgentBuilderHero({ first }: { first: boolean }) {
                 type="button"
                 disabled={!ready}
                 onClick={go}
-                className="inline-flex h-11 items-center gap-2 rounded-full bg-white px-5 text-[15px] font-semibold text-[#16151b] shadow-[0_6px_24px_rgb(166_140_255/0.35)] transition-all hover:bg-white/90 disabled:bg-white/55 disabled:shadow-none"
+                className="inline-flex h-10 items-center gap-2 rounded-full bg-[var(--vk-hero-btn,var(--vk-accent))] px-5 text-sm font-semibold text-[var(--vk-hero-btn-ink,var(--vk-accent-ink))] transition hover:brightness-110 focus-visible:outline-white disabled:cursor-not-allowed disabled:bg-white/15 disabled:text-white/60"
               >
                 {t("builder.hero.continue")}
                 <ArrowRight className="size-4" aria-hidden />
               </button>
-            </div>
+            </span>
           </div>
-          {dictation.error && <p className="mt-2 text-sm text-[#ffb4ab]">{t("builder.hero.micError")}</p>}
-
-          <fieldset className="mt-4" data-tour="modes">
-            <legend className="sr-only">{t("builder.hero.modeLabel")}</legend>
-            <div className="grid gap-2.5 sm:grid-cols-3">
-              {MODES.map(({ key, icon: Icon, ready: available }) => {
-                const on = mode === key;
-                return (
-                  <label
-                    key={key}
-                    className={cn(
-                      "flex items-center gap-3 rounded-2xl border p-3 text-sm transition-colors",
-                      on ? "border-[#a68cff]/70 bg-white/[0.09]" : "border-white/10 bg-white/[0.03]",
-                      available ? "cursor-pointer hover:border-white/30" : "cursor-not-allowed opacity-55",
-                    )}
-                  >
-                    <input
-                      type="radio"
-                      name={`${id}-mode`}
-                      value={key}
-                      checked={on}
-                      disabled={!available}
-                      onChange={() => setMode(key)}
-                      className="sr-only"
-                    />
-                    <span
-                      className={cn(
-                        "grid size-10 shrink-0 place-items-center rounded-xl",
-                        on ? "bg-white text-[#2a1950]" : "bg-white/[0.08] text-white/80",
-                      )}
-                    >
-                      <Icon className="size-[18px]" aria-hidden />
-                    </span>
-                    <span className="min-w-0">
-                      <span className="block font-semibold text-white">{t(`builder.mode.${key}`)}</span>
-                      <span className="block truncate text-[13px] text-white/60">
-                        {available ? t(`builder.mode.${key}Body`) : t("builder.mode.soon")}
-                      </span>
-                    </span>
-                  </label>
-                );
-              })}
-            </div>
-          </fieldset>
         </div>
+        {dictation.error && <p className="mt-2 text-sm text-[#ffb4ab]">{t("builder.hero.micError")}</p>}
+
+        {!first && (
+          <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
+            <span className="mr-1 text-white/65">{t("builder.hero.templates")}:</span>
+            {TEMPLATES.map((tp) => (
+              <button
+                key={tp.key}
+                type="button"
+                onClick={() => pick(tp)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-white/[0.08] px-2.5 text-[13px] text-white/85 hover:bg-white/[0.16] hover:text-white"
+              >
+                <tp.icon className="size-3.5" aria-hidden />
+                {t(`builder.templates.${tp.key}.title`)}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
-      <div className="mt-12 mb-4 flex items-end justify-between gap-3">
-        <h2 id={`${id}-templates`} className="text-xl font-semibold">
-          {t("builder.templates.title")}
-        </h2>
-        <p className="hidden text-sm text-muted sm:block">{t("builder.templates.hint")}</p>
-      </div>
-      <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {TEMPLATES.map(({ key, icon: Icon, language: lang, cover }) => (
-          <li key={key}>
-            <button
-              type="button"
-              onClick={() => {
-                setBrief(t(`builder.templates.${key}.brief`));
-                setLanguage(lang);
-                box.current?.focus();
-                box.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-              }}
-              className="group flex h-full w-full flex-col overflow-hidden rounded-[18px] border border-line bg-surface text-left shadow-card transition-all hover:-translate-y-0.5 hover:border-accent/40 hover:shadow-pop"
-            >
-              <span
-                aria-hidden
-                className="relative block h-32 overflow-hidden"
-                style={{ background: `linear-gradient(135deg, ${cover[0]}, ${cover[1]})` }}
-              >
-                <span className="absolute -right-6 -bottom-8 text-white/55 transition-transform duration-300 group-hover:scale-105">
-                  <Icon className="size-40" strokeWidth={1} />
-                </span>
-                <span className="absolute top-3 left-3 grid size-9 place-items-center rounded-xl bg-white/90 text-[#16151b] shadow-card">
-                  <Icon className="size-[18px]" strokeWidth={1.75} />
-                </span>
-                <span className="absolute right-3 top-3 rounded-full bg-white/80 px-2 py-0.5 text-[11px] font-medium text-[#16151b]">
-                  {t(`languages.${lang}`)}
-                </span>
-                <span className="absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-[var(--vk-surface)] to-transparent opacity-90" />
-              </span>
-              <span className="flex flex-1 flex-col gap-1 px-5 pt-2 pb-5">
-                <span className="text-[17px] font-semibold">{t(`builder.templates.${key}.title`)}</span>
-                <span className="text-sm text-muted">{t(`builder.templates.${key}.body`)}</span>
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
+      {first && (
+        <>
+          <h2 className="mt-10 text-lg font-semibold">{t("builder.templates.title")}</h2>
+          <p className="mt-0.5 mb-4 text-sm text-muted">{t("builder.templates.hint")}</p>
+          <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {TEMPLATES.map((tp) => (
+              <li key={tp.key}>
+                <button
+                  type="button"
+                  onClick={() => pick(tp)}
+                  className="flex h-full w-full items-start gap-4 rounded-card border border-line bg-surface p-4 text-left shadow-card transition-colors hover:border-accent/50 hover:bg-accent-soft/40"
+                >
+                  <span className="grid size-11 shrink-0 place-items-center rounded-control bg-accent-soft text-accent">
+                    <tp.icon className="size-5" aria-hidden />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block font-semibold">{t(`builder.templates.${tp.key}.title`)}</span>
+                    <span className="mt-0.5 block text-sm text-muted">{t(`builder.templates.${tp.key}.body`)}</span>
+                    <span className="mt-1.5 block text-[13px] text-muted">{t(`languages.${tp.language}`)}</span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </section>
   );
 }

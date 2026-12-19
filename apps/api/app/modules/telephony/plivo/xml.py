@@ -27,8 +27,13 @@ def stream_response(
     stream_timeout_s: int,
     status_callback_url: str,
     speak_text: str = "",
+    wait_s: int = 0,
 ) -> str:
     root = ET.Element("Response")
+    if wait_s > 0:
+        # First element: Plivo waits this long before picking up (an incoming call keeps
+        # ringing on the caller's phone). Routing XML docs, "Delayed Call Answer".
+        ET.SubElement(root, "Wait", {"length": str(wait_s)})
     if speak_text:
         speak = ET.SubElement(root, "Speak", {"voice": "WOMAN", "language": "en-US"})
         speak.text = speak_text

@@ -279,7 +279,7 @@ export function AgentTestPage() {
       {agent.isPending ? (
         <LoadingBlock rows={5} />
       ) : agent.isError ? (
-        <ErrorState error={agent.error} onRetry={() => void agent.refetch()} />
+        <ErrorState page error={agent.error} onRetry={() => void agent.refetch()} />
       ) : (
         <div className="flex flex-col gap-5">
           <div className="flex flex-wrap items-end gap-4">

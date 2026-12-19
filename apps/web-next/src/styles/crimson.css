@@ -1,0 +1,57 @@
+/* Colour preview "Crimson" (2026-12-19), switched on by ?look=crimson (app/LookSwitch.tsx).
+   Palette: Obsidian Black #161616, Soft Pearl #f2f1ed, Crimson Red #710014. In the app red already
+   means "problem", so buttons and selected items are black (pearl in dark mode); crimson is for the
+   logo, the big dark box on Home, the assistant and the landing page. Status colours are unchanged. */
+:root[data-look="crimson"][data-look] {
+  --vk-bg: light-dark(#f2f1ed, #0e0e0e);
+  --vk-surface: light-dark(#fdfdfb, #161616);
+  --vk-surface-2: light-dark(#f5f4f0, #222221);
+  --vk-ink: light-dark(#161616, #f2f1ed);
+  --vk-muted: light-dark(#63615c, #a8a6a0);
+  --vk-line: light-dark(#e2e0da, #30302e);
+  --vk-accent: light-dark(#161616, #f2f1ed);
+  --vk-accent-ink: light-dark(#f2f1ed, #161616);
+  --vk-accent-soft: light-dark(#eceae4, #2c2b29);
+  --vk-accent-text: light-dark(#161616, #f2f1ed);
+  --vk-hero-1: #3d000b;
+  --vk-hero-2: #710014;
+  --vk-hero-accent: #f2f1ed;
+  --vk-hero-btn: #f2f1ed; /* Continue, on the crimson box */
+  --vk-hero-btn-ink: #161616;
+  --vk-glow: rgb(190 20 50 / 0.28);
+  --vk-btn-shade: rgb(0 0 0 / 0.2);
+  --vk-head-1: #710014;
+  --vk-head-2: #3d000b;
+  --vk-mark-1: #93061f;
+  --vk-mark-2: #710014;
+  --vk-mark-ink: #f2f1ed;
+  --vk-mark-text: light-dark(#710014, #e8808a);
+  --vk-series-1: light-dark(#710014, #e8808a);
+  --vk-series-2: light-dark(#8b8680, #a8a6a0);
+  --vk-shadow-lg: 0 18px 50px -12px rgb(22 22 22 / 0.28), 0 4px 12px rgb(22 22 22 / 0.06);
+}
+
+/* Landing page */
+[data-look="crimson"] .lp {
+  --vk-mark-text: #e8808a; /* always on dark here */
+  --lp-bg: #161616;
+  --lp-ink: #f2f1ed;
+  --lp-muted: #b9b6af;
+  --lp-cool: #8a0a22;
+  --lp-mid: #a3142e;
+  --lp-warm: #dd6b68;
+  --lp-on: #ffffff;
+  --lp-me: #710014;
+  --lp-title: #f2f1ed;
+  --lp-body-1: #3a3a38;
+  --lp-body-2: #0a0a0a;
+  --lp-screen-1: #26201f;
+  --lp-screen-2: #121212;
+  --lp-cta-1: #710014;
+  --lp-cta-2: #3d000b;
+  --lp-cta-3: #710014;
+}
+/* White text needs the deep red all the way across. */
+[data-look="crimson"] .lp .lp-btn-main {
+  background: linear-gradient(100deg, #710014, #a3142e);
+}

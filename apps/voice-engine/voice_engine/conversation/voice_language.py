@@ -1,6 +1,6 @@
 """Speak every reply in the voice of the language it is written in.
 
-An agent may speak up to three languages, but a TTS service is built with one language and one
+An agent may speak several languages, but a TTS service is built with one language and one
 voice. Without this, a Hindi or Telugu reply on an English-first agent is read by the English
 voice in English mode: understandable, but clumsy and robotic. This processor sits between the
 LLM and the TTS, reads the script of each reply (Devanagari = Hindi, Telugu, Tamil, Kannada or

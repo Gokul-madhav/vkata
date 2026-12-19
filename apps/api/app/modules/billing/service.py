@@ -27,8 +27,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from app.core.errors import AppError
+from app.core.settings import ApiSettings
 from app.modules.agents.models import Agent
-from app.modules.billing.models import CreditPurchase, Plan, Subscription, UsageDaily
+from app.modules.billing.models import AddonPrice, CreditPurchase, Plan, Subscription, UsageDaily
 from app.modules.calls.models import Call
 from app.modules.campaigns.models import CallSlot
 from app.modules.conversations.models import UsageRecord
@@ -425,3 +426,58 @@ async def last_aggregated(session: AsyncSession, org_id: uuid.UUID) -> datetime 
     return await session.scalar(
         select(func.max(UsageDaily.updated_at)).where(UsageDaily.organization_id == org_id)
     )
+
+
+# ---- monthly add-ons (migration 0018) ----
+
+ADDONS = {"inbound": "Incoming calls"}
+
+
+def addon_kind(code: str) -> str:
+    return f"addon_{code}"
+
+
+async def addon_price(session: AsyncSession, code: str) -> AddonPrice:
+    price = await session.get(AddonPrice, code) if code in ADDONS else None
+    if price is None:
+        raise AppError("unknown_addon", "That add-on doesn't exist.", 404)
+    return price
+
+
+async def addon_until(session: AsyncSession, org_id: uuid.UUID, code: str) -> datetime | None:
+    """End of the add-on's paid time (periods are back to back, so the latest end)."""
+    end: datetime | None = await session.scalar(
+        select(func.max(CreditPurchase.ends_at)).where(
+            CreditPurchase.organization_id == org_id,
+            CreditPurchase.kind == addon_kind(code),
+            CreditPurchase.status == "paid",
+        )
+    )
+    return end
+
+
+async def addon_active(
+    session: AsyncSession, org_id: uuid.UUID, code: str, now: datetime | None = None
+) -> bool:
+    end = await addon_until(session, org_id, code)
+    return end is not None and end > (now or datetime.now(UTC))
+
+
+async def inbound_allowed(
+    session: AsyncSession, settings: ApiSettings, org_id: uuid.UUID, now: datetime | None = None
+) -> bool:
+    """May this business's numbers answer incoming calls (the monthly add-on)?"""
+    if not settings.inbound_addon_required:
+        return True
+    return await addon_active(session, org_id, "inbound", now)
+
+
+async def start_addon_period(
+    session: AsyncSession, purchase: CreditPurchase, now: datetime
+) -> None:
+    """A paid add-on purchase covers `days` from the later of now and the current end."""
+    code = purchase.kind.removeprefix("addon_")
+    end = await addon_until(session, purchase.organization_id, code)
+    start = end if end is not None and end > now else now
+    purchase.starts_at = start
+    purchase.ends_at = start + timedelta(days=purchase.days or 30)

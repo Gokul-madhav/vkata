@@ -77,3 +77,7 @@ Rules shared by both directions:
 ## What happens after you choose
 
 The chosen direction becomes the design tokens (CSS variables + Tailwind theme) of the new app `apps/web-next` on port 5174 (Step 3). The old app on 5173 stays as it is. Anything here can be changed: a colour, a font, or a mix such as "A's colours with B's density".
+
+## Colour preview: Persimmon and Crimson (2026-12-19, not chosen yet)
+
+Open any page with `?look=persimmon` to try a warm orange look. Only that browser sees it. A small strip on the right edge switches between violet, orange and crimson, light and dark, and closes the preview. Colours: `src/styles/persimmon.css` and `src/styles/crimson.css` (`?look=crimson`: black buttons, pearl background, crimson only for the logo, the big Home box and the landing page, because red means "problem" in the app). Orange is for buttons and the selected item, always with dark text on it; orange words use a deeper shade; warnings are yellow. To keep it, make these values the default in `index.css`; to drop it, delete those files and `src/app/LookSwitch.tsx`.

@@ -69,9 +69,27 @@ def _profile_dict(row: OrgComplianceProfile | None) -> dict[str, Any]:
     return snapshot
 
 
+REVIEWED = ("approved", "rejected")
+
+
+def _needs_review(what: str) -> AppError:
+    return AppError(
+        "needs_platform_review",
+        f"{what} is approved or rejected by the Vakta team. Submit it and we'll review it.",
+        403,
+    )
+
+
 async def put_profile(
-    session: AsyncSession, ctx: OrgContext, body: ProfileUpdate, request: Request
+    session: AsyncSession,
+    ctx: OrgContext,
+    body: ProfileUpdate,
+    request: Request,
+    *,
+    reviewed_by_platform: bool = True,
 ) -> OrgComplianceProfile:
+    """`reviewed_by_platform`: KYC approval belongs to the platform admin (when one is set up),
+    so the business may only submit; the platform admin's own calls pass False."""
     row = (
         await session.execute(
             select(OrgComplianceProfile)
@@ -80,10 +98,21 @@ async def put_profile(
         )
     ).scalar_one_or_none()
     before = _profile_dict(row)
+    values = body.model_dump()
+    if reviewed_by_platform:
+        current = row.kyc_status if row is not None else "not_started"
+        if body.kyc_status in REVIEWED and body.kyc_status != current:
+            raise _needs_review("KYC")
+        changed_kyc = row is not None and (
+            row.kyc_document_type != body.kyc_document_type
+            or row.kyc_reference != body.kyc_reference
+        )
+        if changed_kyc and current in REVIEWED:
+            values["kyc_status"] = "submitted"  # new documents need a new review
     if row is None:
         row = OrgComplianceProfile(organization_id=ctx.organization_id)
         session.add(row)
-    for key, value in body.model_dump().items():
+    for key, value in values.items():
         setattr(row, key, value)
     if not body.is_bfsi:
         row.bfsi_regulator = None
@@ -137,6 +166,8 @@ async def create_number(
     body: NumberCreate,
     settings: ApiSettings,
     request: Request,
+    *,
+    reviewed_by_platform: bool = True,
 ) -> PhoneNumber:
     try:
         e164, series = classify_calling_number(body.number)
@@ -153,8 +184,8 @@ async def create_number(
     header = body.dlt_header_status
     if series == "landline":
         header = "not_required"
-    elif header in (None, "not_required"):
-        header = "pending"
+    elif header in (None, "not_required") or (reviewed_by_platform and header in REVIEWED):
+        header = "pending"  # the platform admin approves DLT headers
     row = PhoneNumber(
         organization_id=ctx.organization_id,
         e164=e164,
@@ -186,9 +217,18 @@ async def create_number(
 
 
 async def update_number(
-    session: AsyncSession, ctx: OrgContext, row: PhoneNumber, body: NumberUpdate, request: Request
+    session: AsyncSession,
+    ctx: OrgContext,
+    row: PhoneNumber,
+    body: NumberUpdate,
+    request: Request,
+    *,
+    reviewed_by_platform: bool = True,
 ) -> PhoneNumber:
     changes = body.model_dump(exclude_none=True)
+    header = changes.get("dlt_header_status")
+    if reviewed_by_platform and header in REVIEWED and header != row.dlt_header_status:
+        raise _needs_review("The DLT header")
     if row.series == "landline":
         changes.pop("dlt_header_status", None)  # landlines have no DLT header
     elif changes.get("dlt_header_status") == "not_required":
@@ -215,3 +255,65 @@ async def update_number(
         request=request,
     )
     return row
+
+
+# A campaign in one of these still dials (or may resume): its number can't be unlinked.
+CAMPAIGN_USING = ("scheduled", "running", "paused", "stopping")
+
+
+async def remove_number(
+    session: AsyncSession, ctx: OrgContext, row: PhoneNumber, request: Request
+) -> None:
+    """Unlink a calling number from the business. Its e164 is then free to be added again, by
+    this business or another. Past calls keep their `from_e164`; past campaigns lose the link.
+    Refused while a campaign still uses it or a call on it is not finished."""
+    from app.modules.calls.models import ACTIVE_STATUSES, Call  # noqa: PLC0415  (import cycle)
+    from app.modules.campaigns.models import Campaign  # noqa: PLC0415
+    from app.modules.inbound.service import sync_routes  # noqa: PLC0415
+
+    busy = (
+        (
+            await session.execute(
+                select(Campaign.name).where(
+                    Campaign.organization_id == ctx.organization_id,
+                    Campaign.phone_number_id == row.id,
+                    Campaign.status.in_(CAMPAIGN_USING),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if busy:
+        raise AppError(
+            "phone_number_in_use",
+            "Stop these campaigns first (or switch off Take leads): " + ", ".join(busy),
+            409,
+            {"campaigns": list(busy)},
+        )
+    live = await session.scalar(
+        select(Call.id)
+        .where(
+            Call.organization_id == ctx.organization_id,
+            Call.phone_number_id == row.id,
+            Call.status.in_(ACTIVE_STATUSES),
+        )
+        .limit(1)
+    )
+    if live is not None:
+        raise AppError(
+            "phone_number_in_use", "A call on this number isn't finished yet. Try again soon.", 409
+        )
+    record(
+        session,
+        action=actions.PHONE_NUMBER_REMOVED,
+        entity_type="phone_number",
+        entity_id=row.id,
+        organization_id=ctx.organization_id,
+        actor_user_id=ctx.user.id,
+        before={"number": mask(row.e164), "series": row.series},
+        request=request,
+    )
+    await session.delete(row)
+    await session.flush()
+    await sync_routes(session, ctx.organization_id)  # stops answering incoming calls at once

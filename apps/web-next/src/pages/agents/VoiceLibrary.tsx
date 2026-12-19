@@ -1,18 +1,15 @@
-import { CircleCheck, Pause, Play, Search, Star } from "lucide-react";
-import { useEffect, useState } from "react";
+import { CircleCheck, Pause, Play, Search, Star, TriangleAlert, User, Users } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import type {
-  AgentConfig,
-  Catalog,
-  LanguageCode,
-  VoiceCategory,
-  VoiceDetail,
-} from "../../api/agents";
-import { cn, Select, Switch } from "../../components/kit";
+import type { AgentConfig, Catalog, LanguageCode, VoiceCategory, VoiceDetail } from "../../api/agents";
+import { Button, cn, Notice, Select } from "../../components/kit";
+import { recommendedVoices, suitability, voiceFit, weakLanguages } from "../../lib/voiceFit";
 import { playOrStop, stopPreview, usePreview, voiceSampleUrl } from "./samples";
 
-const CATEGORIES: VoiceCategory[] = ["conversation", "service", "calling", "narration"];
+const CATEGORIES: VoiceCategory[] = ["conversation", "service", "calling", "narration", "media"];
+/** Rows shown at first in "More voices": there are over 200. */
+const PAGE = 12;
 const FAVOURITES_KEY = "vk.voiceFavourites";
 
 function readFavourites(): string[] {
@@ -36,256 +33,327 @@ export function chosenVoice(config: AgentConfig, catalog: Catalog, code: Languag
   return config.voices[code] ?? catalog.voices[config.providers.tts.model]?.[code]?.[0] ?? "";
 }
 
-/** Voice ids that may speak every one of these languages (the api checks the same list). */
-export function voicesForAll(catalog: Catalog, model: string, langs: LanguageCode[]): string[] {
-  const byLang = catalog.voices[model] ?? {};
-  return Object.keys(catalog.voice_details?.[model] ?? {}).filter((id) =>
-    langs.every((l) => byLang[l]?.includes(id)),
-  );
-}
-
+/** Pick the voice in two clear ways: one voice for every language, or one for each. Nothing is
+ * blocked; when a voice wasn't made for a language the page says so and offers a better one. */
 export function VoiceLibrary({ config, set, catalog, disabled }: Props) {
   const { t } = useTranslation();
   const lang = (code: string) => t(`languages.${code}`, { defaultValue: code });
-  const model = config.providers.tts.model;
-  const details = catalog.voice_details?.[model] ?? {};
+  const names = (codes: string[]) => codes.map(lang).join(", ");
+  const details = catalog.voice_details?.[config.providers.tts.model] ?? {};
   const langs = config.languages;
 
   const current = langs.map((l) => chosenVoice(config, catalog, l));
   const allSame = current.every((id) => id === current[0]);
-  const shared = voicesForAll(catalog, model, langs);
-
-  const [wantDifferent, setWantDifferent] = useState(!allSame);
-  const different = langs.length > 1 && (wantDifferent || !allSame);
+  const [wantEach, setWantEach] = useState(!allSame);
+  const each = langs.length > 1 && (wantEach || !allSame);
   const [target, setTarget] = useState<LanguageCode>(langs[0] ?? "en-IN");
-  const activeTarget = langs.includes(target) ? target : (langs[0] ?? "en-IN");
-  const needed = different ? [activeTarget] : langs;
+  const active = langs.includes(target) ? target : (langs[0] ?? "en-IN");
+  /** The languages the next pick is for. */
+  const needed = each ? [active] : langs;
+  const selectedId = each ? current[langs.indexOf(active)] : current[0];
 
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
   const [gender, setGender] = useState("");
   const [favourites, setFavourites] = useState(readFavourites);
+  const [limit, setLimit] = useState(PAGE);
   useEffect(() => () => stopPreview(), []);
 
   const toggleFavourite = (id: string) => {
     const next = favourites.includes(id) ? favourites.filter((f) => f !== id) : [...favourites, id];
     setFavourites(next);
-    localStorage.setItem(FAVOURITES_KEY, JSON.stringify(next));
+    try {
+      localStorage.setItem(FAVOURITES_KEY, JSON.stringify(next));
+    } catch {
+      // storage blocked: the stars last until the page closes
+    }
   };
 
+  const oneForAll = (id: string) => {
+    set({ voices: Object.fromEntries(langs.map((l) => [l, id])) });
+    setWantEach(false);
+  };
+  const currentMap = () => Object.fromEntries(langs.map((l, i) => [l, current[i]]));
+  const pick = (id: string) => (each ? set({ voices: { ...currentMap(), [active]: id } }) : oneForAll(id));
+
+  const score = (id: string) => (details[id] ? suitability(details[id], langs) : -1);
+  const bestOfCurrent = [...current].sort((a, b) => score(b) - score(a))[0] ?? "";
+
+  // ---- advice: the languages whose voice wasn't made for them ----
+  const weak = langs.filter((l, i) => {
+    const d = details[current[i] ?? ""];
+    return d && voiceFit(d, l) === "weak";
+  });
+  const weakCount = (id = "") => (details[id] ? weakLanguages(details[id], langs).length : Infinity);
+  // Single voices that would do better than this one: the best of up to two different languages.
+  const betterForAll = each
+    ? []
+    : recommendedVoices(details, langs)
+        .filter((id, i, ids) => weakCount(id) < weakCount(selectedId) && ids.findIndex((o) => details[o]?.native === details[id]?.native) === i)
+        .slice(0, 2);
+  const separateVoices = () => {
+    const voices: AgentConfig["voices"] = currentMap();
+    for (const l of weak) voices[l] = recommendedVoices(details, [l])[0] ?? voices[l];
+    set({ voices });
+    setWantEach(true);
+    if (weak[0]) setTarget(weak[0]);
+  };
+
+  // ---- the list ----
   const q = query.trim().toLowerCase();
-  const matches = voicesForAll(catalog, model, needed)
-    .map((id) => [id, details[id]] as const)
-    .filter((e): e is readonly [string, VoiceDetail] => Boolean(e[1]))
+  const filtered = Boolean(q || category || gender);
+  const top = recommendedVoices(details, needed);
+  const matches = Object.entries(details)
     .filter(([, d]) => !category || d.category === category)
     .filter(([, d]) => !gender || d.gender === gender)
     .filter(
       ([id, d]) =>
         !q ||
-        [d.name, d.style, lang(d.native), t(`agent.f.bestFor.${d.category}`), id]
-          .join(" ")
-          .toLowerCase()
-          .includes(q),
+        [d.name, d.style, names(d.made_for), t(`agent.f.bestFor.${d.category}`), id].join(" ").toLowerCase().includes(q),
     )
-    // Favourites first, then voices made for the language they will speak.
+    // Starred first, then the voices that suit the languages best; ads and stories go last.
     .sort(
       ([a, da], [b, db]) =>
-        Number(!favourites.includes(a)) - Number(!favourites.includes(b)) ||
-        Number(!needed.includes(da.native)) - Number(!needed.includes(db.native)),
+        Number(favourites.includes(b)) - Number(favourites.includes(a)) ||
+        suitability(db, needed) - suitability(da, needed) ||
+        CATEGORIES.indexOf(da.category) - CATEGORIES.indexOf(db.category),
     );
-  const recommended = matches.filter(([, d]) => d.recommended);
-  const more = matches.filter(([, d]) => !d.recommended);
-  const selectedId = different ? current[langs.indexOf(activeTarget)] : allSame ? current[0] : "";
+  const starred = (id: string) => Number(favourites.includes(id));
+  const recommended = matches
+    .filter(([id]) => top.includes(id))
+    .sort(([a], [b]) => starred(b) - starred(a) || top.indexOf(a) - top.indexOf(b));
+  const more = matches.filter(([id]) => !top.includes(id));
 
-  const pick = (id: string) =>
-    set({
-      voices: different
-        ? { ...config.voices, [activeTarget]: id }
-        : Object.fromEntries(langs.map((l) => [l, id])),
-    });
-
-  /** Back to one voice: keep the first language's voice if it speaks them all. */
-  const backToOneVoice = () => {
-    const keep = shared.includes(current[0] ?? "")
-      ? current[0]
-      : (shared.find((id) => details[id]?.recommended) ?? shared[0]);
-    if (!keep) return;
-    set({ voices: Object.fromEntries(langs.map((l) => [l, keep])) });
-    setWantDifferent(false);
-  };
-  const chooseFor = (value: string) => {
-    if (!value) {
-      backToOneVoice();
-      return;
-    }
-    setWantDifferent(true);
-    setTarget(value as LanguageCode);
-  };
-
-  const filtered = Boolean(query || category || gender);
-  const column = (title: string, hint: string, rows: typeof matches) => (
-    <section className="flex min-w-0 flex-col rounded-card border border-line bg-surface-2/40">
-      <header className="flex items-baseline gap-2 px-4 pt-3 pb-2">
-        <h4 className="text-sm font-semibold">{title}</h4>
-        <span className="text-xs text-muted tabular-nums">{rows.length}</span>
-        <span className="truncate text-xs text-muted">· {hint}</span>
-      </header>
-      {rows.length ? (
-        <ul
-          role="radiogroup"
-          aria-label={title}
-          className="flex max-h-[min(560px,60vh)] flex-col gap-2 overflow-y-auto px-3 pb-3"
-        >
-          {rows.map(([id, d]) => (
+  const rows = (title: string, list: typeof matches) =>
+    list.length > 0 && (
+      <section>
+        <h4 className="mb-2 text-sm font-semibold">{title}</h4>
+        <ul role="radiogroup" aria-label={title} className="grid gap-2 @3xl:grid-cols-2">
+          {list.map(([id, d]) => (
             <VoiceRow
               key={id}
               id={id}
               d={d}
               selected={selectedId === id}
               favourite={favourites.includes(id)}
-              usedFor={different ? langs.filter((_, i) => current[i] === id) : []}
+              needed={needed}
               disabled={disabled}
               onPick={() => pick(id)}
               onFavourite={() => toggleFavourite(id)}
             />
           ))}
         </ul>
-      ) : (
-        <p className="px-4 pt-2 pb-6 text-xs text-muted">{t("agent.f.noVoicesMatch")}</p>
-      )}
-    </section>
-  );
+      </section>
+    );
 
   return (
-    <div className="flex flex-col">
-      <div className="grid grid-cols-1 gap-2 border-b border-line px-5 py-4 @md:grid-cols-2 @4xl:grid-cols-[minmax(0,1.5fr)_repeat(3,minmax(0,1fr))]">
-        <label className="flex h-10 min-w-0 items-center gap-2 rounded-control border border-line bg-surface px-3 shadow-card focus-within:border-accent @md:col-span-2 @4xl:col-span-1">
-          <Search className="size-4 shrink-0 text-muted" aria-hidden />
-          <input
-            type="search"
-            className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted"
-            placeholder={t("agent.f.searchVoice")}
-            aria-label={t("agent.f.searchVoice")}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </label>
-        {langs.length > 1 ? (
-          <Select
-            aria-label={t("agent.f.choosingFor")}
-            active
-            value={different ? activeTarget : ""}
+    <div className="flex flex-col gap-5">
+      {langs.length > 1 && (
+        <div role="radiogroup" aria-label={t("agent.f.voiceMode")} className="grid gap-3 @2xl:grid-cols-2">
+          <ModeCard
+            icon={<User className="size-4" aria-hidden />}
+            title={t("agent.f.oneVoice")}
+            body={t("agent.f.oneVoiceBody")}
+            on={!each}
             disabled={disabled}
-            onChange={(e) => chooseFor(e.target.value)}
+            onClick={() => each && oneForAll(bestOfCurrent)}
+          />
+          <ModeCard
+            icon={<Users className="size-4" aria-hidden />}
+            title={t("agent.f.eachVoice")}
+            body={t("agent.f.eachVoiceBody")}
+            on={each}
+            disabled={disabled}
+            onClick={() => setWantEach(true)}
+          />
+        </div>
+      )}
+
+      {/* What is chosen now, language by language. In "each" mode these are the buttons to switch. */}
+      <div>
+        <p className="mb-2 text-[13px] font-medium">{t(each ? "agent.f.pickLanguage" : "agent.f.nowUsing")}</p>
+        <ul className="grid gap-2 @md:grid-cols-2 @3xl:grid-cols-3">
+          {langs.map((l, i) => {
+            const d = details[current[i] ?? ""];
+            const on = each && l === active;
+            const body = (
+              <>
+                <span className="min-w-0">
+                  <span className="block text-xs text-muted">{lang(l)}</span>
+                  <span className="block truncate text-sm font-semibold">
+                    {d ? `${d.name} · ${d.style}` : t("agent.f.noVoice")}
+                  </span>
+                </span>
+                {d && <FitTag d={d} code={l} />}
+              </>
+            );
+            const box = "flex w-full items-center justify-between gap-3 rounded-control border px-3 py-2 text-left";
+            return (
+              <li key={l}>
+                {each ? (
+                  <button
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => setTarget(l)}
+                    className={cn(
+                      box,
+                      "transition-colors",
+                      on ? "border-accent bg-accent-soft/50 ring-1 ring-accent" : "border-line hover:border-muted/50",
+                    )}
+                  >
+                    {body}
+                  </button>
+                ) : (
+                  <div className={cn(box, "border-line bg-surface-2/40")}>{body}</div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+
+      {weak.length > 0 && (
+        <Notice tone="warn" title={t("agent.f.weakTitle", { langs: names(weak) })}>
+          <p>{t("agent.f.weakBody")}</p>
+          {!disabled && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {betterForAll.map((id) => (
+                <Button key={id} size="sm" variant="secondary" onClick={() => oneForAll(id)}>
+                  {t("agent.f.useForAll", { name: `${details[id]?.name} (${details[id]?.style})` })}
+                </Button>
+              ))}
+              <Button size="sm" variant="secondary" onClick={separateVoices}>
+                {t("agent.f.useBetter", { langs: names(weak) })}
+              </Button>
+            </div>
+          )}
+        </Notice>
+      )}
+
+      <div className="flex flex-col gap-4 border-t border-line pt-5">
+        <p className="font-display text-base font-semibold">
+          {needed.length === 1 ? t("agent.f.chooseFor", { lang: names(needed) }) : t("agent.f.chooseForAll")}
+        </p>
+        <div className="grid grid-cols-1 gap-2 @md:grid-cols-2 @3xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]">
+          <label className="flex h-10 min-w-0 items-center gap-2 rounded-control border border-line bg-surface px-3 shadow-card focus-within:border-accent @md:col-span-2 @3xl:col-span-1">
+            <Search className="size-4 shrink-0 text-muted" aria-hidden />
+            <input
+              type="search"
+              className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted"
+              placeholder={t("agent.f.searchVoice")}
+              aria-label={t("agent.f.searchVoice")}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </label>
+          <Select
+            aria-label={t("agent.f.useFilter")}
+            active={Boolean(category)}
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
           >
-            <option value="" disabled={!shared.length}>
-              {t("agent.f.allLanguages")}
-            </option>
-            {langs.map((l) => (
-              <option key={l} value={l}>
-                {t("agent.f.voiceForLang", { lang: lang(l) })}
+            <option value="">{t("agent.f.anyUse")}</option>
+            {CATEGORIES.map((c) => (
+              <option key={c} value={c}>
+                {t(`agent.f.voiceTabs.${c}`)}
               </option>
             ))}
           </Select>
-        ) : (
-          <Select aria-label={t("agent.f.choosingFor")} active disabled value="">
-            <option value="">{lang(langs[0] ?? "en-IN")}</option>
+          <Select
+            aria-label={t("agent.f.gender")}
+            active={Boolean(gender)}
+            value={gender}
+            onChange={(e) => setGender(e.target.value)}
+          >
+            <option value="">{t("agent.f.anyGender")}</option>
+            <option value="female">{t("agent.f.genders.female")}</option>
+            <option value="male">{t("agent.f.genders.male")}</option>
           </Select>
+        </div>
+
+        {rows(t("agent.f.recommendedVoices"), recommended)}
+        {rows(t("agent.f.moreVoices", { n: more.length }), more.slice(0, limit))}
+        {matches.length === 0 && <p className="py-6 text-center text-sm text-muted">{t("agent.f.noVoicesMatch")}</p>}
+        {(more.length > limit || filtered) && (
+          <div className="flex justify-center gap-2">
+            {more.length > limit && (
+              <Button variant="secondary" size="sm" onClick={() => setLimit((n) => n + PAGE * 2)}>
+                {t("common.loadMore")}
+              </Button>
+            )}
+            {filtered && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setQuery("");
+                  setCategory("");
+                  setGender("");
+                }}
+              >
+                {t("agent.f.clearFilters")}
+              </Button>
+            )}
+          </div>
         )}
-        <Select
-          aria-label={t("agent.f.useFilter")}
-          active={Boolean(category)}
-          value={category}
-          onChange={(e) => setCategory(e.target.value)}
-        >
-          <option value="">{t("agent.f.anyUse")}</option>
-          {CATEGORIES.map((c) => (
-            <option key={c} value={c}>
-              {t(`agent.f.voiceTabs.${c}`)}
-            </option>
-          ))}
-        </Select>
-        <Select
-          aria-label={t("agent.f.gender")}
-          active={Boolean(gender)}
-          value={gender}
-          onChange={(e) => setGender(e.target.value)}
-        >
-          <option value="">{t("agent.f.anyGender")}</option>
-          <option value="female">{t("agent.f.genders.female")}</option>
-          <option value="male">{t("agent.f.genders.male")}</option>
-        </Select>
+        <p className="text-xs text-muted">{t("agent.f.hearIt")}</p>
       </div>
-
-      <div className="flex flex-col gap-3 px-5 py-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-accent/30 bg-accent-soft/60 px-3 py-2 text-sm font-medium text-accent">
-          <span className="flex items-center gap-2">
-            <CircleCheck className="size-4" aria-hidden />
-            {t("agent.f.speaksBanner", { langs: needed.map(lang).join(", ") })}
-          </span>
-          {filtered && (
-            <button
-              type="button"
-              className="text-xs hover:underline"
-              onClick={() => {
-                setQuery("");
-                setCategory("");
-                setGender("");
-              }}
-            >
-              {t("agent.f.clearFilters")}
-            </button>
-          )}
-        </div>
-
-        <div className="grid gap-3 @3xl:grid-cols-2">
-          {column(t("agent.f.recommendedVoices"), t("agent.f.recommendedHint"), recommended)}
-          {column(t("agent.f.moreVoices"), t("agent.f.moreVoicesHint"), more)}
-        </div>
-      </div>
-
-      {langs.length > 1 && (
-        <div className="border-t border-line px-5 py-4">
-          <Switch
-            label={t("agent.f.differentVoices")}
-            checked={different}
-            disabled={disabled || (different && !shared.length)}
-            onChange={(on) => (on ? setWantDifferent(true) : backToOneVoice())}
-          />
-          <p className="mt-1.5 text-xs text-muted">
-            {different && !shared.length
-              ? t("agent.f.differentForced", { langs: langs.map(lang).join(", ") })
-              : t("agent.f.differentVoicesHint")}
-          </p>
-          {different && (
-            <ul className="mt-3 grid gap-2 @md:grid-cols-2 @3xl:grid-cols-3">
-              {langs.map((l, i) => {
-                const d = details[current[i] ?? ""];
-                const on = l === activeTarget;
-                return (
-                  <li key={l}>
-                    <button
-                      type="button"
-                      onClick={() => setTarget(l)}
-                      aria-pressed={on}
-                      className={cn(
-                        "flex w-full items-center justify-between gap-3 rounded-control border px-3 py-2 text-left text-sm transition-colors",
-                        on ? "border-accent bg-accent-soft/50" : "border-line hover:border-muted/50",
-                      )}
-                    >
-                      <span className="font-medium">{lang(l)}</span>
-                      <span className="truncate text-xs text-muted">
-                        {d ? `${d.name} · ${d.style}` : t("agent.f.noVoice")}
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </div>
-      )}
     </div>
+  );
+}
+
+function ModeCard({
+  icon,
+  title,
+  body,
+  on,
+  disabled,
+  onClick,
+}: {
+  icon: ReactNode;
+  title: string;
+  body: string;
+  on: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={on}
+      disabled={disabled}
+      onClick={onClick}
+      className={cn(
+        "flex items-start gap-3 rounded-card border px-4 py-3 text-left transition-colors disabled:cursor-default",
+        on ? "border-accent bg-accent-soft/50 ring-1 ring-accent" : "border-line hover:border-muted/50",
+      )}
+    >
+      <span className={cn("mt-0.5", on ? "text-accent" : "text-muted")}>{icon}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-semibold">{title}</span>
+        <span className="mt-0.5 block text-xs text-muted">{body}</span>
+      </span>
+      {on && <CircleCheck className="size-5 shrink-0 text-accent" aria-hidden />}
+    </button>
+  );
+}
+
+/** "Made for it" / "Speaks it well" / "May have an accent": colour, icon and words. */
+function FitTag({ d, code }: { d: VoiceDetail; code: LanguageCode }) {
+  const { t } = useTranslation();
+  const fit = voiceFit(d, code);
+  const Icon = fit === "weak" ? TriangleAlert : CircleCheck;
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1 text-[11px] font-medium",
+        fit === "weak" ? "text-warn" : "text-ok",
+      )}
+    >
+      <Icon className="size-3.5" aria-hidden />
+      {t(`agent.f.fit.${fit}`)}
+    </span>
   );
 }
 
@@ -294,7 +362,7 @@ function VoiceRow({
   d,
   selected,
   favourite,
-  usedFor,
+  needed,
   disabled,
   onPick,
   onFavourite,
@@ -303,21 +371,22 @@ function VoiceRow({
   d: VoiceDetail;
   selected: boolean;
   favourite: boolean;
-  usedFor: LanguageCode[];
+  needed: LanguageCode[];
   disabled?: boolean;
   onPick: () => void;
   onFavourite: () => void;
 }) {
   const { t } = useTranslation();
   const lang = (code: string) => t(`languages.${code}`, { defaultValue: code });
+  const weak = weakLanguages(d, needed);
   return (
     <li
       className={cn(
         "flex items-center gap-3 rounded-card border bg-surface px-3 py-2.5 transition-colors",
-        selected ? "border-accent bg-accent-soft/30 shadow-card" : "border-line hover:border-muted/50",
+        selected ? "border-accent bg-accent-soft/40 ring-1 ring-accent" : "border-line hover:border-muted/50",
       )}
     >
-      <PreviewButton url={voiceSampleUrl(id)} label={t("agent.f.playSample", { name: d.name })} />
+      <PreviewButton url={voiceSampleUrl(id)} label={t("agent.f.playSample", { name: d.name })} initial={d.name[0]} />
       <button
         type="button"
         role="radio"
@@ -326,32 +395,19 @@ function VoiceRow({
         onClick={onPick}
         className="min-w-0 flex-1 text-left disabled:cursor-default"
       >
-        <span className="flex flex-wrap items-center gap-1.5">
-          <span className="font-display text-[16px] leading-tight font-semibold">{d.name}</span>
-          <span
-            className={cn(
-              "rounded px-1.5 py-px text-[10px] font-semibold",
-              d.gender === "female" ? "bg-hot/10 text-hot" : "bg-accent-soft text-accent",
-            )}
-          >
-            {t(`agent.f.genders.${d.gender}`)}
-          </span>
-          <span className="rounded bg-surface-2 px-1.5 py-px text-[10px] font-medium text-muted capitalize">
-            {d.style}
+        <span className="flex flex-wrap items-baseline gap-x-2">
+          <span className="font-display text-[15px] leading-tight font-semibold">{d.name}</span>
+          <span className="text-xs text-muted">
+            {t(`agent.f.genders.${d.gender}`)} · {d.style}
           </span>
         </span>
-        <span className="mt-0.5 block truncate text-xs text-muted">
-          {t("agent.f.voiceSubtitle", {
-            lang: lang(d.native),
-            use: t(`agent.f.bestFor.${d.category}`),
-          })}
+        <span className="mt-0.5 block text-xs text-muted">
+          {t("agent.f.madeFor", { langs: d.made_for.map(lang).join(" + ") })}
         </span>
-        <span className="mt-1 block text-[10px] text-muted">
-          {t("agent.f.speaks")}: {d.speaks.map(lang).join(" · ")}
-        </span>
-        {usedFor.length > 0 && (
-          <span className="mt-1 block text-[11px] font-medium text-accent">
-            {t("agent.f.usedFor", { langs: usedFor.map(lang).join(", ") })}
+        {weak.length > 0 && (
+          <span className="mt-0.5 flex items-center gap-1 text-xs text-warn">
+            <TriangleAlert className="size-3 shrink-0" aria-hidden />
+            {t("agent.f.accentIn", { langs: weak.map(lang).join(", ") })}
           </span>
         )}
       </button>
@@ -381,10 +437,20 @@ function VoiceRow({
   );
 }
 
-/** Round play button for a preview; a dimmed, disabled one when the file is not there yet. */
-export function PreviewButton({ url, label }: { url: string; label: string }) {
+/** Round play button for a preview. With no recording: the `initial` when given, else a dimmed button. */
+export function PreviewButton({ url, label, initial }: { url: string; label: string; initial?: string }) {
   const { t } = useTranslation();
   const { available, playing } = usePreview(url);
+  if (initial && !available) {
+    return (
+      <span
+        aria-hidden
+        className="grid size-9 shrink-0 place-items-center rounded-full bg-accent-soft text-sm font-semibold text-accent"
+      >
+        {initial}
+      </span>
+    );
+  }
   return (
     <button
       type="button"

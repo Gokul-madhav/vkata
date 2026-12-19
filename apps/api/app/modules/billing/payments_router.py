@@ -4,6 +4,9 @@ GET  /billing/credits/packs    the packs, and whether payments are switched on (
 POST /billing/credits/order    an order for a pack (admins and owners)
 POST /billing/credits/verify   the browser's checkout result: signature checked, credits added
 POST /billing/razorpay/webhook Razorpay's `order.paid` / `payment.captured` (signature checked)
+GET  /billing/addons           monthly add-ons (incoming calls): price, paid until
+POST /billing/addons/order     an order for one add-on period (admins and owners); paid through
+                               the same /credits/verify and webhook
 
 Marking paid is idempotent (one purchase per Razorpay order), so the browser and the webhook
 can both arrive.
@@ -29,6 +32,7 @@ from app.database.tenant import set_tenant
 from app.modules.audit import actions
 from app.modules.audit.service import record
 from app.modules.billing import razorpay
+from app.modules.billing import service as billing
 from app.modules.billing.models import CreditPurchase, PaymentRoute
 
 log = logging.getLogger(__name__)
@@ -71,17 +75,35 @@ class VerifyIn(BaseModel):
 class PurchaseOut(BaseModel):
     status: str
     credits: int
+    kind: str = "credits"
+    ends_at: datetime | None = None  # an add-on: paid until
+
+
+class AddonOut(BaseModel):
+    code: str
+    name: str
+    rupees: int
+    days: int
+    required: bool  # False = free for everyone on this server
+    active: bool
+    active_until: datetime | None
+    payments_enabled: bool
+    key_id: str
+
+
+class AddonOrderIn(BaseModel):
+    code: Annotated[str, StringConstraints(max_length=20)]
 
 
 @router.get("/credits/packs", response_model=PacksOut)
-async def credit_packs(ctx: Viewer, settings: SettingsDep) -> PacksOut:
+async def credit_packs(ctx: Viewer, session: SessionDep, settings: SettingsDep) -> PacksOut:
     on = razorpay.enabled(settings)
     return PacksOut(
         enabled=on,
         key_id=settings.razorpay_key_id if on else "",
         packs=[
             PackOut(code=p.code, credits=p.credits, rupees=p.rupees)
-            for p in razorpay.packs(settings)
+            for p in await razorpay.packs(session, settings)
         ],
     )
 
@@ -92,7 +114,7 @@ async def create_order(
 ) -> OrderOut:
     if not razorpay.enabled(settings):
         raise AppError("payments_off", "Payments aren't set up yet. Add the Razorpay keys.", 409)
-    pack = next((p for p in razorpay.packs(settings) if p.code == body.pack), None)
+    pack = next((p for p in await razorpay.packs(session, settings) if p.code == body.pack), None)
     if pack is None:
         raise AppError("unknown_pack", "That credit pack doesn't exist.", 422)
     purchase_id = uuid.uuid4()
@@ -142,17 +164,26 @@ async def _mark_paid(
 ) -> None:
     if purchase.status == "paid":
         return  # already counted (browser and webhook can both arrive)
+    now = datetime.now(UTC)
     purchase.status, purchase.provider_payment_id = "paid", payment_id
-    purchase.paid_at = datetime.now(UTC)
+    purchase.paid_at = now
+    addon = purchase.kind != "credits"
+    if addon:
+        await billing.start_addon_period(session, purchase, now)
     record(
         session,
-        action=actions.BILLING_CREDITS_BOUGHT,
+        action=actions.BILLING_ADDON_BOUGHT if addon else actions.BILLING_CREDITS_BOUGHT,
         entity_type="credit_purchase",
         entity_id=purchase.id,
         organization_id=purchase.organization_id,
         actor_user_id=actor,
         request=request,
-        after={"credits": purchase.credits, "amount_paise": purchase.amount_paise},
+        after={"credits": purchase.credits, "amount_paise": purchase.amount_paise}
+        | (
+            {"addon": purchase.kind, "until": purchase.ends_at.isoformat()}
+            if addon and purchase.ends_at
+            else {}
+        ),
     )
 
 
@@ -181,7 +212,12 @@ async def verify(
         session, purchase, body.razorpay_payment_id, actor=ctx.user.id, request=request
     )
     await session.commit()
-    return PurchaseOut(status=purchase.status, credits=purchase.credits)
+    return PurchaseOut(
+        status=purchase.status,
+        credits=purchase.credits,
+        kind=purchase.kind,
+        ends_at=purchase.ends_at,
+    )
 
 
 def _paid_event(event: dict[str, Any]) -> tuple[str, str, int] | None:
@@ -236,3 +272,77 @@ async def webhook(  # noqa: PLR0911  (each early answer is a different case)
     await _mark_paid(session, purchase, payment_id[:40], actor=None, request=None)
     await session.commit()
     return Response(status_code=200)
+
+
+# ---- monthly add-ons ----
+
+
+@router.get("/addons", response_model=list[AddonOut])
+async def list_addons(ctx: Viewer, session: SessionDep, settings: SettingsDep) -> list[AddonOut]:
+    on = razorpay.enabled(settings)
+    out = []
+    for code, name in billing.ADDONS.items():
+        price = await billing.addon_price(session, code)
+        until = await billing.addon_until(session, ctx.organization_id, code)
+        out.append(
+            AddonOut(
+                code=code,
+                name=name,
+                rupees=price.rupees,
+                days=price.days,
+                required=settings.inbound_addon_required if code == "inbound" else True,
+                active=until is not None and until > datetime.now(UTC),
+                active_until=until,
+                payments_enabled=on,
+                key_id=settings.razorpay_key_id if on else "",
+            )
+        )
+    return out
+
+
+@router.post("/addons/order", response_model=OrderOut)
+async def order_addon(
+    body: AddonOrderIn, ctx: Admin, session: SessionDep, settings: SettingsDep
+) -> OrderOut:
+    if not razorpay.enabled(settings):
+        raise AppError("payments_off", "Payments aren't set up yet. Add the Razorpay keys.", 409)
+    price = await billing.addon_price(session, body.code)
+    name = billing.ADDONS[body.code]
+    pack = razorpay.Pack(code=body.code, credits=0, rupees=price.rupees)
+    purchase_id = uuid.uuid4()
+    order_id = await razorpay.create_order(
+        settings,
+        pack,
+        receipt=f"ad_{purchase_id.hex[:30]}",
+        notes={"organization_id": str(ctx.organization_id), "purchase_id": str(purchase_id)},
+    )
+    session.add(
+        CreditPurchase(
+            id=purchase_id,
+            organization_id=ctx.organization_id,
+            user_id=ctx.user.id,
+            pack=body.code,
+            kind=billing.addon_kind(body.code),
+            credits=0,
+            days=price.days,
+            amount_paise=pack.paise,
+            currency="INR",
+            provider_order_id=order_id,
+            status="created",
+        )
+    )
+    await session.flush()
+    session.add(
+        PaymentRoute(
+            provider_order_id=order_id, organization_id=ctx.organization_id, purchase_id=purchase_id
+        )
+    )
+    await session.commit()
+    return OrderOut(
+        order_id=order_id,
+        key_id=settings.razorpay_key_id,
+        amount_paise=pack.paise,
+        currency="INR",
+        credits=0,
+        name=f"{name} add-on, {price.days} days",
+    )

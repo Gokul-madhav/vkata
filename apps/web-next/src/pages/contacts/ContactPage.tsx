@@ -337,7 +337,7 @@ export function ContactPage() {
   const [adding, setAdding] = useState(false);
   const contact = useQuery({ queryKey: ["contact", contactId], queryFn: () => getContact(contactId) });
   if (contact.isPending) return <LoadingBlock rows={6} />;
-  if (contact.isError) return <ErrorState error={contact.error} onRetry={() => void contact.refetch()} />;
+  if (contact.isError) return <ErrorState page error={contact.error} onRetry={() => void contact.refetch()} />;
   const c = contact.data;
   return (
     <>

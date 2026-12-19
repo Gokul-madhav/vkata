@@ -9,6 +9,7 @@ import {
   Languages,
   MessageSquareQuote,
   Mic,
+  PhoneIncoming,
   Store,
   Trees,
   VolumeX,
@@ -25,7 +26,7 @@ import type {
 } from "../../api/agents";
 import { cn, Select, Switch, Textarea } from "../../components/kit";
 import { ambientSampleUrl } from "./samples";
-import { chosenVoice, PreviewButton, VoiceLibrary, voicesForAll } from "./VoiceLibrary";
+import { chosenVoice, PreviewButton, VoiceLibrary } from "./VoiceLibrary";
 
 const AMBIENT: { code: AmbientSound; icon: LucideIcon }[] = [
   { code: "none", icon: VolumeX },
@@ -107,19 +108,17 @@ function Group({
 export function VoiceSection({ config, set, catalog, disabled }: Props) {
   const { t } = useTranslation();
   const lang = (code: string) => t(`languages.${code}`, { defaultValue: code });
-  const model = config.providers.tts.model;
-  const details = catalog.voice_details?.[model];
   const first = config.languages[0] ?? "en-IN";
   const used = config.languages.map((l) => chosenVoice(config, catalog, l));
   const single = used.every((id) => id === used[0]) ? used[0] : undefined;
 
-  /** New language list; one voice for every language stays so if it can speak the new ones. */
+  /** New language list; one voice for every language stays one voice. */
   const setLanguages = (next: LanguageCode[]) => {
     if (!next.length) return;
     const voices = Object.fromEntries(
       Object.entries(config.voices).filter(([l]) => next.includes(l as LanguageCode)),
     );
-    if (single && voicesForAll(catalog, model, next).includes(single)) {
+    if (single) {
       for (const l of next) voices[l] = single;
     }
     set({ languages: next, voices });
@@ -133,101 +132,70 @@ export function VoiceSection({ config, set, catalog, disabled }: Props) {
   const makeFirst = (code: LanguageCode) =>
     setLanguages([code, ...config.languages.filter((c) => c !== code)]);
 
-  const selectedLabel = single
-    ? t("agent.f.selectedVoice", { name: details?.[single]?.name ?? single })
-    : t("agent.f.selectedVoices", { count: new Set(used).size });
-
   return (
     <div className="flex flex-col gap-6">
-      <div className="grid gap-5 lg:grid-cols-[minmax(280px,340px)_minmax(0,1fr)] lg:items-start">
-        <div className="flex flex-col gap-6">
-          <Panel icon={Languages} title={t("agent.f.language")} hint={t("agent.f.languagesHint")}>
-            <div className="flex flex-col gap-5">
-              <div>
-                <label htmlFor="vk-primary-lang" className="mb-1.5 block text-[13px] font-medium">
-                  {t("agent.f.primaryLanguage")}
-                </label>
-                <Select
-                  id="vk-primary-lang"
-                  value={first}
-                  disabled={disabled}
-                  onChange={(e) => makeFirst(e.target.value as LanguageCode)}
-                >
-                  {catalog.languages.map(({ code }) => (
-                    <option key={code} value={code}>
+      <Panel icon={Languages} title={t("agent.f.stepLanguages")} hint={t("agent.f.languagesHint")}>
+        <div className="grid gap-5 md:grid-cols-[minmax(220px,300px)_minmax(0,1fr)]">
+          <div>
+            <label htmlFor="vk-primary-lang" className="mb-1.5 block text-[13px] font-medium">
+              {t("agent.f.primaryLanguage")}
+            </label>
+            <Select
+              id="vk-primary-lang"
+              value={first}
+              disabled={disabled}
+              onChange={(e) => makeFirst(e.target.value as LanguageCode)}
+            >
+              {catalog.languages.map(({ code }) => (
+                <option key={code} value={code}>
+                  {lang(code)}
+                  {NATIVE[code] && NATIVE[code] !== lang(code) ? ` · ${NATIVE[code]}` : ""}
+                </option>
+              ))}
+            </Select>
+            <p className="mt-1.5 text-xs text-muted">
+              {t("agent.f.opensIn", { lang: lang(first) })}
+            </p>
+          </div>
+          <div>
+            <p className="mb-2 text-[13px] font-medium">{t("agent.f.alsoSpeaks")}</p>
+            <div className="flex flex-wrap gap-2">
+              {catalog.languages
+                .filter(({ code }) => code !== first)
+                .map(({ code }) => {
+                  const on = config.languages.includes(code);
+                  return (
+                    <button
+                      key={code}
+                      type="button"
+                      aria-pressed={on}
+                      disabled={disabled}
+                      onClick={() => toggle(code)}
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-control border px-3 py-1.5 text-sm transition-colors disabled:cursor-default",
+                        on
+                          ? "border-accent bg-accent-soft font-medium text-accent"
+                          : "border-line text-muted hover:border-muted/50 hover:text-ink",
+                      )}
+                    >
+                      {on && <Check className="size-3.5" strokeWidth={3} aria-hidden />}
                       {lang(code)}
-                      {NATIVE[code] && NATIVE[code] !== lang(code) ? ` · ${NATIVE[code]}` : ""}
-                    </option>
-                  ))}
-                </Select>
-                <p className="mt-1.5 text-xs text-muted">
-                  {t("agent.f.opensIn", { lang: lang(first) })}
-                </p>
-              </div>
-              <div>
-                <p className="mb-2 text-[13px] font-medium">{t("agent.f.alsoSpeaks")}</p>
-                <div className="flex flex-wrap gap-2">
-                  {catalog.languages
-                    .filter(({ code }) => code !== first)
-                    .map(({ code }) => {
-                      const on = config.languages.includes(code);
-                      return (
-                        <button
-                          key={code}
-                          type="button"
-                          aria-pressed={on}
-                          disabled={disabled}
-                          onClick={() => toggle(code)}
-                          className={cn(
-                            "inline-flex items-center gap-1.5 rounded-control border px-3 py-1.5 text-sm transition-colors disabled:cursor-default",
-                            on
-                              ? "border-accent bg-accent-soft font-medium text-accent"
-                              : "border-line text-muted hover:border-muted/50 hover:text-ink",
-                          )}
-                        >
-                          {on && <Check className="size-3.5" strokeWidth={3} aria-hidden />}
-                          {lang(code)}
-                        </button>
-                      );
-                    })}
-                </div>
-              </div>
+                    </button>
+                  );
+                })}
             </div>
-          </Panel>
-
-          <Panel
-            icon={Headset}
-            title={t("agent.f.ambient")}
-            hint={t("agent.f.ambientHint")}
-            action={
-              <Switch
-                label={t((config.ambient_sound ?? "none") === "none" ? "agent.f.off" : "agent.f.on")}
-                checked={(config.ambient_sound ?? "none") !== "none"}
-                disabled={disabled}
-                onChange={(on) => set({ ambient_sound: on ? "office" : "none" })}
-              />
-            }
-          >
-            <Ambient config={config} set={set} disabled={disabled} />
-          </Panel>
+          </div>
         </div>
+      </Panel>
 
-        <Panel
-          icon={Mic}
-          title={t("agent.f.voice")}
-          hint={t("agent.f.voiceLibraryHint")}
-          action={<span className="text-xs whitespace-nowrap text-muted">{selectedLabel}</span>}
-          flush
-          className="@container"
-        >
-          <VoiceLibrary config={config} set={set} catalog={catalog} disabled={disabled} />
-        </Panel>
-      </div>
+      <Panel icon={Mic} title={t("agent.f.stepVoice")} hint={t("agent.f.stepVoiceHint")} className="@container">
+        <VoiceLibrary config={config} set={set} catalog={catalog} disabled={disabled} />
+      </Panel>
 
       <div className="divide-y divide-line rounded-card border border-line bg-surface px-5 py-6 shadow-card">
       <Group
         icon={MessageSquareQuote}
-        title={t("agent.f.greeting")}
+        title={t("agent.f.stepGreeting")}
         hint={t("agent.f.greetingHint", { lang: lang(first), ph: NAME_TOKEN })}
       >
         <Greeting
@@ -235,6 +203,30 @@ export function VoiceSection({ config, set, catalog, disabled }: Props) {
           disabled={disabled}
           onChange={(greeting) => set({ greeting })}
         />
+      </Group>
+
+      <Group icon={PhoneIncoming} title={t("agent.f.inboundGreeting")} hint={t("agent.f.inboundGreetingHint", { lang: lang(first) })}>
+        <Textarea
+          aria-label={t("agent.f.inboundGreeting")}
+          rows={2}
+          maxLength={1000}
+          value={config.inbound_greeting ?? ""}
+          disabled={disabled}
+          placeholder={t("agent.f.inboundGreetingPlaceholder")}
+          onChange={(e) => set({ inbound_greeting: e.target.value })}
+        />
+      </Group>
+
+      <Group icon={Headset} title={t("agent.f.ambient")} hint={t("agent.f.ambientHint")}>
+        <div className="flex flex-col gap-4">
+          <Switch
+            label={t("agent.f.ambientOn")}
+            checked={(config.ambient_sound ?? "none") !== "none"}
+            disabled={disabled}
+            onChange={(on) => set({ ambient_sound: on ? "office" : "none" })}
+          />
+          {(config.ambient_sound ?? "none") !== "none" && <Ambient config={config} set={set} disabled={disabled} />}
+        </div>
       </Group>
 
       <Group
@@ -312,17 +304,12 @@ function Panel({
   icon: Icon,
   title,
   hint,
-  action,
-  flush,
   className,
   children,
 }: {
   icon: LucideIcon;
   title: string;
   hint?: string;
-  action?: ReactNode;
-  /** Children bring their own padding. */
-  flush?: boolean;
   className?: string;
   children: ReactNode;
 }) {
@@ -342,9 +329,8 @@ function Panel({
             {hint && <p className="mt-1 text-xs text-muted">{hint}</p>}
           </div>
         </div>
-        {action && <div className="shrink-0">{action}</div>}
       </header>
-      <div className={flush ? undefined : "p-5"}>{children}</div>
+      <div className="p-5">{children}</div>
     </section>
   );
 }
@@ -437,7 +423,7 @@ function Ambient({
   const on = current !== "none";
   return (
     <div className="flex flex-col gap-4">
-      <div role="radiogroup" aria-label={t("agent.f.ambient")} className="flex flex-col gap-2">
+      <div role="radiogroup" aria-label={t("agent.f.ambient")} className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
         {AMBIENT.filter((a) => a.code !== "none").map(({ code, icon: Icon }) => {
           const [name, description] = splitLabel(t(`agent.f.ambientSounds.${code}`));
           const selected = current === code;

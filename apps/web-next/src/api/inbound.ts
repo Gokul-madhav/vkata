@@ -19,6 +19,10 @@ export interface InboundState {
   answering: string[];
   connection: { ok: boolean; message: string; checked_at: string | null; failed: Record<string, string> };
   test_mode: boolean;
+  /** The monthly "Incoming calls" add-on. */
+  addon_required: boolean;
+  addon_active: boolean;
+  addon_until: string | null;
 }
 
 const base = (agentId: string) => `/api/v1/agents/${agentId}/inbound`;

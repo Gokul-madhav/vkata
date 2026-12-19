@@ -55,32 +55,29 @@ describe("web-next shell", () => {
   it("shows the four sidebar groups, the usage card and real overview numbers", async () => {
     signedIn();
     renderApp("/");
-    expect(await screen.findByRole("heading", { name: "Overview" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: /Priya$/ })).toBeInTheDocument();
     const nav = screen.getByRole("navigation", { name: "Main" });
     for (const g of ["Agents", "Results", "Calling", "Workspace"]) expect(within(nav).getByText(g)).toBeInTheDocument();
     expect(await screen.findByText("10 of 100 min")).toBeInTheDocument();
-    expect(await screen.findByText("Diwali site visits")).toBeInTheDocument();
-    expect(screen.getAllByText("75%")).toHaveLength(2); // tile + campaign row
-    // Status pills carry a word, not only a colour.
+    expect(await screen.findByText("75%")).toBeInTheDocument();
     expect(screen.getByText("Meeting scheduled")).toBeInTheDocument();
-    expect(screen.getByText("1 overdue")).toBeInTheDocument();
   });
 
   it("switches the whole UI to Telugu and Hindi", async () => {
     signedIn();
     renderApp("/");
-    await screen.findByRole("heading", { name: "Overview" });
+    await screen.findByRole("heading", { level: 1, name: /Priya$/ });
     fireEvent.change(screen.getByLabelText("Language"), { target: { value: "te" } });
-    expect(await screen.findByRole("heading", { name: "అవలోకనం" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "ఇటీవలి కాల్స్" })).toBeInTheDocument();
     expect(document.documentElement.lang).toBe("te");
     fireEvent.change(screen.getByLabelText("భాష"), { target: { value: "hi" } });
-    expect(await screen.findByRole("heading", { name: "ओवरव्यू" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "हाल की कॉल" })).toBeInTheDocument();
   });
 
   it("opens the command palette with Ctrl+K and navigates with the keyboard", async () => {
     signedIn();
     const { router } = renderApp("/");
-    await screen.findByRole("heading", { name: "Overview" });
+    await screen.findByRole("heading", { level: 1, name: /Priya$/ });
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     const input = await screen.findByRole("combobox", { name: "Type a page or an action…" });
     fireEvent.change(input, { target: { value: "kit" } });

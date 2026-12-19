@@ -9,7 +9,15 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from app.api.deps import CurrentUser, EmailDep, FirebaseDep, RedisDep, SessionDep, SettingsDep
+from app.api.deps import (
+    CurrentUser,
+    EmailDep,
+    FirebaseDep,
+    RedisDep,
+    SessionDep,
+    SettingsDep,
+    is_platform_admin,
+)
 from app.common import rate_limit
 from app.common.rate_limit import Limit
 from app.core.errors import AppError, error_body
@@ -426,7 +434,7 @@ async def reset_password(
 
 
 @router.get("/me", response_model=MeResponse)
-async def me(user: CurrentUser, session: SessionDep) -> MeResponse:
+async def me(user: CurrentUser, session: SessionDep, settings: SettingsDep) -> MeResponse:
     rows = (
         await session.execute(
             select(OrganizationMember.role, Organization)
@@ -451,4 +459,5 @@ async def me(user: CurrentUser, session: SessionDep) -> MeResponse:
             )
             for role, org in rows
         ],
+        platform_admin=is_platform_admin(settings, user),
     )

@@ -24,6 +24,8 @@ export interface Membership {
 export interface Me {
   user: { id: string; email: string; full_name: string; email_verified: boolean };
   memberships: Membership[];
+  /** The vkata operator (PLATFORM_ADMIN_EMAILS): sees the Admin screens. */
+  platform_admin?: boolean;
 }
 
 interface Tokens {

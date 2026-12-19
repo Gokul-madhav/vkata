@@ -69,7 +69,7 @@ async def test_chat_sends_prompt_greeting_and_knowledge(
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["reply"].startswith("A 2BHK starts")
-    assert body["version_no"] is None and body["prompt_template_version"] == "agent-prompt/v3"
+    assert body["version_no"] is None and body["prompt_template_version"] == "agent-prompt/v4"
     assert body["retrieved"][0]["document_id"] == faq.json()["id"] and body["retrieved"][0]["used"]
 
     sent = chat.requests[-1]

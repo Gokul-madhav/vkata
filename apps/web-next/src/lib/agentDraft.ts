@@ -24,6 +24,7 @@ export function newAgentConfig(catalog: Catalog): AgentConfig {
     ambient_sound: "none",
     ambient_volume: 0.3,
     greeting: "",
+    inbound_greeting: "",
     conversation_rules: [],
     business_info: "",
     objection_handling: [],

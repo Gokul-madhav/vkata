@@ -1,0 +1,63 @@
+/* Colour preview "Persimmon" (2026-12-19), switched on by ?look=persimmon (app/LookSwitch.tsx).
+   Palette: Brilliance #fdfcfc, Violet Essence #e6e4e6, No Way Rosé #f9b095, Palladium #b1b1b1,
+   Precious Persimmon #f87941, Night Black #2f3035. The other values are shades of these, made so
+   text stays readable. Dark text goes on the orange (white on it is too weak), and orange text is
+   a deeper orange. light-dark() follows the color-scheme that index.css already sets. */
+:root[data-look="persimmon"][data-look] {
+  --vk-bg: light-dark(#efedef, #242529);
+  --vk-surface: light-dark(#fdfcfc, #2f3035);
+  --vk-surface-2: light-dark(#f4f2f4, #3a3b41);
+  --vk-ink: light-dark(#2f3035, #fdfcfc);
+  --vk-muted: light-dark(#626369, #b8b8ba);
+  --vk-line: light-dark(#e0dde0, #484950);
+  --vk-accent: #f87941;
+  --vk-accent-ink: #2f3035;
+  --vk-accent-soft: light-dark(#fef0e9, #4b3a34);
+  --vk-accent-text: light-dark(#b04318, #f9b095);
+  --vk-hero-1: #2f3035;
+  --vk-hero-2: #3d3735;
+  --vk-hero-accent: #f9b095;
+  --vk-glow: rgb(248 121 65 / 0.24);
+  --vk-btn-shade: rgb(150 60 20 / 0.25);
+  --vk-head-1: #2f3035;
+  --vk-head-2: #5c4339;
+  --vk-mark-1: #f9b095;
+  --vk-mark-2: #f87941;
+  --vk-mark-ink: #2f3035;
+  /* Warnings move to yellow, away from the orange. */
+  --vk-warn: light-dark(#6f5800, #f0d264);
+  --vk-warn-bg: light-dark(#fcf3c4, #453f22);
+  --vk-hot: light-dark(#6f5800, #f0d264);
+  --vk-hot-bg: light-dark(#fcf3c4, #453f22);
+  --vk-hot-dot: light-dark(#cfa600, #f0d264);
+  --vk-ok: light-dark(#16794a, #74d69d);
+  --vk-ok-bg: light-dark(#e4f4ea, #24402f);
+  --vk-bad: light-dark(#b42318, #ff9d94);
+  --vk-bad-bg: light-dark(#fbe8e6, #4d2c2b);
+  --vk-neutral: light-dark(#55565c, #c6c6c9);
+  --vk-neutral-bg: light-dark(#ebe9eb, #414248);
+  --vk-series-1: #f87941;
+  --vk-series-2: light-dark(#2f3035, #b1b1b1);
+  --vk-shadow-lg: 0 18px 50px -12px rgb(47 48 53 / 0.28), 0 4px 12px rgb(47 48 53 / 0.06);
+}
+
+/* Landing page */
+[data-look="persimmon"] .lp {
+  --vk-accent-text: #f9b095; /* always on dark here */
+  --lp-bg: #2f3035;
+  --lp-ink: #fdfcfc;
+  --lp-muted: #c3c2c4;
+  --lp-cool: #f87941;
+  --lp-mid: #f98f5f;
+  --lp-warm: #f9b095;
+  --lp-on: #2f3035;
+  --lp-me: #f9b095;
+  --lp-title: #f87941;
+  --lp-body-1: #55565c;
+  --lp-body-2: #1c1d20;
+  --lp-screen-1: #3a3b41;
+  --lp-screen-2: #242529;
+  --lp-cta-1: #5c4339;
+  --lp-cta-2: #3a3638;
+  --lp-cta-3: #6b4535;
+}

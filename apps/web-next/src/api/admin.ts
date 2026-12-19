@@ -1,0 +1,152 @@
+import { apiRequest } from "./client";
+import type {
+  ComplianceProfile,
+  HeaderStatus,
+  KycStatus,
+  PhoneNumber,
+} from "./compliance";
+
+/** Shapes of apps/api/app/modules/platform_admin/router.py (platform admin only). */
+
+export interface AdminOrg {
+  id: string;
+  name: string;
+  slug: string;
+  created_at: string;
+  owner_email: string | null;
+  plan_code: string;
+  plan_name: string;
+  credits_used: number;
+  credits_limit: number;
+  kyc_status: KycStatus;
+  a2p_declaration_status: "not_declared" | "confirmed";
+  numbers: number;
+  numbers_waiting: number;
+  members: number;
+  /** The incoming-calls add-on is paid until (null = never bought). */
+  inbound_until: string | null;
+}
+
+export interface AdminAddonPrice {
+  code: string;
+  name: string;
+  rupees: number;
+  days: number;
+  required: boolean;
+}
+
+export interface AdminOrgDetail {
+  org: AdminOrg;
+  profile: ComplianceProfile;
+  numbers: PhoneNumber[];
+}
+
+export interface AdminNumber extends PhoneNumber {
+  organization_id: string;
+  organization_name: string;
+}
+
+export interface AdminSummary {
+  businesses: number;
+  users: number;
+  kyc_waiting: number;
+  numbers: number;
+  numbers_waiting: number;
+  platform: Record<string, string | number | boolean>;
+}
+
+export interface AdminPlan {
+  code: string;
+  name: string;
+  minutes_per_month: number;
+  max_concurrent_calls: number;
+  max_agents: number;
+  max_seats: number;
+  price_inr_month: string;
+  active: boolean;
+  businesses: number;
+}
+
+export type PlanInput = Omit<AdminPlan, "businesses">;
+
+export interface AdminPack {
+  code: string;
+  credits: number;
+  rupees: number;
+}
+
+export interface NumberChange {
+  label?: string;
+  a2p_declared?: boolean;
+  dlt_header_status?: HeaderStatus;
+  status?: "active" | "inactive";
+}
+
+const A = "/api/v1/admin";
+
+export const getAdminSummary = () =>
+  apiRequest<AdminSummary>("GET", `${A}/summary`);
+export const listAdminOrgs = () => apiRequest<AdminOrg[]>("GET", `${A}/orgs`);
+export const getAdminOrg = (id: string) =>
+  apiRequest<AdminOrgDetail>("GET", `${A}/orgs/${id}`);
+export const reviewCompliance = (
+  id: string,
+  body: {
+    kyc_status?: KycStatus;
+    a2p_declaration_status?: "not_declared" | "confirmed";
+  },
+) =>
+  apiRequest<ComplianceProfile>("PATCH", `${A}/orgs/${id}/compliance`, {
+    body,
+  });
+export const setOrgPlan = (id: string, code: string) =>
+  apiRequest<AdminOrg>("POST", `${A}/orgs/${id}/plan`, { body: { code } });
+export const grantCredits = (id: string, credits: number, note: string) =>
+  apiRequest<AdminOrg>("POST", `${A}/orgs/${id}/credits`, {
+    body: { credits, note },
+  });
+export const addOrgNumber = (
+  id: string,
+  body: {
+    number: string;
+    label?: string;
+    a2p_declared?: boolean;
+    dlt_header_status?: HeaderStatus;
+  },
+) => apiRequest<PhoneNumber>("POST", `${A}/orgs/${id}/numbers`, { body });
+export const editOrgNumber = (
+  orgId: string,
+  numberId: string,
+  body: NumberChange,
+) =>
+  apiRequest<PhoneNumber>("PATCH", `${A}/orgs/${orgId}/numbers/${numberId}`, {
+    body,
+  });
+export const removeOrgNumber = (orgId: string, numberId: string) =>
+  apiRequest<undefined>("DELETE", `${A}/orgs/${orgId}/numbers/${numberId}`);
+export const listAdminNumbers = () =>
+  apiRequest<AdminNumber[]>("GET", `${A}/numbers`);
+export const listAdminPlans = () =>
+  apiRequest<AdminPlan[]>("GET", `${A}/plans`);
+export const createAdminPlan = (body: PlanInput) =>
+  apiRequest<AdminPlan>("POST", `${A}/plans`, { body });
+export const updateAdminPlan = (
+  code: string,
+  body: Partial<Omit<PlanInput, "code">>,
+) => apiRequest<AdminPlan>("PATCH", `${A}/plans/${code}`, { body });
+export const getAdminPacks = () =>
+  apiRequest<{ packs: AdminPack[]; saved: boolean }>(
+    "GET",
+    `${A}/credit-packs`,
+  );
+export const saveAdminPacks = (packs: AdminPack[]) =>
+  apiRequest<{ packs: AdminPack[]; saved: boolean }>(
+    "PUT",
+    `${A}/credit-packs`,
+    { body: { packs } },
+  );
+export const listAdminAddons = () => apiRequest<AdminAddonPrice[]>("GET", `${A}/addons`);
+export const saveAdminAddon = (code: string, rupees: number, days: number) =>
+  apiRequest<AdminAddonPrice>("PUT", `${A}/addons/${code}`, { body: { rupees, days } });
+export const grantAddon = (orgId: string, code: string, days: number, note: string) =>
+  apiRequest<AdminOrg>("POST", `${A}/orgs/${orgId}/addons`, { body: { code, days, note } });

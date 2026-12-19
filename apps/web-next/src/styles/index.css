@@ -18,6 +18,15 @@
   --vk-accent: #6d4aed;
   --vk-accent-ink: #ffffff;
   --vk-accent-soft: #f1edfe;
+  --vk-accent-text: var(--vk-accent); /* accent used as text or a thin icon */
+  --vk-hero-accent: #c4b2ff;
+  --vk-glow: rgb(124 82 255 / 0.28);
+  --vk-btn-shade: rgb(60 30 160 / 0.25);
+  --vk-head-1: var(--vk-accent); /* assistant header and round button */
+  --vk-head-2: color-mix(in srgb, var(--vk-accent) 50%, #0b0614);
+  --vk-mark-1: #8f6bff;
+  --vk-mark-2: #5a35d8;
+  --vk-mark-ink: #ffffff;
   --vk-hero-1: #160e2a;
   --vk-hero-2: #2a1950;
   --vk-hot: #8a5d00;
@@ -108,6 +117,7 @@
   --color-muted: var(--vk-muted);
   --color-line: var(--vk-line);
   --color-accent: var(--vk-accent);
+  --text-color-accent: var(--vk-accent-text);
   --color-accent-ink: var(--vk-accent-ink);
   --color-accent-soft: var(--vk-accent-soft);
   --color-hero-1: var(--vk-hero-1);
@@ -164,7 +174,7 @@ h2 {
 /* The dark hero card on Home: deep plum with a soft violet glow. */
 .vk-hero {
   background:
-    radial-gradient(60% 80% at 50% 45%, rgb(124 82 255 / 0.28), transparent 70%),
+    radial-gradient(60% 80% at 50% 45%, var(--vk-glow), transparent 70%),
     linear-gradient(135deg, var(--vk-hero-1), var(--vk-hero-2));
 }
 

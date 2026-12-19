@@ -522,7 +522,7 @@ function TestLead({ agentId, live }: { agentId: string; live: boolean }) {
   );
 }
 
-function CallNow({ agentId, lead }: { agentId: string; lead: Lead }) {
+function CallNow({ agentId, lead, live }: { agentId: string; lead: Lead; live: boolean }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const toast = useToast();
@@ -535,15 +535,26 @@ function CallNow({ agentId, lead }: { agentId: string; lead: Lead }) {
     onError: (e) => toast(errorLines(e)[0] ?? t("instant.leads.callFailed"), "bad"),
   });
   return (
-    <Button size="sm" variant="secondary" className="mt-1.5" disabled={call.isPending} icon={<PhoneOutgoing className="size-3.5" aria-hidden />} onClick={() => call.mutate()}>
-      {t("instant.leads.callNow")}
-    </Button>
+    <>
+      <Button
+        size="sm"
+        variant="secondary"
+        className="mt-1.5"
+        disabled={call.isPending || !live}
+        title={live ? undefined : t("instant.leads.callNowOff")}
+        icon={<PhoneOutgoing className="size-3.5" aria-hidden />}
+        onClick={() => call.mutate()}
+      >
+        {t("instant.leads.callNow")}
+      </Button>
+      {!live && <p className="mt-1 max-w-56 text-xs text-muted">{t("instant.leads.callNowOff")}</p>}
+    </>
   );
 }
 
 const CALLABLE = new Set<LeadStatus>(["held", "waiting", "skipped"]);
 
-function Leads({ agentId, canEdit }: { agentId: string; canEdit: boolean }) {
+function Leads({ agentId, canEdit, live }: { agentId: string; canEdit: boolean; live: boolean }) {
   const { t } = useTranslation();
   const leads = useQuery({ queryKey: ["instant-leads", agentId], queryFn: () => listLeads(agentId), refetchInterval: 15_000 });
   if (leads.isPending) return <LoadingBlock rows={3} />;
@@ -587,7 +598,7 @@ function Leads({ agentId, canEdit }: { agentId: string; canEdit: boolean }) {
                     {l.call_status ? t("instant.leads.callStatus", { status: l.call_status }) : t("instant.leads.open")}
                   </Link>
                 ) : canEdit && CALLABLE.has(l.status) && l.phone_e164 ? (
-                  <CallNow agentId={agentId} lead={l} />
+                  <CallNow agentId={agentId} lead={l} live={live} />
                 ) : (
                   <span className="text-muted">—</span>
                 )}
@@ -621,7 +632,7 @@ export function InstantPanel({ agentId, canEdit }: { agentId: string; canEdit: b
       <>
         {intro}
         <Section icon={<Users />} title={t("instant.leads.title")}>
-          <Leads agentId={agentId} canEdit={canEdit} />
+          <Leads agentId={agentId} canEdit={canEdit} live={false} />
         </Section>
       </>
     );
@@ -695,7 +706,7 @@ export function InstantPanel({ agentId, canEdit }: { agentId: string; canEdit: b
           <TestLead agentId={agentId} live={s.live} />
         </Section>
         <Section icon={<Users />} title={t("instant.leads.title")}>
-          <Leads agentId={agentId} canEdit={canEdit} />
+          <Leads agentId={agentId} canEdit={canEdit} live={s.live} />
         </Section>
       </div>
     </div>

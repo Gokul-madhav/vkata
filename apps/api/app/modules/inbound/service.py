@@ -231,6 +231,10 @@ async def answer(  # noqa: PLR0911  (one early return per refusal)
         or agent.current_version_id is None
     ):
         return xml.speak_hangup_response(NOT_IN_SERVICE), []
+    if not await billing.inbound_allowed(s, settings, org_id, when):
+        # The monthly "Incoming calls" add-on is not active (never bought, or ran out).
+        log.info("incoming call refused: no incoming-calls add-on", extra={"org": str(org_id)})
+        return xml.speak_hangup_response(NOT_IN_SERVICE), []
     if await billing.dial_block_reason(s, org_id, when):
         return xml.speak_hangup_response(NO_MINUTES), []
     if caller and await s.scalar(
@@ -280,7 +284,9 @@ async def answer(  # noqa: PLR0911  (one early return per refusal)
         )
         return xml.speak_hangup_response(ALL_BUSY), []
     await handle_provider_event(s, call.id, "answered", settings, occurred_at=when)
-    return await connect_xml(s, settings, call, provider, when, first_answer=True)
+    return await connect_xml(
+        s, settings, call, provider, when, first_answer=True, ring_s=settings.inbound_ring_s
+    )
 
 
 async def _contact(s: AsyncSession, org_id: uuid.UUID, caller: str | None) -> Contact | None:

@@ -84,4 +84,20 @@ export interface RazorpayResult {
 export const listCreditPacks = () => apiRequest<CreditPacks>("GET", "/api/v1/billing/credits/packs");
 export const createCreditOrder = (pack: string) => apiRequest<CreditOrder>("POST", "/api/v1/billing/credits/order", { body: { pack } });
 export const verifyCreditPayment = (r: RazorpayResult) =>
-  apiRequest<{ status: string; credits: number }>("POST", "/api/v1/billing/credits/verify", { body: r });
+  apiRequest<{ status: string; credits: number; kind: string; ends_at: string | null }>("POST", "/api/v1/billing/credits/verify", { body: r });
+
+/** Monthly add-ons (payments_router.py): first one is "inbound" (incoming calls). */
+export interface Addon {
+  code: string;
+  name: string;
+  rupees: number;
+  days: number;
+  /** False = free for everyone on this server. */
+  required: boolean;
+  active: boolean;
+  active_until: string | null;
+  payments_enabled: boolean;
+  key_id: string;
+}
+export const listAddons = () => apiRequest<Addon[]>("GET", "/api/v1/billing/addons");
+export const orderAddon = (code: string) => apiRequest<CreditOrder>("POST", "/api/v1/billing/addons/order", { body: { code } });

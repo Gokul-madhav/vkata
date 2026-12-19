@@ -702,7 +702,10 @@ async def _schedule(  # noqa: PLR0917
         or c.status != "running"
     ):
         lead.status = "waiting"
-        lead.reason = "The agent isn't taking calls yet, so this lead was saved without a call."
+        lead.reason = (
+            "Take leads is switched off, so this lead was saved without a call. Choose a calling "
+            "number, switch on Take leads, then press Call now."
+        )
         await session.flush()
         return
     if (
@@ -818,6 +821,13 @@ async def call_now(
         raise AppError("lead_not_found", "Lead not found", 404)
     if lead.status not in CALLABLE_LATER:
         raise AppError("lead_not_callable", "This lead already has a call.", 409)
+    if not setup.live:
+        raise AppError(
+            "instant_not_live",
+            "Switch on Take leads at the top of the Instant leads tab first (choose a calling "
+            "number in Calling rules). Then press Call now.",
+            409,
+        )
     contact = await session.get(Contact, lead.contact_id) if lead.contact_id else None
     if contact is None or contact.deleted_at is not None:
         raise AppError("lead_not_callable", "This person's details were removed.", 409)

@@ -5,6 +5,7 @@
 1. **Login tokens.** A 15-minute access token (JWT) plus a 30-day refresh token in a secure httpOnly cookie, rotated on every use. If a stolen refresh token is reused, the whole session family is killed.
 2. **Org on every request.** The website sends `X-Org-Id`. The api checks you are really a member of that org **on every request** (so removing someone works instantly).
 3. **Roles.** owner > admin > manager > agent > viewer. Too low a role → 403.
+   **Platform admin** (the Vakta operator, separate from these roles): a user whose email is in `PLATFORM_ADMIN_EMAILS` and is **confirmed** (so nobody can claim it by signing up first). Only they reach `/api/v1/admin` (others get 404). They act inside one business at a time: the api sets that business's tenant context, so RLS still applies, and the change goes into that business's audit log.
 4. **Row Level Security (RLS) in PostgreSQL**, the strongest layer. The api connects as `app_user`, which **cannot bypass RLS**. Each transaction sets `app.current_org_id`, and the database itself hides every row from other orgs. If the code forgets a filter, the database still blocks it. If the org is missing, **no rows** are visible.
 5. **Cross-org access returns 404** (as if the thing doesn't exist).
 6. **Plivo webhooks are signature-checked** (V3 signatures).
@@ -37,6 +38,8 @@ India (TRAI rules + DPDP data law) is strict about automated calls. Before **eve
 - Inside the **calling window** in the contact's time zone, **and** inside the platform window (09:00–21:00) in **India time**. Only Indian (+91) numbers are called, so a contact saved with another time zone can never be called at night in India
 
 An opt-out said on a call is saved by the agent's tool; if that fails, it is saved anyway when the call ends with reason `opt_out`. Production refuses to start with `DIAL_ALLOWLIST` set (those numbers could be test-called by any organization).
+
+**Who approves KYC and DLT headers.** When `PLATFORM_ADMIN_EMAILS` is set, a business can only **submit** its KYC (status "submitted") and its numbers start with the DLT header "pending". Only the platform admin (Vakta admin → Businesses / Numbers) marks them approved or rejected, and only then does the gate let calls through. If a business changes its KYC document after approval, it goes back to "submitted". Without `PLATFORM_ADMIN_EMAILS`, businesses still self-attest (old behaviour, for local testing).
 
 So if a campaign "doesn't call anyone", check *Settings → Compliance* and the contacts' consent first.
 Details: `docs/compliance.md`, `docs/decisions/0007-contacts-compliance-campaigns.md`.

@@ -46,8 +46,9 @@ class Campaign(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
     agent_version_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("agent_versions.id", ondelete="RESTRICT"), nullable=False
     )
+    # SET NULL: an unlinked number frees itself from past campaigns (migration 0017).
     phone_number_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("phone_numbers.id", ondelete="RESTRICT")
+        ForeignKey("phone_numbers.id", ondelete="SET NULL")
     )
     call_category: Mapped[str] = mapped_column(
         String(20), nullable=False

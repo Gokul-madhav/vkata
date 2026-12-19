@@ -7,6 +7,7 @@
  *   serialised across tabs (Web Locks), because the server treats a reused refresh token as theft.
  * - The selected org goes in X-Org-Id; the server checks it against membership.
  */
+import i18n from "../i18n";
 
 export const API_BASE_URL: string = (import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000").replace(
   /\/+$/,
@@ -206,9 +207,17 @@ export function apiGet<T>(path: string, options: RequestOptions = {}): Promise<T
   return apiRequest<T>("GET", path, options);
 }
 
-/** Human-readable lines for an error: policy problems, field errors, or the message. */
+/** Human-readable lines for an error: policy problems, field errors, or the message.
+ * Technical text (network failures, crashes, unexplained server errors) is replaced by plain words. */
 export function errorLines(error: unknown): string[] {
-  if (!(error instanceof ApiError)) return [error instanceof Error ? error.message : String(error)];
+  if (!(error instanceof ApiError)) {
+    const technical = !(error instanceof Error) || /^(Type|Reference|Syntax|Range)Error$/.test(error.name);
+    if (!technical) return [error.message];
+    console.error(error);
+    return [i18n.t("errorPage.serverBody")];
+  }
+  if (error.status === 0) return [i18n.t("errorPage.offlineBody")];
+  if (error.status >= 500 && ["http_error", "internal_error"].includes(error.code)) return [i18n.t("errorPage.serverBody")];
   const d = error.details;
   if (Array.isArray(d) && d.every((x) => typeof x === "string")) return d as string[];
   // Compliance blockers: { reasons: [{ code, message }] } (campaign start/schedule).

@@ -86,6 +86,8 @@ async def test_incoming_call_is_answered_by_the_agent(
     r = await plivo(pclient, psettings, ANSWER, form)
     assert r.status_code == 200, r.text
     assert "<Stream" in r.text and "wss://voice.example.test/ws/plivo" in r.text
+    # It rings 3 seconds before the agent picks up: <Wait> comes first.
+    assert r.text.index('<Wait length="3" />') < r.text.index("<Stream")
     assert (
         await count(
             engine,
@@ -100,9 +102,9 @@ async def test_incoming_call_is_answered_by_the_agent(
     # The caller is now a contact.
     assert await count(engine, "SELECT count(*) FROM contacts WHERE source = 'inbound'") == 1
 
-    # Plivo asks again for the same call: same answer, no second call.
+    # Plivo asks again for the same call: same answer (no second ring), no second call.
     r = await plivo(pclient, psettings, ANSWER, form)
-    assert "<Stream" in r.text
+    assert "<Stream" in r.text and "<Wait" not in r.text
     assert await count(engine, "SELECT count(*) FROM calls") == 1
 
     # It shows in the call list as incoming.
@@ -282,3 +284,40 @@ async def test_callback_for_an_incoming_call_explains_why_not(
     )
     assert r.status_code == 422, r.text
     assert "Incoming calls" in r.json()["error"]["message"]
+
+
+async def test_incoming_call_has_its_own_greeting_and_records_after_ringing(
+    pclient: httpx.AsyncClient,  # noqa: F811
+    psettings: ApiSettings,  # noqa: F811
+    factory: Factory,
+    tasks: RecordingTaskQueue,
+) -> None:
+    org, number = await answering_org(pclient, factory)
+    r = await plivo(pclient, psettings, ANSWER, ring(number))
+    token = r.text.split('extraHeaders="t=')[1].split('"')[0]
+    # Not picked up yet while it rings: recording waits for the voice stream.
+    assert not [t for t in tasks.sent if t[0] == "telephony.start_recording"]
+    r = await pclient.post("/internal/v1/voice-sessions", json={"token": token})
+    assert r.status_code == 200, r.text
+    agent = r.json()["agent"]
+    # No incoming greeting written: the default "thanks for calling", not the outgoing one.
+    assert agent["config"]["greeting"].startswith("Hello, thank you for calling")
+    assert "This is an incoming call" in agent["system_prompt"]
+    assert "Hello! This is Asha from Sunrise Homes." not in agent["system_prompt"]
+    assert [t for t in tasks.sent if t[0] == "telephony.start_recording"]
+
+    # The agent's own incoming greeting wins.
+    r = await pclient.patch(
+        f"{API}/agents/{org.agent_id}",
+        json={"config": {"inbound_greeting": "Sunrise Homes, Asha speaking. How can I help?"}},
+        headers=org.h,
+    )
+    assert r.status_code == 200, r.text
+    r = await pclient.post(f"{API}/agents/{org.agent_id}/publish", json={}, headers=org.h)
+    assert r.status_code in (200, 201), r.text
+    r = await plivo(pclient, psettings, ANSWER, ring(number, caller="+919812345671"))
+    token = r.text.split('extraHeaders="t=')[1].split('"')[0]
+    r = await pclient.post("/internal/v1/voice-sessions", json={"token": token})
+    assert (
+        r.json()["agent"]["config"]["greeting"] == "Sunrise Homes, Asha speaking. How can I help?"
+    )

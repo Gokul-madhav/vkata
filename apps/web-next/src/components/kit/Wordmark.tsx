@@ -7,12 +7,12 @@ export function Wordmark({ className, compact }: { className?: string; compact?:
     <svg viewBox="0 0 32 32" className="h-[1.05em] w-[1.05em] shrink-0" aria-hidden>
       <defs>
         <linearGradient id="vk-mark" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#8f6bff" />
-          <stop offset="1" stopColor="#5a35d8" />
+          <stop offset="0" style={{ stopColor: "var(--vk-mark-1)" }} />
+          <stop offset="1" style={{ stopColor: "var(--vk-mark-2)" }} />
         </linearGradient>
       </defs>
       <rect width="32" height="32" rx="9" fill="url(#vk-mark)" />
-      <g stroke="#fff" strokeWidth="2.6" strokeLinecap="round">
+      <g style={{ stroke: "var(--vk-mark-ink)" }} strokeWidth="2.6" strokeLinecap="round">
         <path d="M9.5 13.5v5" />
         <path d="M14 9.5v13" />
         <path d="M18.5 12v8" />
@@ -25,7 +25,7 @@ export function Wordmark({ className, compact }: { className?: string; compact?:
       {mark}
       {!compact && (
         <span aria-hidden>
-          vakt<span className="text-accent">ā</span>
+          vakt<span className="text-[var(--vk-mark-text,var(--vk-accent-text))]">ā</span>
         </span>
       )}
     </span>

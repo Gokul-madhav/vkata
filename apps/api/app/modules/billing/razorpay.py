@@ -15,9 +15,12 @@ import hmac
 from dataclasses import dataclass
 
 import httpx
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
 from app.core.settings import ApiSettings
+from app.modules.billing.models import CreditPack
 
 API = "https://api.razorpay.com/v1"
 
@@ -33,7 +36,19 @@ class Pack:
         return self.rupees * 100
 
 
-def packs(settings: ApiSettings) -> list[Pack]:
+async def packs(session: AsyncSession, settings: ApiSettings) -> list[Pack]:
+    """The packs on sale: the ones the platform admin saved, else the CREDIT_PACKS setting."""
+    rows = (
+        (await session.execute(select(CreditPack).order_by(CreditPack.position, CreditPack.code)))
+        .scalars()
+        .all()
+    )
+    if rows:
+        return [Pack(r.code, r.credits, r.rupees) for r in rows]
+    return setting_packs(settings)
+
+
+def setting_packs(settings: ApiSettings) -> list[Pack]:
     out = []
     for part in settings.credit_packs.split(","):
         bits = part.strip().split(":")

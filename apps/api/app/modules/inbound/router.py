@@ -17,6 +17,7 @@ from app.api.deps import Manager, RedisDep, SessionDep, SettingsDep
 from app.core.settings import ApiSettings
 from app.modules.agents.models import Agent
 from app.modules.agents.service import get_agent
+from app.modules.billing import service as billing
 from app.modules.inbound import service
 from app.modules.telephony.plivo import inbound_app
 
@@ -48,6 +49,10 @@ class InboundOut(BaseModel):
     answering: list[str]  # E.164 numbers this agent answers
     connection: Connection
     test_mode: bool  # TELEPHONY_PROVIDER=fake: no real phone line
+    # The monthly "Incoming calls" add-on: without it, calls hear "not taking calls".
+    addon_required: bool
+    addon_active: bool
+    addon_until: datetime | None
 
 
 class NumbersIn(BaseModel):
@@ -71,7 +76,11 @@ async def _state(
     )
     if settings.telephony_provider != "plivo":
         conn = Connection(ok=True, message="Test mode: no real phone line.")
+    until = await billing.addon_until(session, agent.organization_id, "inbound")
     return InboundOut(
+        addon_required=settings.inbound_addon_required,
+        addon_active=until is not None and until > datetime.now(UTC),
+        addon_until=until,
         agent_published=agent.current_version_id is not None,
         numbers=[
             NumberOut(

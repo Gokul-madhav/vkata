@@ -50,7 +50,7 @@ if not %errorlevel%==0 (
 
 echo.
 echo [3/4] Real phone calls need the ngrok tunnel (Plivo must reach your laptop).
-choice /C YN /T 15 /D N /M "      Start the tunnel now? (No in 15 seconds)"
+choice /C YN /T 15 /D Y /M "      Start the tunnel now? (No in 15 seconds)"
 if errorlevel 2 goto open_browser
 start "Vakta tunnel - keep open for phone calls" cmd /k python scripts\tunnel.py --write-env
 echo       The tunnel opens in its own window. Keep that window open during calls.

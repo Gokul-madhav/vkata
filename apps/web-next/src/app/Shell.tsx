@@ -27,7 +27,7 @@ import { getBilling } from "../api/billing";
 import { useAuth } from "../auth/AuthProvider";
 import { CommandPalette, DropdownMenu, IconButton, Wordmark, cn, type Command } from "../components/kit";
 import { LANGUAGES } from "../i18n";
-import { HOME, NAV, NAV_ITEMS, oldAppUrl, type NavItem } from "./nav";
+import { ADMIN_GROUP, HOME, NAV, NAV_ITEMS, oldAppUrl, type NavItem } from "./nav";
 import { useIsWidePage } from "./pageWidth";
 import { SetupGuide } from "./SetupGuide";
 import { useTheme, type ThemeChoice } from "./theme";
@@ -236,7 +236,8 @@ function AgentsRow({ item, collapsed, onNavigate }: { item: NavItem; collapsed: 
 
 function Sidebar({ collapsed, onNavigate, onSearch }: { collapsed: boolean; onNavigate?: () => void; onSearch: () => void }) {
   const { t } = useTranslation();
-  const { org } = useAuth();
+  const { org, me } = useAuth();
+  const groups = me?.platform_admin ? [...NAV, ADMIN_GROUP] : NAV;
   const canBuild = org ? atLeast(org.role, "manager") : false;
   return (
     <div className="flex h-full flex-col gap-4 px-3 py-5">
@@ -270,7 +271,7 @@ function Sidebar({ collapsed, onNavigate, onSearch }: { collapsed: boolean; onNa
             <NavRow item={HOME} collapsed={collapsed} onNavigate={onNavigate} end />
           </li>
         </ul>
-        {NAV.map((g) => (
+        {groups.map((g) => (
           <div key={g.label} data-tour={`nav-${g.label.split(".")[1]}`}>
             {!collapsed && <div className="vk-eyebrow px-2.5 pb-1.5">{t(g.label)}</div>}
             <ul className="space-y-0.5">
@@ -413,7 +414,7 @@ function ShellFrame() {
   const commands = useMemo<Command[]>(() => {
     const go = t("palette.goTo");
     const act = t("palette.actions");
-    const pages: Command[] = NAV_ITEMS.map((item) => {
+    const pages: Command[] = NAV_ITEMS.filter((item) => item.to !== "/admin").map((item) => {
       const Icon = item.icon;
       return {
         id: `go-${item.to}`,

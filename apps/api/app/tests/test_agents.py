@@ -58,6 +58,16 @@ async def test_create_fills_defaults_and_lists(client: httpx.AsyncClient, factor
     assert listed["items"][0]["languages"] == ["te-IN", "en-IN"]
 
 
+async def test_one_voice_can_speak_every_language(
+    client: httpx.AsyncClient, factory: Factory
+) -> None:
+    h, _ = await owner_ctx(factory)
+    langs = ["en-IN", "hi-IN", "te-IN", "ta-IN", "kn-IN", "ml-IN"]
+    voices = dict.fromkeys(langs, "pooja_te_conversation")
+    agent = await create(client, h, languages=langs, voices=voices)
+    assert agent["config"]["voices"] == voices
+
+
 async def test_invalid_config_is_rejected(client: httpx.AsyncClient, factory: Factory) -> None:
     h, _ = await owner_ctx(factory)
     for bad in (
@@ -116,7 +126,7 @@ async def test_publish_flow_and_version_history(
     assert v1.status_code == 201, v1.text
     assert v1.json()["version_no"] == 1
     assert "You are Asha" in v1.json()["system_prompt"]
-    assert v1.json()["prompt_template_version"] == "agent-prompt/v3"
+    assert v1.json()["prompt_template_version"] == "agent-prompt/v4"
 
     again = await client.post(f"{url}/publish", json={}, headers=h)
     assert again.status_code == 409 and again.json()["error"]["code"] == "no_changes"

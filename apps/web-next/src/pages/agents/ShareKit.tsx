@@ -19,6 +19,7 @@ export function ShareKit({ url, business }: { url: string; business: string }) {
         (d) => live && setQr(d),
         () => live && setQr(null),
       ),
+      () => undefined, // the QR code is an extra: without it the links still work
     );
     return () => {
       live = false;

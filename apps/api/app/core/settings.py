@@ -7,7 +7,7 @@ from decimal import Decimal
 from functools import lru_cache
 from typing import Literal, Self
 
-from pydantic import SecretStr, model_validator
+from pydantic import Field, SecretStr, model_validator
 
 from shared_schemas.settings import BaseServiceSettings
 
@@ -156,6 +156,12 @@ class ApiSettings(BaseServiceSettings):
     answer_speak_disclosures: bool = False
     # transfer_to_human: how long the <Dial> to the human rings.
     transfer_ring_timeout_s: int = 30
+    # Incoming calls ring this many seconds before the agent picks up (Plivo <Wait> before the
+    # stream delays answering; the caller hears normal ringing and nothing is billed). 0 = at once.
+    inbound_ring_s: int = Field(default=3, ge=0, le=15)
+    # Incoming calls are a paid monthly add-on (Billing -> Incoming calls; price in Vakta admin).
+    # Without an active add-on an incoming call hears "not taking calls". False = free for all.
+    inbound_addon_required: bool = True
     # Browser voice test (agent console): where the browser opens the voice WebSocket, and how
     # long its single-use ticket lives.
     browser_voice_ws_url: str = "ws://localhost:8001"
@@ -204,7 +210,8 @@ class ApiSettings(BaseServiceSettings):
     razorpay_key_id: str = ""
     razorpay_key_secret: SecretStr = SecretStr("")
     razorpay_webhook_secret: SecretStr = SecretStr("")
-    # Credit packs: "code:credits:rupees,..." (1 credit = 1 call minute).
+    # Credit packs: "code:credits:rupees,..." (1 credit = 1 call minute). Only the starting
+    # list: once the platform admin saves packs (Admin -> Credit packs), the saved list wins.
     credit_packs: str = "starter:100:499,growth:500:2299,scale:1000:3999"
     # In-app assistant (chat bubble): effort for its model turns, and its own rate limit.
     assistant_effort: str = "low"
@@ -223,6 +230,11 @@ class ApiSettings(BaseServiceSettings):
     billing_provider: Literal["manual"] = "manual"
     # Owners may switch plans themselves while billing_provider is manual (dev/pilot only).
     billing_self_serve_plans: bool = True
+    # Platform admins (the vkata operator, not a customer): comma-separated emails. Such a user,
+    # with a confirmed email, gets the Admin screens: every business, KYC/DLT approval, plans
+    # and prices, credit packs, calling numbers. When set, businesses can no longer approve
+    # their own KYC or DLT headers (they submit, the platform admin approves).
+    platform_admin_emails: str = ""
     webhook_timeout_s: float = 10.0
     webhook_max_attempts: int = 6
     # Local receivers (http://, localhost, private IPs). Never in staging/production.
@@ -244,6 +256,12 @@ class ApiSettings(BaseServiceSettings):
     @property
     def dial_allowlist_set(self) -> frozenset[str]:
         return frozenset(n.strip() for n in self.dial_allowlist.split(",") if n.strip())
+
+    @property
+    def platform_admin_set(self) -> frozenset[str]:
+        return frozenset(
+            e.strip().lower() for e in self.platform_admin_emails.split(",") if e.strip()
+        )
 
     @property
     def migration_url(self) -> str:

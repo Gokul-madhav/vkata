@@ -9,6 +9,7 @@ import { useAuth } from "../../auth/AuthProvider";
 import { Button, Card, ChartCard, ErrorState, LoadingBlock, Notice, PageHeader, StatusPill, TrendChart, cn } from "../../components/kit";
 import { dateTime } from "../../lib/format";
 import { useValueLabel } from "../../lib/labels";
+import { AddonCard } from "./AddonCard";
 import { BuyCredits } from "./BuyCredits";
 
 const UNITS: Record<string, string> = { seconds: "s", tokens: "tokens", characters: "chars", minutes: "min", currency: "" };
@@ -123,6 +124,7 @@ export function BillingPage() {
             <MeterTile label={t("billing.agents")} m={billing.data.agents} />
             <MeterTile label={t("billing.seats")} m={billing.data.seats} />
           </div>
+          <AddonCard code="inbound" canBuy={isAdmin} />
           <BuyCredits canBuy={isAdmin} />
           <div className="grid gap-5 lg:grid-cols-5">
             <ChartCard title={t("billing.perDay")} className="lg:col-span-3">

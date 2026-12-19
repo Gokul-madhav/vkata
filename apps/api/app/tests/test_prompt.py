@@ -63,7 +63,7 @@ def _check(name: str, actual: str) -> None:
 
 def test_template_version_is_pinned() -> None:
     # Changing the template without bumping the version would mislabel published agents.
-    assert TEMPLATE_VERSION == "agent-prompt/v3"
+    assert TEMPLATE_VERSION == "agent-prompt/v4"
 
 
 def test_minimal_config_snapshot() -> None:
@@ -91,6 +91,13 @@ def test_empty_sections_are_left_out() -> None:
     assert "## Handling objections" not in prompt
     assert "## Handing over to a person" not in prompt
     assert "## How to speak" in prompt  # fixed rules are always there
+
+
+def test_care_rules_are_always_there_and_stay_honest() -> None:
+    prompt = build_system_prompt("Asha", AgentConfig())
+    assert "## Upset callers and personal questions" in prompt
+    assert "sincere sorry" in prompt
+    assert "Never claim or pretend to be human." in prompt
 
 
 def test_knowledge_block_quotes_and_neutralises_tags() -> None:

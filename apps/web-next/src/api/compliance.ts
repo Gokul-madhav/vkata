@@ -41,6 +41,8 @@ export interface ComplianceReference {
   allow_landline_commercial: boolean;
   require_dlt_consent_registration: boolean;
   dnd_mode: string;
+  /** KYC and DLT headers are approved by the Vakta team, not the business. */
+  platform_review?: boolean;
 }
 
 export const SERIES_LABELS: Record<PhoneNumber["series"], string> = {
@@ -69,6 +71,8 @@ export const createNumber = (body: {
   a2p_declared: boolean;
   dlt_header_status?: HeaderStatus | null;
 }) => apiRequest<PhoneNumber>("POST", "/api/v1/phone-numbers", { body });
+/** Unlink a number from this business (it can then be added to another one). */
+export const removeNumber = (id: string) => apiRequest<undefined>("DELETE", `/api/v1/phone-numbers/${id}`);
 export const updateNumber = (
   id: string,
   body: Partial<Pick<PhoneNumber, "label" | "a2p_declared" | "dlt_header_status" | "status">>,

@@ -91,7 +91,7 @@ function ConfirmButton({ action }: { action: ChatAction }) {
         onClick={() => run.mutate()}
         className={cn(
           "inline-flex items-center gap-2 self-start rounded-full px-3.5 py-1.5 text-[13px] font-semibold transition",
-          run.isSuccess ? "bg-ok/15 text-ok" : "bg-accent text-white hover:brightness-110 disabled:opacity-60",
+          run.isSuccess ? "bg-ok/15 text-ok" : "bg-accent text-accent-ink hover:brightness-110 disabled:opacity-60",
         )}
       >
         {run.isPending ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : run.isSuccess ? <Check className="size-3.5" aria-hidden /> : null}
@@ -179,7 +179,7 @@ export function Assistant() {
         aria-label={open ? t("assistant.close") : t("assistant.open")}
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="fixed right-5 bottom-5 z-50 grid size-14 place-items-center rounded-full bg-gradient-to-br from-accent to-[color-mix(in_srgb,var(--vk-accent)_55%,#0b0614)] text-white shadow-pop ring-4 ring-accent/15 transition-transform hover:scale-105"
+        className="fixed right-5 bottom-5 z-50 grid size-14 place-items-center rounded-full bg-gradient-to-br from-[var(--vk-head-1)] to-[var(--vk-head-2)] text-white shadow-pop ring-4 ring-accent/15 transition-transform hover:scale-105"
       >
         {open ? <X className="size-6" aria-hidden /> : <MessageCircle className="size-6" aria-hidden />}
         {!open && msgs.length === 0 && <span aria-hidden className="absolute -top-0.5 -right-0.5 size-3.5 rounded-full border-2 border-surface bg-ok" />}
@@ -191,7 +191,7 @@ export function Assistant() {
           aria-label={t("assistant.title")}
           className="vk-rise fixed right-5 bottom-24 z-50 flex h-[min(640px,calc(100vh-120px))] w-[min(410px,calc(100vw-40px))] flex-col overflow-hidden rounded-[22px] border border-line bg-surface shadow-pop"
         >
-          <header className="relative flex items-center gap-3 overflow-hidden bg-gradient-to-br from-accent to-[color-mix(in_srgb,var(--vk-accent)_45%,#0b0614)] px-4 py-3.5 text-white">
+          <header className="relative flex items-center gap-3 overflow-hidden bg-gradient-to-br from-[var(--vk-head-1)] to-[var(--vk-head-2)] px-4 py-3.5 text-white">
             <span aria-hidden className="absolute -top-16 -right-10 size-40 rounded-full border border-white/15" />
             <span className="grid size-9 place-items-center rounded-xl bg-white/15">
               <Sparkles className="size-5" aria-hidden />
@@ -245,7 +245,7 @@ export function Assistant() {
             )}
             {msgs.map((m, i) =>
               m.role === "user" ? (
-                <div key={i} className="ml-10 rounded-2xl rounded-tr-md bg-accent px-3.5 py-2.5 text-sm whitespace-pre-wrap text-white">
+                <div key={i} className="ml-10 rounded-2xl rounded-tr-md bg-accent px-3.5 py-2.5 text-sm whitespace-pre-wrap text-accent-ink">
                   {m.content}
                 </div>
               ) : (
@@ -298,7 +298,7 @@ export function Assistant() {
                 aria-label={t("assistant.send")}
                 disabled={!draft.trim() || ask.isPending}
                 onClick={() => send(draft)}
-                className="grid size-8 shrink-0 place-items-center rounded-full bg-accent text-white transition disabled:opacity-40"
+                className="grid size-8 shrink-0 place-items-center rounded-full bg-accent text-accent-ink transition disabled:opacity-40"
               >
                 <ArrowUp className="size-4" aria-hidden />
               </button>

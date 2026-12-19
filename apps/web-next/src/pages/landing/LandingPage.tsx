@@ -26,6 +26,7 @@ import { Link } from "react-router";
 import { useAuth } from "../../auth/AuthProvider";
 import { Wordmark, cn } from "../../components/kit";
 import { FAQ, FEATURES, PACKS, STEPS } from "./copy";
+import { CallDemo, EverythingInside, PlanFinder, RulesCheck } from "./Interactive";
 import { VoiceGlobe } from "./VoiceGlobe";
 import "./landing.css";
 
@@ -81,7 +82,7 @@ function Wave({ bars = 18 }: { bars?: number }) {
 function Bubble({ me, children, d = 0 }: { me?: boolean; children: ReactNode; d?: number }) {
   return (
     <div
-      className={cn("lp-bubble max-w-[82%] rounded-2xl px-3 py-2 text-[11.5px] leading-snug", me ? "self-end rounded-br-md bg-[#7c5cff] text-white" : "rounded-bl-md bg-white/10")}
+      className={cn("lp-bubble max-w-[82%] rounded-2xl px-3 py-2 text-[11.5px] leading-snug", me ? "self-end rounded-br-md bg-[var(--lp-cool)] text-[var(--lp-on)]" : "rounded-bl-md bg-white/10")}
       style={{ animationDelay: `${d}ms` }}
     >
       {children}
@@ -102,9 +103,9 @@ function CallScreen() {
   return (
     <div className="flex h-full flex-col">
       <div className="flex flex-col items-center gap-2 px-4 pt-14 pb-4 text-center">
-        <span className="relative grid size-16 place-items-center rounded-full bg-gradient-to-br from-[#7c5cff] to-[#ffa754]">
+        <span className="relative grid size-16 place-items-center rounded-full bg-gradient-to-br from-[var(--lp-cool)] to-[var(--lp-warm)]">
           <span className="lp-ring" />
-          <Bot className="size-7 text-white" aria-hidden />
+          <Bot className="size-7 text-[var(--lp-on)]" aria-hidden />
         </span>
         <p className="text-[15px] font-semibold">Priya · Sunrise Bakery</p>
         <p className="text-[11px] text-emerald-300">● On call · 01:24</p>
@@ -118,7 +119,7 @@ function CallScreen() {
       <div className="m-3 flex justify-center gap-3 rounded-2xl bg-white/5 py-3">
         <span className="rounded-full bg-white/10 px-3 py-1 text-[10px]">తెలుగు</span>
         <span className="rounded-full bg-white/10 px-3 py-1 text-[10px]">हिंदी</span>
-        <span className="rounded-full bg-[#7c5cff] px-3 py-1 text-[10px]">English</span>
+        <span className="rounded-full bg-[var(--lp-cool)] px-3 py-1 text-[10px] text-[var(--lp-on)]">English</span>
       </div>
     </div>
   );
@@ -154,7 +155,7 @@ function StepScreen({ i }: { i: number }) {
           <div className="mt-3 flex flex-col gap-2 px-3">
             <Bubble me>Do you have sugar-free cakes?</Bubble>
             <Bubble d={600}>Yes! We make sugar-free and eggless cakes. Shall I note your order?</Bubble>
-            <div className="lp-bubble mt-1 rounded-xl border border-dashed border-[#ffa754]/50 px-3 py-2 text-[10.5px] text-[#ffd3a8]" style={{ animationDelay: "1100ms" }}>
+            <div className="lp-bubble mt-1 rounded-xl border border-dashed border-[var(--lp-warm)]/50 px-3 py-2 text-[10.5px] text-[#ffd3a8]" style={{ animationDelay: "1100ms" }}>
               ✎ &quot;Be a bit shorter&quot; → updated
             </div>
           </div>
@@ -169,24 +170,24 @@ function StepScreen({ i }: { i: number }) {
           </span>
           <p className="text-[15px] font-semibold">Incoming call…</p>
           <p className="text-[11px] text-white/60">Sunrise Bakery agent</p>
-          <span className="mt-4 rounded-full bg-[#7c5cff] px-4 py-1.5 text-[11px] font-semibold">● Live</span>
+          <span className="mt-4 rounded-full bg-[var(--lp-cool)] px-4 py-1.5 text-[11px] font-semibold text-[var(--lp-on)]">● Live</span>
         </div>
       );
     case 3:
       return (
         <>
-          <div className="relative h-28 bg-gradient-to-br from-[#ffa754] to-[#7c5cff] px-4 pt-11">
+          <div className="relative h-28 bg-gradient-to-br from-[var(--lp-warm)] to-[var(--lp-cool)] px-4 pt-11 text-[var(--lp-on)]">
             <p className="text-[13px] font-bold">Sunrise Bakery</p>
-            <p className="text-[10px] text-white/85">Fresh cakes, delivered today</p>
+            <p className="text-[10px] opacity-85">Fresh cakes, delivered today</p>
           </div>
           <div className="-mt-4 mx-3 space-y-2 rounded-2xl bg-white p-3 text-[#1b1530] shadow-xl">
             <p className="text-[12px] font-semibold">Get a call back</p>
             <div className="h-6 rounded-md bg-black/5 px-2 text-[10px] leading-6 text-black/50">Anita</div>
             <div className="h-6 rounded-md bg-black/5 px-2 text-[10px] leading-6 text-black/50">98xxxxxx21</div>
-            <div className="rounded-md bg-[#7c5cff] py-1.5 text-center text-[10.5px] font-semibold text-white">Call me</div>
+            <div className="rounded-md bg-[var(--lp-cool)] py-1.5 text-center text-[10.5px] font-semibold text-[var(--lp-on)]">Call me</div>
           </div>
           <div className="lp-bubble mx-3 mt-3 flex items-center gap-2 rounded-xl bg-white/10 px-3 py-2 text-[11px]" style={{ animationDelay: "600ms" }}>
-            <Zap className="size-4 text-[#ffa754]" aria-hidden /> New lead · calling in <b>4:58</b>
+            <Zap className="size-4 text-[var(--lp-warm)]" aria-hidden /> New lead · calling in <b>4:58</b>
           </div>
         </>
       );
@@ -215,12 +216,12 @@ function StepScreen({ i }: { i: number }) {
     case 5:
       return (
         <>
-          <ScreenTop title="Diwali offer campaign" sub="campaign · running" />
+          <ScreenTop title="Site visit reminders" sub="campaign · running" />
           <div className="space-y-3 px-3">
             {[
-              ["Called", 72, "#7c5cff"],
-              ["Answered", 54, "#a35cff"],
-              ["Interested", 23, "#ffa754"],
+              ["Called", 72, "var(--lp-cool)"],
+              ["Answered", 54, "var(--lp-mid)"],
+              ["Interested", 23, "var(--lp-warm)"],
             ].map(([l, v, c], k) => (
               <div key={String(l)} className="text-[11px]">
                 <p className="mb-1 flex justify-between">
@@ -233,7 +234,7 @@ function StepScreen({ i }: { i: number }) {
             ))}
             <div className="grid grid-cols-2 gap-2 pt-1 text-[10px]">
               <span className="rounded-lg bg-white/5 px-2 py-1.5">✓ Consent checked</span>
-              <span className="rounded-lg bg-white/5 px-2 py-1.5">✓ DND skipped</span>
+              <span className="rounded-lg bg-white/5 px-2 py-1.5">✓ Do-not-call list</span>
               <span className="rounded-lg bg-white/5 px-2 py-1.5">✓ 9 am – 9 pm</span>
               <span className="rounded-lg bg-white/5 px-2 py-1.5">↻ Retries on</span>
             </div>
@@ -246,7 +247,7 @@ function StepScreen({ i }: { i: number }) {
           <ScreenTop title="This week" sub="results" />
           <div className="mx-3 flex h-28 items-end gap-2 rounded-2xl bg-white/5 p-3">
             {[40, 62, 48, 80, 70, 92, 66].map((h, k) => (
-              <div key={k} className="lp-bubble flex-1 rounded-t-md bg-gradient-to-t from-[#7c5cff] to-[#ffa754]" style={{ height: `${h}%`, animationDelay: `${k * 90}ms` }} />
+              <div key={k} className="lp-bubble flex-1 rounded-t-md bg-gradient-to-t from-[var(--lp-cool)] to-[var(--lp-warm)]" style={{ height: `${h}%`, animationDelay: `${k * 90}ms` }} />
             ))}
           </div>
           <div className="mt-3 flex flex-wrap gap-1.5 px-3 text-[10px]">
@@ -266,7 +267,7 @@ function StepScreen({ i }: { i: number }) {
             <Bubble d={600}>
               Nice progress! 🎉 Your agent is live. Switch on <b>Take leads</b> and share your page on WhatsApp.
             </Bubble>
-            <div className="lp-bubble self-start rounded-full bg-[#7c5cff] px-3 py-1 text-[10.5px] font-semibold" style={{ animationDelay: "1200ms" }}>
+            <div className="lp-bubble self-start rounded-full bg-[var(--lp-cool)] px-3 py-1 text-[10.5px] font-semibold text-[var(--lp-on)]" style={{ animationDelay: "1200ms" }}>
               Switch on Take leads
             </div>
           </div>
@@ -303,6 +304,7 @@ function Nav({ signedIn }: { signedIn: boolean }) {
           <Wordmark className="text-white" />
         </Link>
         <div className="ml-6 hidden gap-6 text-sm text-[var(--lp-muted)] md:flex">
+          <a href="#demo" className="hover:text-white">Try it</a>
           <a href="#how" className="hover:text-white">How it works</a>
           <a href="#features" className="hover:text-white">Features</a>
           <a href="#pricing" className="hover:text-white">Pricing</a>
@@ -353,18 +355,18 @@ function Hero({ cta }: { cta: string }) {
             Every call <span className="lp-grad">answered.</span>
           </h1>
           <p className="mt-6 max-w-xl text-lg text-[var(--lp-muted)]" data-reveal style={delay(160)}>
-            Vakta builds a friendly voice agent for your business in a minute. It calls new leads within 5 minutes, answers your phone day and night, and speaks Telugu, Hindi and English.
+            Vakta builds a friendly voice agent for your business in a minute. It calls new leads in about 5 minutes, can answer your phone day and night, and speaks six Indian languages.
           </p>
           <div className="mt-8 flex flex-wrap gap-3" data-reveal style={delay(240)}>
             <Link to={cta} className="lp-btn lp-btn-main">
               Build my agent free <ArrowRight className="size-4" aria-hidden />
             </Link>
-            <a href="#how" className="lp-btn lp-btn-ghost">
-              <Play className="size-4" aria-hidden /> See how it works
+            <a href="#demo" className="lp-btn lp-btn-ghost">
+              <Play className="size-4" aria-hidden /> Try a sample call
             </a>
           </div>
           <ul className="mt-8 flex flex-wrap gap-x-6 gap-y-2 text-sm text-[var(--lp-muted)]" data-reveal style={delay(320)}>
-            {["No code needed", "Consent & DND checks built in", "Pay per minute"].map((s) => (
+            {["No code needed", "100 free minutes a month", "Consent checks built in"].map((s) => (
               <li key={s} className="flex items-center gap-1.5">
                 <Check className="size-4 text-[var(--lp-warm)]" aria-hidden /> {s}
               </li>
@@ -395,7 +397,7 @@ function Hero({ cta }: { cta: string }) {
                   <ShieldCheck className="size-5" aria-hidden />
                 </span>
                 <div>
-                  <p className="font-semibold">Consent ✓ · DND ✓</p>
+                  <p className="font-semibold">Consent ✓ · Hours ✓</p>
                   <p className="text-xs text-[var(--lp-muted)]">Checked before dialling</p>
                 </div>
               </div>
@@ -403,7 +405,7 @@ function Hero({ cta }: { cta: string }) {
           </div>
         </div>
       </div>
-      <a href="#how" aria-label="Scroll down" className="absolute bottom-6 left-1/2 -translate-x-1/2 animate-bounce text-[var(--lp-muted)]">
+      <a href="#demo" aria-label="Scroll down" className="absolute bottom-6 left-1/2 -translate-x-1/2 animate-bounce text-[var(--lp-muted)]">
         <ChevronDown className="size-6" aria-hidden />
       </a>
     </section>
@@ -412,10 +414,10 @@ function Hero({ cta }: { cta: string }) {
 
 function Highlights() {
   const items = [
-    ["3", "languages, switching mid-call"],
+    ["6", "Indian languages, and mixed speech"],
     ["~5 min", "from new lead to phone call"],
-    ["24×7", "answering on your number"],
-    ["1 credit", "= 1 minute, no lock-in"],
+    ["24×7", "answering on your number, as an add-on"],
+    ["1 credit", "= 1 minute of calls"],
   ];
   return (
     <section className="border-y border-[var(--lp-line)] bg-white/[0.02]">
@@ -462,7 +464,7 @@ function Walkthrough({ cta }: { cta: string }) {
         <div className="hidden lg:block">
           <div className="sticky top-24 flex h-[calc(100vh-7rem)] items-center justify-center">
             <div className="relative" style={{ perspective: "1200px" }}>
-              <div className="pointer-events-none absolute -inset-16 rounded-full bg-[radial-gradient(circle,rgba(124,92,255,.35),transparent_65%)] blur-2xl" aria-hidden />
+              <div className="pointer-events-none absolute -inset-16 rounded-full bg-[radial-gradient(circle,color-mix(in_srgb,var(--lp-cool)_35%,transparent),transparent_65%)] blur-2xl" aria-hidden />
               <PhoneFrame className="[transform:rotateY(12deg)_rotateX(4deg)]">
                 {STEPS.map((_, i) => (
                   <div key={i} className={cn("lp-device-screen absolute inset-0", i === active && "on")} aria-hidden={i !== active}>
@@ -488,14 +490,17 @@ function Walkthrough({ cta }: { cta: string }) {
                 data-step={i}
                 className={cn("lp-step relative flex min-h-[78vh] flex-col justify-center pl-14", i === active && "on")}
               >
-                <span
+                <button
+                  type="button"
+                  aria-label={`Go to step ${i + 1}: ${s.tag}`}
+                  onClick={() => refs.current[i]?.scrollIntoView({ block: "center" })}
                   className={cn(
                     "absolute top-1/2 left-0 grid size-10 -translate-y-1/2 place-items-center rounded-full border transition-all duration-500",
-                    i <= active ? "border-transparent bg-gradient-to-br from-[#7c5cff] to-[#ffa754] text-white shadow-[0_0_30px_rgba(255,167,84,.35)]" : "border-[var(--lp-line)] bg-[var(--lp-bg)] text-[var(--lp-muted)]",
+                    i <= active ? "border-transparent bg-gradient-to-br from-[var(--lp-cool)] to-[var(--lp-warm)] text-[var(--lp-on)] shadow-[0_0_30px_color-mix(in_srgb,var(--lp-warm)_35%,transparent)]" : "border-[var(--lp-line)] bg-[var(--lp-bg)] text-[var(--lp-muted)]",
                   )}
                 >
                   <Icon className="size-5" aria-hidden />
-                </span>
+                </button>
                 <p className="text-xs font-semibold tracking-[0.2em] text-[var(--lp-warm)] uppercase">
                   {String(i + 1).padStart(2, "0")} · {s.tag}
                 </p>
@@ -546,7 +551,7 @@ function Features() {
           return (
             <div key={f.title} data-reveal style={delay((k % 3) * 110)}>
               <div className="lp-card lp-tilt h-full p-6" onPointerMove={tilt} onPointerLeave={reset}>
-                <span className="lp-tilt-pop grid size-12 place-items-center rounded-2xl bg-gradient-to-br from-[#7c5cff]/30 to-[#ffa754]/25 text-[#ffd3a8]">
+                <span className="lp-tilt-pop grid size-12 place-items-center rounded-2xl bg-gradient-to-br from-[var(--lp-cool)]/30 to-[var(--lp-warm)]/25 text-[#ffd3a8]">
                   <Icon className="size-6" aria-hidden />
                 </span>
                 <h3 className="lp-tilt-pop mt-5 text-lg font-semibold">{f.title}</h3>
@@ -574,7 +579,7 @@ function Features() {
 function Pricing({ cta }: { cta: string }) {
   return (
     <section id="pricing" className="relative scroll-mt-16 py-24">
-      <div className="pointer-events-none absolute inset-x-0 top-1/3 h-96 bg-[radial-gradient(50%_50%_at_50%_50%,rgba(124,92,255,.18),transparent)]" aria-hidden />
+      <div className="pointer-events-none absolute inset-x-0 top-1/3 h-96 bg-[radial-gradient(50%_50%_at_50%_50%,color-mix(in_srgb,var(--lp-cool)_18%,transparent),transparent)]" aria-hidden />
       <div className="relative mx-auto max-w-5xl px-5 text-center">
         <p className="lp-pill" data-reveal>
           Pricing
@@ -583,20 +588,27 @@ function Pricing({ cta }: { cta: string }) {
           Simple credits. <span className="lp-grad">1 credit = 1 minute.</span>
         </h2>
         <p className="mx-auto mt-4 max-w-xl text-[var(--lp-muted)]" data-reveal style={delay(160)}>
-          Every plan comes with monthly minutes. Need more? Top up with UPI, card or net banking through Razorpay.
+          Start free with 100 minutes a month. Move the sliders to see which plan covers your calls.
         </p>
-        <div className="mt-12 grid gap-5 md:grid-cols-3">
+        <PlanFinder cta={cta} />
+        <h3 className="mt-20 text-2xl font-bold" data-reveal>
+          Need more minutes? Add a credit pack
+        </h3>
+        <p className="mt-2 text-[var(--lp-muted)]" data-reveal>
+          Pay with UPI, card or net banking through Razorpay.
+        </p>
+        <div className="mt-10 grid gap-5 md:grid-cols-3">
           {PACKS.map((p, k) => {
             const popular = "popular" in p && p.popular;
             return (
               <div key={p.credits} data-reveal style={delay(k * 120)}>
-                <div className={cn("lp-card relative h-full p-7 text-left", popular && "border-[#ffa754]/50 shadow-[0_30px_80px_-30px_rgba(255,167,84,.45)]")}>
-                  {popular && <span className="absolute -top-3 left-6 rounded-full bg-gradient-to-r from-[#7c5cff] to-[#ffa754] px-3 py-1 text-xs font-semibold">Most popular</span>}
+                <div className={cn("lp-card relative h-full p-7 text-left", popular && "border-[var(--lp-warm)]/50 shadow-[0_30px_80px_-30px_color-mix(in_srgb,var(--lp-warm)_45%,transparent)]")}>
+                  {popular && <span className="absolute -top-3 left-6 rounded-full bg-gradient-to-r from-[var(--lp-cool)] to-[var(--lp-warm)] px-3 py-1 text-xs font-semibold text-[var(--lp-on)]">Most popular</span>}
                   <p className="text-sm text-[var(--lp-muted)]">{p.credits.toLocaleString("en-IN")} credits</p>
                   <p className="mt-2 text-4xl font-bold">₹{p.rupees.toLocaleString("en-IN")}</p>
                   <p className="mt-1 text-sm text-[var(--lp-muted)]">₹{(p.rupees / p.credits).toFixed(2)} per minute of calls</p>
                   <ul className="mt-6 space-y-2 text-sm">
-                    {["All agents and languages", "Lead pages & incoming calls", "Recordings & transcripts"].map((s) => (
+                    {["All agents and languages", "For calls or lead pages", "Added to this month right away"].map((s) => (
                       <li key={s} className="flex items-center gap-2">
                         <Check className="size-4 text-[var(--lp-warm)]" aria-hidden /> {s}
                       </li>
@@ -644,7 +656,7 @@ function Faq() {
 function FinalCta({ cta }: { cta: string }) {
   return (
     <section className="px-5 pb-24">
-      <div className="relative mx-auto max-w-6xl overflow-hidden rounded-[32px] border border-[var(--lp-line)] bg-gradient-to-br from-[#2a1950] via-[#1a1033] to-[#3a2310] px-6 py-16 text-center" data-reveal="zoom">
+      <div className="relative mx-auto max-w-6xl overflow-hidden rounded-[32px] border border-[var(--lp-line)] bg-gradient-to-br from-[var(--lp-cta-1,#2a1950)] via-[var(--lp-cta-2,#1a1033)] to-[var(--lp-cta-3,#3a2310)] px-6 py-16 text-center" data-reveal="zoom">
         <VoiceGlobe className="pointer-events-none absolute -right-24 -bottom-40 size-[420px] opacity-60" />
         <h2 className="relative text-[clamp(2rem,4vw,3.2rem)] font-bold tracking-tight">Your first agent is a minute away.</h2>
         <p className="relative mx-auto mt-4 max-w-xl text-[var(--lp-muted)]">Describe your business, hear it talk, and switch it on. The Vakta assistant helps at every step.</p>
@@ -687,8 +699,11 @@ export function LandingPage() {
       <main>
         <Hero cta={cta} />
         <Highlights />
+        <CallDemo cta={cta} />
         <Walkthrough cta={cta} />
         <Features />
+        <EverythingInside />
+        <RulesCheck />
         <Pricing cta={cta} />
         <Faq />
         <FinalCta cta={cta} />

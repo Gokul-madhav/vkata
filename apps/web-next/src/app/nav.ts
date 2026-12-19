@@ -10,6 +10,7 @@ import {
   Megaphone,
   Phone,
   Plug,
+  ShieldCheck,
   UserRoundCog,
   Users,
   UsersRound,
@@ -75,4 +76,10 @@ export const NAV: NavGroup[] = [
   },
 ];
 
-export const NAV_ITEMS: NavItem[] = [HOME, ...NAV.flatMap((g) => g.items)];
+/** Only for the platform admin (the vkata operator); the api hides /admin from everyone else. */
+export const ADMIN_GROUP: NavGroup = {
+  label: "nav.platform",
+  items: [{ to: "/admin", label: "nav.admin", icon: ShieldCheck }],
+};
+
+export const NAV_ITEMS: NavItem[] = [HOME, ...NAV.flatMap((g) => g.items), ...ADMIN_GROUP.items];

@@ -494,7 +494,7 @@ export function AgentPage() {
   const [dirty, setDirty] = useState(false);
   const [assistant, setAssistant] = useState(false);
   if (agent.isPending || catalog.isPending) return <LoadingBlock rows={6} />;
-  if (agent.isError || catalog.isError) return <ErrorState error={agent.error ?? catalog.error} onRetry={() => void agent.refetch()} />;
+  if (agent.isError || catalog.isError) return <ErrorState page error={agent.error ?? catalog.error} onRetry={() => void (agent.isError ? agent : catalog).refetch()} />;
   // key: reset local edits when the server copy changes revision (save, restore, reload)
   return (
     <>

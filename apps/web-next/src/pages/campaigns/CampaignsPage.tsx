@@ -349,7 +349,7 @@ export function CampaignFormPage() {
       ) : existing.isPending ? (
         <LoadingBlock rows={5} />
       ) : existing.isError ? (
-        <ErrorState error={existing.error} onRetry={() => void existing.refetch()} />
+        <ErrorState page error={existing.error} onRetry={() => void existing.refetch()} />
       ) : existing.data.status !== "draft" ? (
         <Notice tone="warn" lines={[t("campaignForm.onlyDraft")]} />
       ) : (

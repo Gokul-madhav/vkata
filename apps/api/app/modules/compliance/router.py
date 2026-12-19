@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
 from sqlalchemy import select
 
 from app.api.deps import Admin, SessionDep, SettingsDep, Viewer
@@ -33,9 +33,11 @@ async def get_profile(ctx: Viewer, session: SessionDep) -> ProfileOut:
 
 @router.put("/compliance/profile", response_model=ProfileOut)
 async def put_profile(
-    body: ProfileUpdate, ctx: Admin, session: SessionDep, request: Request
+    body: ProfileUpdate, ctx: Admin, session: SessionDep, settings: SettingsDep, request: Request
 ) -> ProfileOut:
-    row = await service.put_profile(session, ctx, body, request)
+    row = await service.put_profile(
+        session, ctx, body, request, reviewed_by_platform=bool(settings.platform_admin_set)
+    )
     await session.commit()
     await session.refresh(row)
     return ProfileOut.model_validate(row)
@@ -63,6 +65,8 @@ async def reference(_: Viewer, settings: SettingsDep) -> dict[str, Any]:
         "allow_landline_commercial": settings.allow_landline_commercial,
         "require_dlt_consent_registration": settings.require_dlt_consent_registration,
         "dnd_mode": settings.dnd_mode,
+        # KYC and DLT headers are approved by the Vakta team (a platform admin is set up).
+        "platform_review": bool(settings.platform_admin_set),
     }
 
 
@@ -82,7 +86,10 @@ async def list_numbers(ctx: Viewer, session: SessionDep) -> list[NumberOut]:
 async def create_number(
     body: NumberCreate, ctx: Admin, session: SessionDep, settings: SettingsDep, request: Request
 ) -> NumberOut:
-    row = await service.create_number(session, ctx, body, settings, request)
+    row = await service.create_number(
+        session, ctx, body, settings, request,
+        reviewed_by_platform=bool(settings.platform_admin_set),
+    )  # fmt: skip
     await session.commit()
     await session.refresh(row)
     return service.number_out(row)
@@ -90,10 +97,28 @@ async def create_number(
 
 @router.patch("/phone-numbers/{number_id}", response_model=NumberOut)
 async def update_number(
-    number_id: uuid.UUID, body: NumberUpdate, ctx: Admin, session: SessionDep, request: Request
+    number_id: uuid.UUID,
+    body: NumberUpdate,
+    ctx: Admin,
+    session: SessionDep,
+    settings: SettingsDep,
+    request: Request,
 ) -> NumberOut:
     row = await service.get_number(session, ctx, number_id, lock=True)
-    await service.update_number(session, ctx, row, body, request)
+    await service.update_number(
+        session, ctx, row, body, request, reviewed_by_platform=bool(settings.platform_admin_set)
+    )
     await session.commit()
     await session.refresh(row)
     return service.number_out(row)
+
+
+@router.delete("/phone-numbers/{number_id}", status_code=204)
+async def remove_number(
+    number_id: uuid.UUID, ctx: Admin, session: SessionDep, request: Request
+) -> Response:
+    """Unlink the number from this business (it can then be added to another one)."""
+    row = await service.get_number(session, ctx, number_id, lock=True)
+    await service.remove_number(session, ctx, row, request)
+    await session.commit()
+    return Response(status_code=204)

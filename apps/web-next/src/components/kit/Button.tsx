@@ -10,7 +10,7 @@ const base =
   "inline-flex items-center justify-center gap-2 rounded-control font-medium transition-colors duration-200 ease-calm disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap";
 const variants: Record<ButtonVariant, string> = {
   primary:
-    "bg-accent text-accent-ink shadow-[0_1px_2px_rgb(60_30_160/0.25),inset_0_1px_0_rgb(255_255_255/0.15)] hover:brightness-110",
+    "bg-accent text-accent-ink shadow-[0_1px_2px_var(--vk-btn-shade),inset_0_1px_0_rgb(255_255_255/0.15)] hover:brightness-110",
   secondary: "border border-line bg-surface text-ink hover:bg-surface-2 shadow-card",
   ghost: "text-ink hover:bg-surface-2",
   danger: "bg-bad-bg text-bad hover:opacity-90",

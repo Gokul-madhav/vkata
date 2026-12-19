@@ -25,6 +25,7 @@ from app.modules.integrations.router import router as integrations_router
 from app.modules.knowledge.router import router as knowledge_router
 from app.modules.members.router import router as members_router
 from app.modules.organizations.router import router as orgs_router
+from app.modules.platform_admin.router import router as platform_admin_router
 from app.modules.telephony.router import router as telephony_router
 
 api_v1 = APIRouter(prefix="/api/v1")
@@ -52,3 +53,4 @@ api_v1.include_router(instant_router)
 api_v1.include_router(inbound_router)
 api_v1.include_router(assistant_router)
 api_v1.include_router(payments_router)
+api_v1.include_router(platform_admin_router)

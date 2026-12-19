@@ -15,10 +15,13 @@ import "@fontsource/noto-sans-devanagari/600.css";
 
 import { ApiError } from "./api/client";
 import { router } from "./app/router";
+import { LookSwitch } from "./app/LookSwitch";
 import { ThemeProvider } from "./app/theme";
 import { ToastProvider } from "./components/kit/Toast";
 import "./i18n";
 import "./styles/index.css";
+import "./styles/persimmon.css";
+import "./styles/crimson.css";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -39,6 +42,7 @@ createRoot(root).render(
       <QueryClientProvider client={queryClient}>
         <ToastProvider>
           <RouterProvider router={router} />
+          <LookSwitch />
         </ToastProvider>
       </QueryClientProvider>
     </ThemeProvider>

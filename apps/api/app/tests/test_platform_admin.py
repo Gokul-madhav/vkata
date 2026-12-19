@@ -1,0 +1,223 @@
+"""Platform admin (PLATFORM_ADMIN_EMAILS): every business, KYC/DLT review, plans, credits, packs."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import AsyncIterator
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from app.core.settings import ApiSettings
+from app.modules.members.roles import Role
+from app.tests.conftest import Factory
+from app.tests.phase4 import API
+
+ADMIN_EMAIL = "boss@vakta.example"
+
+
+@pytest.fixture
+async def admin_on(app: FastAPI, settings: ApiSettings, engine: AsyncEngine) -> AsyncIterator[None]:
+    app.state.settings = settings.model_copy(update={"platform_admin_emails": ADMIN_EMAIL})
+    yield
+    app.state.settings = settings
+    async with engine.begin() as conn:  # global tables the tests changed
+        await conn.execute(text("DELETE FROM credit_packs"))
+        await conn.execute(
+            text(
+                "DELETE FROM subscriptions WHERE plan_id IN "
+                "(SELECT id FROM plans WHERE code LIKE 'test-%')"
+            )
+        )
+        await conn.execute(text("DELETE FROM plans WHERE code LIKE 'test-%'"))
+
+
+async def _admin(factory: Factory) -> dict[str, str]:
+    return factory.headers(await factory.user(ADMIN_EMAIL))
+
+
+async def test_admin_area_is_hidden_from_others(
+    client: httpx.AsyncClient, factory: Factory, admin_on: None
+) -> None:
+    owner = await factory.user()
+    await factory.org(owner)
+    r = await client.get(f"{API}/admin/orgs", headers=factory.headers(owner))
+    assert r.status_code == 404
+    me = (await client.get(f"{API}/auth/me", headers=factory.headers(owner))).json()
+    assert me["platform_admin"] is False
+    # The right email but not confirmed: not an admin (anyone could sign up with it).
+    unconfirmed = await factory.user(ADMIN_EMAIL, verified=False)
+    r = await client.get(f"{API}/admin/orgs", headers=factory.headers(unconfirmed))
+    assert r.status_code == 404
+
+
+async def test_admin_reviews_compliance_and_numbers(
+    client: httpx.AsyncClient, factory: Factory, admin_on: None
+) -> None:
+    owner = await factory.user()
+    org = await factory.org(owner, name="Shop")
+    h = factory.headers(owner, org)
+    admin = await _admin(factory)
+    me = (await client.get(f"{API}/auth/me", headers=admin)).json()
+    assert me["platform_admin"] is True and me["memberships"] == []
+
+    # The business can submit KYC but not approve it itself.
+    profile = {"kyc_status": "approved", "a2p_declaration_status": "not_declared"}
+    r = await client.put(f"{API}/compliance/profile", json=profile, headers=h)
+    assert r.status_code == 403 and r.json()["error"]["code"] == "needs_platform_review"
+    profile = {**profile, "kyc_status": "submitted", "kyc_document_type": "gst"}
+    r = await client.put(f"{API}/compliance/profile", json=profile, headers=h)
+    assert r.status_code == 200
+    ref = (await client.get(f"{API}/compliance/reference", headers=h)).json()
+    assert ref["platform_review"] is True
+    # A number it adds waits for the DLT header review, even if it says "approved".
+    r = await client.post(
+        f"{API}/phone-numbers",
+        json={"number": "1601555001", "dlt_header_status": "approved"},
+        headers=h,
+    )
+    assert r.status_code == 201 and r.json()["dlt_header_status"] == "pending"
+    number_id = r.json()["id"]
+    r = await client.patch(
+        f"{API}/phone-numbers/{number_id}", json={"dlt_header_status": "approved"}, headers=h
+    )
+    assert r.status_code == 403
+
+    summary = (await client.get(f"{API}/admin/summary", headers=admin)).json()
+    assert summary["businesses"] == 1 and summary["kyc_waiting"] == 1
+    assert summary["numbers_waiting"] == 1
+    rows = (await client.get(f"{API}/admin/orgs", headers=admin)).json()
+    assert [r["name"] for r in rows] == ["Shop"] and rows[0]["owner_email"] == owner.email
+
+    r = await client.patch(
+        f"{API}/admin/orgs/{org}/compliance",
+        json={"kyc_status": "approved", "a2p_declaration_status": "confirmed"},
+        headers=admin,
+    )
+    assert r.status_code == 200 and r.json()["kyc_status"] == "approved"
+    assert r.json()["a2p_declared_at"] is not None
+    r = await client.patch(
+        f"{API}/admin/orgs/{org}/numbers/{number_id}",
+        json={"dlt_header_status": "approved", "a2p_declared": True},
+        headers=admin,
+    )
+    assert r.status_code == 200 and r.json()["dlt_header_status"] == "approved"
+    r = await client.post(
+        f"{API}/admin/orgs/{org}/numbers", json={"number": "1600555002"}, headers=admin
+    )
+    assert r.status_code == 201
+    numbers = (await client.get(f"{API}/admin/numbers", headers=admin)).json()
+    assert {n["organization_name"] for n in numbers} == {"Shop"} and len(numbers) == 2
+    # The business sees the approval.
+    assert (await client.get(f"{API}/compliance/profile", headers=h)).json()["kyc_status"] == (
+        "approved"
+    )
+    # New documents after approval need a new review.
+    profile = {**profile, "kyc_status": "approved", "kyc_reference": "29ABCDE1234F1Z5"}
+    r = await client.put(f"{API}/compliance/profile", json=profile, headers=h)
+    assert r.status_code == 200 and r.json()["kyc_status"] == "submitted"
+    detail = (await client.get(f"{API}/admin/orgs/{org}", headers=admin)).json()
+    assert detail["profile"]["kyc_status"] == "submitted" and len(detail["numbers"]) == 2
+    r = await client.get(f"{API}/admin/orgs/{uuid.uuid4()}", headers=admin)
+    assert r.status_code == 404
+
+
+async def test_admin_plans_credits_and_packs(
+    client: httpx.AsyncClient, factory: Factory, admin_on: None
+) -> None:
+    owner = await factory.user()
+    org = await factory.org(owner, plan="trial")
+    h = factory.headers(owner, org)
+    admin = await _admin(factory)
+
+    plan = {
+        "code": "test-pro",
+        "name": "Pro",
+        "minutes_per_month": 5000,
+        "max_concurrent_calls": 20,
+        "max_agents": 50,
+        "max_seats": 25,
+        "price_inr_month": "9999.00",
+    }
+    r = await client.post(f"{API}/admin/plans", json=plan, headers=admin)
+    assert r.status_code == 201, r.text
+    r = await client.post(f"{API}/admin/plans", json=plan, headers=admin)
+    assert r.status_code == 409
+    r = await client.patch(
+        f"{API}/admin/plans/test-pro", json={"price_inr_month": "8999"}, headers=admin
+    )
+    assert r.status_code == 200 and r.json()["price_inr_month"] == "8999.00"
+    r = await client.patch(f"{API}/admin/plans/trial", json={"active": False}, headers=admin)
+    assert r.status_code == 409  # new businesses start on it
+
+    r = await client.post(f"{API}/admin/orgs/{org}/plan", json={"code": "test-pro"}, headers=admin)
+    assert r.status_code == 200 and r.json()["plan_code"] == "test-pro"
+    assert r.json()["credits_limit"] == 5000
+    plans = (await client.get(f"{API}/admin/plans", headers=admin)).json()
+    assert next(p for p in plans if p["code"] == "test-pro")["businesses"] == 1
+
+    r = await client.post(
+        f"{API}/admin/orgs/{org}/credits", json={"credits": 250, "note": "pilot"}, headers=admin
+    )
+    assert r.status_code == 200 and r.json()["credits_limit"] == 5250
+    billing = (await client.get(f"{API}/billing", headers=h)).json()
+    assert billing["plan"]["code"] == "test-pro" and billing["minutes"]["limit"] == 5250
+
+    packs = (await client.get(f"{API}/admin/credit-packs", headers=admin)).json()
+    assert packs["saved"] is False and packs["packs"][0]["code"] == "starter"
+    new = {"packs": [{"code": "mini", "credits": 50, "rupees": 199}]}
+    r = await client.put(f"{API}/admin/credit-packs", json=new, headers=admin)
+    assert r.status_code == 200 and r.json()["saved"] is True
+    shop = (await client.get(f"{API}/billing/credits/packs", headers=h)).json()
+    assert shop["packs"] == [{"code": "mini", "credits": 50, "rupees": 199}]
+    dup = {"packs": [new["packs"][0], new["packs"][0]]}
+    assert (
+        await client.put(f"{API}/admin/credit-packs", json=dup, headers=admin)
+    ).status_code == 422
+
+
+async def test_unlink_number_and_add_it_to_another_business(
+    client: httpx.AsyncClient, factory: Factory
+) -> None:
+    first_owner = await factory.user()
+    first = await factory.org(first_owner, name="Old shop")
+    h1 = factory.headers(first_owner, first)
+    second_owner = await factory.user()
+    second = await factory.org(second_owner, name="New shop")
+    h2 = factory.headers(second_owner, second)
+
+    r = await client.post(f"{API}/phone-numbers", json={"number": "8031990069"}, headers=h1)
+    assert r.status_code == 201 and r.json()["series"] == "landline"
+    number_id = r.json()["id"]
+    r = await client.post(f"{API}/phone-numbers", json={"number": "080 3199 0069"}, headers=h2)
+    assert r.status_code == 409  # one business at a time
+    # Another business can't remove it (it can't even see it).
+    assert (await client.delete(f"{API}/phone-numbers/{number_id}", headers=h2)).status_code == 404
+    viewer, _ = await factory.user_in(first, Role.MANAGER)
+    r = await client.delete(
+        f"{API}/phone-numbers/{number_id}", headers=factory.headers(viewer, first)
+    )
+    assert r.status_code == 403
+
+    assert (await client.delete(f"{API}/phone-numbers/{number_id}", headers=h1)).status_code == 204
+    assert (await client.get(f"{API}/phone-numbers", headers=h1)).json() == []
+    r = await client.post(f"{API}/phone-numbers", json={"number": "8031990069"}, headers=h2)
+    assert r.status_code == 201 and r.json()["e164"] == "+918031990069"
+
+
+async def test_admin_unlinks_number(
+    client: httpx.AsyncClient, factory: Factory, admin_on: None
+) -> None:
+    owner = await factory.user()
+    org = await factory.org(owner)
+    admin = await _admin(factory)
+    r = await client.post(
+        f"{API}/admin/orgs/{org}/numbers", json={"number": "1601555009"}, headers=admin
+    )
+    number_id = r.json()["id"]
+    r = await client.delete(f"{API}/admin/orgs/{org}/numbers/{number_id}", headers=admin)
+    assert r.status_code == 204
+    assert (await client.get(f"{API}/admin/numbers", headers=admin)).json() == []

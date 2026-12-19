@@ -212,3 +212,18 @@ Viewer = Annotated[OrgContext, Depends(require_role(Role.VIEWER))]
 Manager = Annotated[OrgContext, Depends(require_role(Role.MANAGER))]
 Admin = Annotated[OrgContext, Depends(require_role(Role.ADMIN))]
 Owner = Annotated[OrgContext, Depends(require_role(Role.OWNER))]
+
+
+def is_platform_admin(settings: ApiSettings, user: User) -> bool:
+    """A platform admin: email on PLATFORM_ADMIN_EMAILS **and** confirmed (otherwise anyone
+    could sign up with that address before the operator does)."""
+    return user.email_verified_at is not None and user.email.lower() in settings.platform_admin_set
+
+
+async def platform_admin(user: CurrentUser, settings: SettingsDep) -> User:
+    if not is_platform_admin(settings, user):
+        raise AppError("not_found", "Not found", 404)  # the admin area is not advertised
+    return user
+
+
+PlatformAdmin = Annotated[User, Depends(platform_admin)]

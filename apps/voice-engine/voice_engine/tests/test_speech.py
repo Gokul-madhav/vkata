@@ -23,7 +23,7 @@ from pydantic import SecretStr
 
 from voice_engine.conversation.agent import parse_agent
 from voice_engine.conversation.providers import build_tts
-from voice_engine.conversation.tools import CONVERSATION_GUIDE, voice_system_prompt
+from voice_engine.conversation.tools import CARE_GUIDE, CONVERSATION_GUIDE, voice_system_prompt
 from voice_engine.settings import VoiceSettings
 from voice_engine.speech import build_preparer
 from voice_engine.speech.normalize import script_language
@@ -349,6 +349,9 @@ def test_feature_switches() -> None:
 def test_human_like_prompt_is_a_switch() -> None:
     assert CONVERSATION_GUIDE in voice_system_prompt("base", False, human_like=True)
     assert CONVERSATION_GUIDE not in voice_system_prompt("base", False)
+    # Calm with upset callers, honest about being an AI: on every call, whatever the setting.
+    assert CARE_GUIDE in voice_system_prompt("base", False)
+    assert "Never say or hint that you are human" in CARE_GUIDE
     prompt = voice_system_prompt("base", True, human_like=True)
     assert prompt.index("Natural phone conversation") < prompt.index("## Tools")
     assert "transfer_to_human" in prompt

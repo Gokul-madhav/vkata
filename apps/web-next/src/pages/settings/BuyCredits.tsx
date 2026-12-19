@@ -5,39 +5,11 @@ import { Coins, Lock, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { createCreditOrder, listCreditPacks, verifyCreditPayment, type CreditPack, type RazorpayResult } from "../../api/billing";
+import { createCreditOrder, listCreditPacks, verifyCreditPayment, type CreditPack } from "../../api/billing";
 import { errorLines } from "../../api/client";
 import { useAuth } from "../../auth/AuthProvider";
 import { Button, Card, Notice, cn } from "../../components/kit";
-
-const CHECKOUT_JS = "https://checkout.razorpay.com/v1/checkout.js";
-
-interface RazorpayInstance {
-  open: () => void;
-  on: (event: "payment.failed", cb: (e: { error?: { description?: string } }) => void) => void;
-}
-declare global {
-  interface Window {
-    Razorpay?: new (options: Record<string, unknown>) => RazorpayInstance;
-  }
-}
-
-let loading: Promise<void> | null = null;
-function loadCheckout(): Promise<void> {
-  if (window.Razorpay) return Promise.resolve();
-  loading ??= new Promise<void>((resolve, reject) => {
-    const s = document.createElement("script");
-    s.src = CHECKOUT_JS;
-    s.async = true;
-    s.onload = () => resolve();
-    s.onerror = () => {
-      loading = null;
-      reject(new Error("Couldn't load Razorpay. Check your connection."));
-    };
-    document.body.appendChild(s);
-  });
-  return loading;
-}
+import { loadCheckout, openCheckout } from "../../lib/razorpay";
 
 const inr = (n: number) => n.toLocaleString("en-IN");
 
@@ -62,23 +34,16 @@ export function BuyCredits({ canBuy }: { canBuy: boolean }) {
       await loadCheckout();
       return createCreditOrder(pack.code);
     },
-    onSuccess: (order) => {
-      if (!window.Razorpay) return;
-      const rzp = new window.Razorpay({
-        key: order.key_id,
-        amount: order.amount_paise,
-        currency: order.currency,
-        order_id: order.order_id,
-        name: "Vakta",
-        description: order.name,
-        prefill: { name: me?.user.full_name ?? "", email: me?.user.email ?? "" },
-        theme: { color: getComputedStyle(document.documentElement).getPropertyValue("--vk-accent").trim() || "#7c5cff" },
-        handler: (r: RazorpayResult) => verify.mutate(r),
-        modal: { ondismiss: () => setMsg({ tone: "bad", text: t("buy.cancelled") }) },
-      });
-      rzp.on("payment.failed", (e) => setMsg({ tone: "bad", text: e.error?.description ?? t("buy.failed") }));
-      rzp.open();
-    },
+    onSuccess: (order) =>
+      openCheckout(
+        order,
+        { name: me?.user.full_name ?? "", email: me?.user.email ?? "" },
+        {
+          paid: (r) => verify.mutate(r),
+          dismissed: () => setMsg({ tone: "bad", text: t("buy.cancelled") }),
+          failed: (m) => setMsg({ tone: "bad", text: m ?? t("buy.failed") }),
+        },
+      ),
     onError: (e) => setMsg({ tone: "bad", text: errorLines(e).join(" ") }),
   });
 
@@ -108,7 +73,7 @@ export function BuyCredits({ canBuy }: { canBuy: boolean }) {
               )}
             >
               {featured && (
-                <span className="absolute -top-2.5 left-4 inline-flex items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-[11px] font-semibold text-white">
+                <span className="absolute -top-2.5 left-4 inline-flex items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-[11px] font-semibold text-accent-ink">
                   <Sparkles className="size-3" aria-hidden />
                   {t("buy.popular")}
                 </span>

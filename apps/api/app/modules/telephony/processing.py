@@ -171,9 +171,12 @@ async def connect_xml(
     when: datetime,
     *,
     first_answer: bool,
+    ring_s: int = 0,
 ) -> tuple[str, list[FollowUp]]:
     """XML that connects an answered call (outgoing or incoming) to the voice-engine, and
-    the recording to start, if any."""
+    the recording to start, if any. `ring_s` (incoming calls): let it ring first; then the
+    call is not picked up yet, so recording starts when the voice stream connects instead
+    (internal.py open_voice_session)."""
     version = await s.get(AgentVersion, call.agent_version_id)
     config: dict[str, Any] = dict(version.config) if version else {}
     max_s = int(config.get("max_call_duration_s") or 300)
@@ -187,10 +190,11 @@ async def connect_xml(
             settings, provider, "stream", call.organization_id, call.id
         ),
         speak_text=speak,
+        wait_s=ring_s,
     )
     follow: list[FollowUp] = []
     spoken_then_record = settings.answer_speak_disclosures and should_record(settings, config)
-    if first_answer and (spoken_then_record or records_silently(settings, config)):
+    if first_answer and not ring_s and (spoken_then_record or records_silently(settings, config)):
         follow.append(FollowUp(START_RECORDING, (str(call.organization_id), str(call.id))))
     return body, follow
 

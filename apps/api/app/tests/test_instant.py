@@ -384,10 +384,11 @@ async def test_switch_off_cancels_waiting_calls_and_call_now(
     assert r.status_code == 200
     lead = (await client.get(f"{API}/agents/{org.agent_id}/instant/leads", headers=org.h)).json()[0]
     assert lead["status"] == "held" and lead["call_status"] == "cancelled"
-    # Not live: can't call yet.
+    # Not live: can't call yet, and the message says what to switch on.
     path = f"{API}/agents/{org.agent_id}/instant/leads/{lead['id']}/call"
     r = await client.post(path, headers=org.h)
-    assert r.status_code == 409
+    assert r.status_code == 409 and r.json()["error"]["code"] == "instant_not_live"
+    assert "Take leads" in r.json()["error"]["message"]
     await client.post(
         f"{API}/agents/{org.agent_id}/instant/live", json={"live": True}, headers=org.h
     )

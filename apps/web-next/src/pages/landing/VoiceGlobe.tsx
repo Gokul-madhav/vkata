@@ -4,8 +4,13 @@
 import { useEffect, useRef } from "react";
 
 const N = 720;
-const WARM: [number, number, number] = [255, 167, 84]; // amber
-const COOL: [number, number, number] = [124, 92, 255]; // violet
+type Rgb = [number, number, number];
+
+/** A landing colour token (--lp-warm, --lp-cool: "#rrggbb") as numbers for the canvas. */
+function token(el: Element, name: string, fallback: Rgb): Rgb {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(getComputedStyle(el).getPropertyValue(name).trim());
+  return m ? [parseInt(m[1] ?? "", 16), parseInt(m[2] ?? "", 16), parseInt(m[3] ?? "", 16)] : fallback;
+}
 
 export function VoiceGlobe({ className }: { className?: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -15,6 +20,15 @@ export function VoiceGlobe({ className }: { className?: string }) {
     if (!canvas || typeof IntersectionObserver === "undefined" || typeof ResizeObserver === "undefined") return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+    let WARM: Rgb;
+    let COOL: Rgb;
+    const readColours = () => {
+      WARM = token(canvas, "--lp-warm", [255, 167, 84]);
+      COOL = token(canvas, "--lp-cool", [124, 92, 255]);
+    };
+    readColours();
+    const looks = new MutationObserver(readColours);
+    looks.observe(document.documentElement, { attributeFilter: ["data-look"] });
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     // Fibonacci sphere
     const pts = Array.from({ length: N }, (_, i) => {
@@ -77,8 +91,8 @@ export function VoiceGlobe({ className }: { className?: string }) {
       }
       // soft core glow
       const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * 1.25);
-      g.addColorStop(0, "rgba(124,92,255,0.22)");
-      g.addColorStop(0.55, "rgba(255,167,84,0.06)");
+      g.addColorStop(0, `rgba(${COOL.join(",")},0.22)`);
+      g.addColorStop(0.55, `rgba(${WARM.join(",")},0.06)`);
       g.addColorStop(1, "rgba(0,0,0,0)");
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, w, h);
@@ -111,6 +125,7 @@ export function VoiceGlobe({ className }: { className?: string }) {
     document.addEventListener("visibilitychange", start);
     start();
     return () => {
+      looks.disconnect();
       cancelAnimationFrame(raf);
       io.disconnect();
       ro.disconnect();

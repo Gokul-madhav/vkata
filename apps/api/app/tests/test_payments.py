@@ -84,7 +84,7 @@ async def test_buy_credits_verify_and_webhook(
     ).status_code == 400
     good = dict(bad, razorpay_signature=_sig(SECRET, b"order_A1|pay_X"))
     r = await client.post(f"{API}/billing/credits/verify", json=good, headers=org.h)
-    assert r.status_code == 200 and r.json() == {"status": "paid", "credits": 100}
+    assert r.status_code == 200 and r.json().items() >= {"status": "paid", "credits": 100}.items()
     # Twice: still counted once.
     assert (
         await client.post(f"{API}/billing/credits/verify", json=good, headers=org.h)

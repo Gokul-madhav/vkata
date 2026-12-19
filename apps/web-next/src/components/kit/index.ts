@@ -5,6 +5,7 @@ export { CommandPalette, type Command } from "./CommandPalette";
 export { cn } from "./cn";
 export { Checkbox, Field, Input, SegmentedControl, Select, Switch, Textarea } from "./form";
 export { ConfirmDialog, Dialog, Drawer } from "./Overlay";
+export { ErrorPage, errorKind, type ErrorKind } from "./ErrorPage";
 export { PageHeader } from "./PageHeader";
 export { EmptyState, ErrorState, LoadingBlock, Skeleton } from "./states";
 export { Tabs } from "./Tabs";

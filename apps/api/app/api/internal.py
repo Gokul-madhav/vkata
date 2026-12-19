@@ -24,18 +24,19 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy import select
 
-from app.api.deps import EmbedderDep, RedisDep, SessionDep, SettingsDep
+from app.api.deps import EmbedderDep, RedisDep, SessionDep, SettingsDep, TasksDep
 from app.common.embeddings import EmbeddingError
 from app.core.errors import AppError
 from app.core.settings import ApiSettings
 from app.database.tenant import set_tenant
 from app.modules.agents.models import AgentVersion
-from app.modules.agents.personalize import personalize
+from app.modules.agents.personalize import for_incoming, personalize
 from app.modules.calls.models import Call
 from app.modules.calls.state import apply_transition
 from app.modules.contacts.models import Contact
 from app.modules.knowledge.service import retrieve
 from app.modules.telephony.callbacks import verify_session_token
+from app.modules.telephony.processing import START_RECORDING, records_silently, should_record
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/internal/v1", tags=["internal"], include_in_schema=False)
@@ -243,7 +244,11 @@ class VoiceSessionOut(BaseModel):
 
 @router.post("/voice-sessions", response_model=VoiceSessionOut)
 async def open_voice_session(
-    body: VoiceSessionRequest, session: SessionDep, settings: SettingsDep, redis: RedisDep
+    body: VoiceSessionRequest,
+    session: SessionDep,
+    settings: SettingsDep,
+    redis: RedisDep,
+    tasks: TasksDep,
 ) -> VoiceSessionOut:
     """The voice-engine presents the per-call token from the Stream's extraHeaders. The token
     is the credential (minted by the Answer URL, 120 s, pins org and call); on success the
@@ -260,14 +265,16 @@ async def open_voice_session(
     await apply_transition(
         session, call, "in_progress", source="voice_engine", reason="voice stream connected"
     )
+    record_now = call.direction == "inbound" and settings.inbound_ring_s > 0
     agent = await runtime_config(
         session, redis, settings, call.organization_id, call.agent_version_id
     )
     # {{name}} in the greeting/prompt -> this call's contact (agents/personalize.py).
     contact = await session.get(Contact, call.contact_id) if call.contact_id else None
-    system, config = personalize(
-        agent.system_prompt, agent.config, contact.name if contact else None
-    )
+    system, config = agent.system_prompt, agent.config
+    if call.direction == "inbound":  # the caller rang us: incoming greeting, not outgoing
+        system, config = for_incoming(system, config)
+    system, config = personalize(system, config, contact.name if contact else None)
     agent = agent.model_copy(update={"system_prompt": system, "config": config})
     version = await session.get(AgentVersion, call.agent_version_id)
     out = VoiceSessionOut(
@@ -280,4 +287,11 @@ async def open_voice_session(
         disclosures_spoken_by_provider=settings.answer_speak_disclosures,
     )
     await session.commit()
+    if record_now:
+        # An incoming call that rang first was not picked up at answer time, so the recording
+        # the Answer URL would start begins now (start_recording is idempotent).
+        version_config: dict[str, Any] = dict(version.config) if version else {}
+        speak_first = settings.answer_speak_disclosures and should_record(settings, version_config)
+        if speak_first or records_silently(settings, version_config):
+            tasks.enqueue(START_RECORDING, str(call.organization_id), str(call.id))
     return out

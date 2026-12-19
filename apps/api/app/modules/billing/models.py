@@ -88,14 +88,49 @@ class UsageDaily(UUIDPrimaryKeyMixin, TenantMixin, Base):
     )
 
 
+class CreditPack(Base):
+    """A credit pack on sale (global, migration 0016). No rows = the CREDIT_PACKS setting."""
+
+    __tablename__ = "credit_packs"
+    __table_args__ = (CheckConstraint("credits > 0 AND rupees > 0", name="positive"),)
+
+    code: Mapped[str] = mapped_column(String(20), primary_key=True)
+    credits: Mapped[int] = mapped_column(Integer, nullable=False)
+    rupees: Mapped[int] = mapped_column(Integer, nullable=False)
+    position: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class AddonPrice(Base):
+    """Price and length of a monthly add-on (global, migration 0018), set in Vakta admin."""
+
+    __tablename__ = "addon_prices"
+    __table_args__ = (CheckConstraint("rupees > 0 AND days > 0", name="positive"),)
+
+    code: Mapped[str] = mapped_column(String(20), primary_key=True)
+    rupees: Mapped[int] = mapped_column(Integer, nullable=False)
+    days: Mapped[int] = mapped_column(Integer, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class CreditPurchase(UUIDPrimaryKeyMixin, TenantMixin, Base):
-    """Credits bought with Razorpay. Paid credits add to the billing period they were paid in."""
+    """Credits bought with Razorpay. Paid credits add to the billing period they were paid in.
+    A free grant by the platform admin is a paid purchase of 0 paise (pack "admin_grant")."""
 
     __tablename__ = "credit_purchases"
     __table_args__ = (
         CheckConstraint("status IN ('created','paid','failed')", name="status"),
-        CheckConstraint("credits > 0 AND amount_paise > 0", name="positive"),
+        CheckConstraint(
+            "amount_paise >= 0 AND ((kind = 'credits' AND credits > 0) "
+            "OR (kind <> 'credits' AND credits = 0 AND days > 0))",
+            name="positive",
+        ),
         Index("ix_credit_purchases_org_paid", "organization_id", "paid_at"),
+        Index("ix_credit_purchases_org_kind_ends", "organization_id", "kind", "ends_at"),
     )
 
     user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
@@ -110,6 +145,12 @@ class CreditPurchase(UUIDPrimaryKeyMixin, TenantMixin, Base):
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
     paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # "credits", or "addon_<code>" for a monthly add-on (migration 0018): 0 credits, `days`
+    # long, covering starts_at..ends_at once paid.
+    kind: Mapped[str] = mapped_column(String(20), nullable=False, server_default="credits")
+    days: Mapped[int | None] = mapped_column(Integer)
+    starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class PaymentRoute(Base):

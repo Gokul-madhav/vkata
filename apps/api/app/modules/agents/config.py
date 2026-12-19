@@ -124,7 +124,7 @@ class AgentConfig(_Strict):
     primary_objective: LongText = ""
     system_instructions: LongText = ""
     # Language and voice. The first language is the one the call starts in.
-    languages: list[LanguageCode] = Field(default_factory=_default_languages, max_length=3)
+    languages: list[LanguageCode] = Field(default_factory=_default_languages, max_length=6)
     voices: dict[LanguageCode, str] = Field(default_factory=dict)
     speaking_speed: float = Field(default=1.0, ge=0.5, le=2.0)
     audio_format: AudioFormat = "mulaw_8k"
@@ -133,6 +133,9 @@ class AgentConfig(_Strict):
     ambient_volume: float = Field(default=0.3, ge=0.05, le=1.0)
     # Conversation
     greeting: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] = ""
+    # Said instead of `greeting` when someone calls the agent's number (incoming calls).
+    # Empty = a short "thanks for calling, how can I help?" in the first language.
+    inbound_greeting: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] = ""
     conversation_rules: list[Item] = Field(default_factory=list, max_length=30)
     business_info: LongText = ""
     objection_handling: list[Objection] = Field(default_factory=list, max_length=30)

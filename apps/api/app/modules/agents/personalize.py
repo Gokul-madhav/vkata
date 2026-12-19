@@ -56,3 +56,43 @@ def personalize(
             f'You then opened the call with: "{greeting}"', UNKNOWN_OPENING
         )
     return PLACEHOLDER.sub("the customer", system_prompt), out
+
+
+# Incoming calls: the person called the business, so the outgoing greeting ("I'm calling
+# about ...") is wrong. Used when the agent has no `inbound_greeting` of its own.
+INBOUND_DEFAULTS = {
+    "en-IN": "Hello, thank you for calling. How can I help you today?",
+    "hi-IN": "नमस्ते, कॉल करने के लिए धन्यवाद। बताइए, आपकी क्या मदद करूँ?",
+    "te-IN": "నమస్కారం అండి, కాల్ చేసినందుకు ధన్యవాదాలు. మీకు ఏ విధంగా సహాయం చేయగలను?",
+    "ta-IN": "வணக்கம், அழைத்ததற்கு நன்றி. நான் உங்களுக்கு எப்படி உதவ முடியும்?",
+    "kn-IN": "ನಮಸ್ಕಾರ, ಕರೆ ಮಾಡಿದ್ದಕ್ಕೆ ಧನ್ಯವಾದಗಳು. ನಾನು ನಿಮಗೆ ಹೇಗೆ ಸಹಾಯ ಮಾಡಬಹುದು?",
+    "ml-IN": "നമസ്കാരം, വിളിച്ചതിന് നന്ദി. ഞാൻ നിങ്ങളെ എങ്ങനെ സഹായിക്കാം?",
+}
+INCOMING_NOTE = (
+    "This is an incoming call: the person called your business's number. You did not call "
+    "them, so never say you are calling them or ask if it is a good time. Find out what they "
+    "need and help them towards your objective."
+)
+
+
+def inbound_greeting(config: dict[str, Any]) -> str:
+    own = str(config.get("inbound_greeting") or "").strip()
+    if own:
+        return own
+    languages = config.get("languages") or ["en-IN"]
+    return INBOUND_DEFAULTS.get(str(languages[0]), INBOUND_DEFAULTS["en-IN"])
+
+
+def for_incoming(system_prompt: str, config: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """(system prompt, config) for an incoming call: the incoming greeting replaces the
+    outgoing one, and the prompt says the person called us. Run before `personalize`."""
+    outgoing = str(config.get("greeting") or "")
+    greeting = inbound_greeting(config)
+    opened = f'You then opened the call with: "{greeting}"'
+    if outgoing and f'You then opened the call with: "{outgoing}"' in system_prompt:
+        system_prompt = system_prompt.replace(
+            f'You then opened the call with: "{outgoing}"', opened
+        )
+    else:
+        system_prompt = f"{system_prompt}\n\n{opened}"
+    return f"{system_prompt}\n\n{INCOMING_NOTE}", {**config, "greeting": greeting}

@@ -74,6 +74,8 @@ def settings() -> ApiSettings:
         s3_endpoint_url="",
         s3_access_key_id="test",
         s3_secret_access_key=SecretStr("test"),
+        # Incoming calls free in tests by default; test_addons.py switches the add-on on.
+        inbound_addon_required=False,
     )
 
 

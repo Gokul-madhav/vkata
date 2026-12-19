@@ -327,7 +327,7 @@ export function CampaignPage() {
     refetchInterval: (q) => (q.state.data && LIVE.includes(q.state.data.status) ? 3000 : false),
   });
   if (campaign.isPending) return <LoadingBlock rows={6} />;
-  if (campaign.isError) return <ErrorState error={campaign.error} onRetry={() => void campaign.refetch()} />;
+  if (campaign.isError) return <ErrorState page error={campaign.error} onRetry={() => void campaign.refetch()} />;
   const c = campaign.data;
   return (
     <>

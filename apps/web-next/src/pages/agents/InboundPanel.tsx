@@ -4,12 +4,15 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
+import { atLeast } from "../../api/auth";
 import { listCalls } from "../../api/calls";
 import { errorLines } from "../../api/client";
 import { getInbound, reconnectInbound, setInboundNumbers, type InboundState } from "../../api/inbound";
+import { useAuth } from "../../auth/AuthProvider";
 import { Button, EmptyState, ErrorState, LoadingBlock, Notice, StatusPill, cn, useToast } from "../../components/kit";
 import { dateTime, seconds } from "../../lib/format";
 import { callStatusTone, useValueLabel } from "../../lib/labels";
+import { AddonCard } from "../settings/AddonCard";
 import { Section, TabIntro, Tip } from "./layout";
 
 function Numbers({ agentId, state, canEdit }: { agentId: string; state: InboundState; canEdit: boolean }) {
@@ -135,6 +138,7 @@ function RecentCalls({ agentId }: { agentId: string }) {
 /** Agent page tab: which numbers this agent answers, the phone-line connection, recent calls. */
 export function InboundPanel({ agentId, canEdit }: { agentId: string; canEdit: boolean }) {
   const { t } = useTranslation();
+  const { org } = useAuth();
   const qc = useQueryClient();
   const state = useQuery({ queryKey: ["inbound", agentId], queryFn: () => getInbound(agentId), enabled: canEdit });
   const reconnect = useMutation({
@@ -156,7 +160,8 @@ export function InboundPanel({ agentId, canEdit }: { agentId: string; canEdit: b
   if (state.isError) return <ErrorState error={state.error} onRetry={() => void state.refetch()} />;
   const s = state.data;
   const answering = s.answering.length > 0;
-  const live = answering && s.agent_published && s.connection.ok;
+  const addonOk = !s.addon_required || s.addon_active;
+  const live = answering && s.agent_published && s.connection.ok && addonOk;
 
   return (
     <div className="flex flex-col gap-5">
@@ -170,9 +175,12 @@ export function InboundPanel({ agentId, canEdit }: { agentId: string; canEdit: b
           {!s.agent_published && <li>• {t("inbound.needPublish")}</li>}
           {!answering && <li>• {t("inbound.needNumber")}</li>}
           {answering && !s.connection.ok && <li>• {t("inbound.needConnect")}</li>}
+          {!addonOk && <li>• {t("inbound.needAddon")}</li>}
         </ul>
         {live && !s.test_mode && <p className="text-[13px] text-muted">{t("inbound.howToTest", { number: s.answering[0] })}</p>}
       </div>
+
+      <AddonCard code="inbound" canBuy={atLeast(org?.role ?? "viewer", "admin")} compact />
 
       <div className="grid items-start gap-5 xl:grid-cols-[3fr_2fr]">
         <Section icon={<PhoneIncoming />} title={t("inbound.numbersTitle")} hint={t("inbound.numbersHint")}>

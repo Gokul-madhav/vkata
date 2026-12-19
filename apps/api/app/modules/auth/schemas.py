@@ -79,3 +79,5 @@ class MembershipOut(BaseModel):
 class MeResponse(BaseModel):
     user: UserOut
     memberships: list[MembershipOut]
+    # The vkata operator (PLATFORM_ADMIN_EMAILS): shows the Admin screens.
+    platform_admin: bool = False

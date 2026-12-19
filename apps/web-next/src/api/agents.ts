@@ -53,6 +53,8 @@ export interface AgentConfig {
   ambient_sound: AmbientSound;
   ambient_volume: number;
   greeting: string;
+  /** Said instead of `greeting` when someone calls the agent's number. Empty = a short default. */
+  inbound_greeting?: string;
   conversation_rules: string[];
   business_info: string;
   objection_handling: Objection[];
@@ -112,7 +114,7 @@ export interface CatalogModel {
   label: string;
 }
 
-export type VoiceCategory = "conversation" | "service" | "calling" | "narration";
+export type VoiceCategory = "conversation" | "service" | "calling" | "narration" | "media";
 
 export interface VoiceDetail {
   name: string;
@@ -121,12 +123,12 @@ export interface VoiceDetail {
   gender: "female" | "male";
   /** The tab the voice shows under in the voice picker. */
   category: VoiceCategory;
-  /** Shown first, in the "Recommended" tab. */
-  recommended: boolean;
-  /** The language Sarvam made the voice for. */
-  native: LanguageCode;
-  /** Every language the agent may use this voice for. */
-  speaks: LanguageCode[];
+  /** The languages it is recommended for: shown first when the agent speaks one of them. */
+  recommended_for: LanguageCode[];
+  /** The language Sarvam made the voice for (may be one agents don't speak, e.g. mr-IN). */
+  native: string;
+  /** The languages it was made for (Hinglish voices: Hindi and English). It may be used for any. */
+  made_for: string[];
 }
 
 export interface Catalog {

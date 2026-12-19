@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { ApiError, errorLines } from "../../api/client";
 import { Button } from "./Button";
 import { cn } from "./cn";
+import { ErrorPage, errorKind } from "./ErrorPage";
 
 export function Skeleton({ className }: { className?: string }) {
   return <div aria-hidden className={cn("animate-pulse rounded-control bg-surface-2", className)} />;
@@ -34,10 +35,18 @@ export function EmptyState({ title, body, action }: { title: string; body?: stri
   );
 }
 
-/** An API error with what went wrong, the request ID (for support) and a retry. */
-export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+/** An API error with what went wrong, the request ID (for support) and a retry.
+ * `page`: the error is all there is to show, so use the whole-page look (404, 402, 403, 500). */
+export function ErrorState({ error, onRetry, page }: { error: unknown; onRetry?: () => void; page?: boolean }) {
   const { t } = useTranslation();
   const requestId = error instanceof ApiError ? error.requestId : null;
+  if (page) {
+    // A mistyped id in the address is refused as invalid (422): to the user, that page doesn't exist.
+    const badAddress = error instanceof ApiError && error.status === 422;
+    const kind = badAddress ? "notFound" : (errorKind(error) ?? "server");
+    const detail = kind === "payment" || kind === "server" ? errorLines(error).join(" ") : undefined;
+    return <ErrorPage kind={kind} detail={detail} requestId={kind === "notFound" ? null : requestId} onRetry={onRetry} />;
+  }
   return (
     <div role="alert" className="rounded-card border border-line bg-bad-bg px-5 py-4 text-sm">
       <div className="flex items-center gap-2 font-semibold text-bad">
