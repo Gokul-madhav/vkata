@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { json, mockApi, renderApp } from "../test/app";
+import { json, makeMe, mockApi, renderApp } from "../test/app";
 
 const BILLING = {
   plan: { code: "trial", name: "Trial", minutes_per_month: 100, max_concurrent_calls: 2, max_agents: 2, max_seats: 3, price_inr_month: "0" },
@@ -44,11 +44,16 @@ const SUMMARY = {
 /** Lazy page chunks compile on first use in tests; allow them time. */
 const LAZY = { timeout: 4000 };
 
-function signedIn() {
-  return mockApi({
-    "GET /api/v1/billing": () => json(BILLING),
-    "GET /api/v1/analytics/summary": () => json(SUMMARY),
-  });
+function signedIn(platformAdmin = false) {
+  const me = makeMe();
+  me.platform_admin = platformAdmin;
+  return mockApi(
+    {
+      "GET /api/v1/billing": () => json(BILLING),
+      "GET /api/v1/analytics/summary": () => json(SUMMARY),
+    },
+    { me },
+  );
 }
 
 describe("web-next shell", () => {
@@ -58,7 +63,7 @@ describe("web-next shell", () => {
     expect(await screen.findByRole("heading", { level: 1, name: /Priya$/ })).toBeInTheDocument();
     const nav = screen.getByRole("navigation", { name: "Main" });
     for (const g of ["Agents", "Results", "Calling", "Workspace"]) expect(within(nav).getByText(g)).toBeInTheDocument();
-    expect(await screen.findByText("10 of 100 min")).toBeInTheDocument();
+    expect(await screen.findByText("10.00 of 100 min")).toBeInTheDocument();
     expect(await screen.findByText("75%")).toBeInTheDocument();
     expect(screen.getByText("Meeting scheduled")).toBeInTheDocument();
   });
@@ -75,7 +80,7 @@ describe("web-next shell", () => {
   });
 
   it("opens the command palette with Ctrl+K and navigates with the keyboard", async () => {
-    signedIn();
+    signedIn(true);
     const { router } = renderApp("/");
     await screen.findByRole("heading", { level: 1, name: /Priya$/ });
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
@@ -85,6 +90,17 @@ describe("web-next shell", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(router.state.location.pathname).toBe("/kit"));
     expect(await screen.findByRole("heading", { name: "Component kit" })).toBeInTheDocument();
+  });
+
+  it("hides the component kit from everyone but the platform admin", async () => {
+    signedIn();
+    const { router } = renderApp("/kit");
+    await screen.findByRole("heading", { level: 1, name: /Priya$/ });
+    expect(router.state.location.pathname).toBe("/");
+    expect(screen.queryByRole("link", { name: "Component kit" })).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    fireEvent.change(await screen.findByRole("combobox", { name: "Type a page or an action…" }), { target: { value: "kit" } });
+    expect(screen.queryByRole("option", { name: /Component kit/ })).not.toBeInTheDocument();
   });
 
   it("renders every former old-app screen inside the new app", async () => {

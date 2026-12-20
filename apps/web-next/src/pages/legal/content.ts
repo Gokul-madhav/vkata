@@ -165,7 +165,7 @@ export const TERMS: Doc = {
       title: "Credits",
       body: [
         [
-          "1 credit is 1 minute of calls. Some other things also use credits, such as 2 credits to build a lead page.",
+          "1 credit is 1 minute of calls. Some other things also use credits, such as 2 credits to build a lead page. Testing an agent by text or web call uses a small part of a credit, based on the AI and voice it uses. A test on a real phone is charged like any call.",
           "Your plan's credits renew on the 1st of each month. Unused plan credits do not carry over.",
           "Credits you buy are added to the calendar month you buy them in. Any left at the end of that month expire.",
           "Credits can be used only inside Vakta. They are not money, earn no interest, and cannot be moved to another account or exchanged for cash. Refunds follow the [[/refunds|refund policy]].",

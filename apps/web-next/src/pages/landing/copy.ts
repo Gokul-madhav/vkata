@@ -62,7 +62,7 @@ export const FAQ = [
   { q: "Do I need any technical skills?", a: "No. You describe your business in plain words, and Vakta builds the agent. Everything else is buttons." },
   { q: "Which languages does the agent speak?", a: "English, Hindi, Telugu, Tamil, Kannada and Malayalam. You choose the languages for each agent, and mixed speech such as Telugu + English works too." },
   { q: "Is it legal to call my leads?", a: "Vakta is for calling people who agreed to hear from you. Before every campaign or lead call it checks consent, your do-not-call list, your business approval and the 9 am to 9 pm window. Promotional campaigns also need a DND lookup, and are held back until that is available." },
-  { q: "How do credits work?", a: "1 credit is 1 minute of calls. Building a lead page uses 2 credits. Your plan's credits renew each month, and credits you buy are added to the current month." },
+  { q: "How do credits work?", a: "1 credit is 1 minute of calls. Building a lead page uses 2 credits. Testing by text or web call uses a small part of a credit. Your plan's credits renew each month, and credits you buy are added to the current month." },
   { q: "Can it answer calls to my number?", a: "Yes, with the Incoming calls add-on. The phone rings for a few seconds, then your agent answers with a greeting you write." },
   { q: "Can I get the results into my own tools?", a: "Yes. Send them to Google Sheets, or to your own software with signed webhooks." },
   { q: "Can I hear the calls?", a: "Yes. Each call has a recording, a transcript and a short summary of what happened." },

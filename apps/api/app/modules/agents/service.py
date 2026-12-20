@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 import uuid
+from decimal import Decimal
 from typing import Any
 
 from fastapi import Request
@@ -39,6 +40,8 @@ from app.modules.agents.schemas import (
 )
 from app.modules.audit import actions
 from app.modules.audit.service import record
+from app.modules.billing import service as billing
+from app.modules.calls.costs import UsageItem
 from app.modules.knowledge.service import relevant, retrieve
 
 CALL_CONNECTED = "(The call has connected.)"
@@ -371,6 +374,7 @@ async def test_chat(
             TEMPLATE_VERSION,
             None,
         )
+    await billing.require_can_dial(session, ctx.organization_id)  # a reply uses credits
     # {{name}} -> a sample name, as a real caller would hear it (agents/personalize.py).
     system, personal = personalize(system, {"greeting": config.greeting}, TEST_NAME)
     config = config.model_copy(update={"greeting": personal["greeting"]})
@@ -407,6 +411,19 @@ async def test_chat(
     except LLMError as e:
         raise AppError("llm_error", str(e), 503 if e.retryable else 502) from e
     latency_ms = round((time.perf_counter() - started) * 1000)
+    source = f"{llm.provider if llm.provider in TEST_CHAT_PROVIDERS else DEFAULT_LLM[0]}:{model}"
+    credits = await billing.charge_test(
+        session,
+        settings,
+        ctx.organization_id,
+        [
+            UsageItem("llm_input_tokens", Decimal(reply.input_tokens), source),
+            UsageItem("llm_output_tokens", Decimal(reply.output_tokens), source),
+            UsageItem("llm_cache_read_tokens", Decimal(reply.cache_read_tokens), source),
+        ],
+        "test_chat",
+    )
+    await session.commit()
     text = reply.text
     if reply.stop_reason == "refusal" and not text:
         text = "(The model declined to answer this message.)"
@@ -434,5 +451,6 @@ async def test_chat(
             output_tokens=reply.output_tokens,
             cache_read_tokens=reply.cache_read_tokens,
         ),
+        credits=float(credits),
         latency_ms=latency_ms,
     )

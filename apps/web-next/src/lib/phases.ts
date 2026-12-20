@@ -164,7 +164,7 @@ export const PHASES: Phase[] = [
       { text: "Read docs/benchmark/gap-analysis.md: every feature marked HAVE, HAVE-WEAKER, MISSING or AHEAD." },
       { text: "Brand: direction A \"Ink & Peacock\" chosen (docs/ui/brand.md)." },
       { text: "Open the new app at localhost:5174: sign in, Overview with your numbers, Ctrl+K palette, language and theme switch, collapse the sidebar." },
-      { text: "Open the Component kit page in the new app (Workspace → Component kit) in light and dark." },
+      { text: "Open the Component kit page in the new app (Platform → Component kit, platform admin only) in light and dark." },
       { text: "Every screen now runs in the new app: calls (filters, saved views, drawer), agents (wizard, editor, versions, test console), knowledge, contacts and import, campaigns (wizard, launch, live), follow-ups (list and board), analytics, integrations, billing, team, organization, compliance, sign-up, password reset, invites, status, this page." },
       { text: "Switch the new app to Telugu and Hindi: menus, common words, statuses and page titles are translated; detailed help text still shows in English (needs translation + native review)." },
     ],

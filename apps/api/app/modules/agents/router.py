@@ -234,7 +234,8 @@ async def voice_test_session(
 ) -> VoiceTestSession:
     """A single-use ticket for a browser voice test (Phase 6): the browser opens
     `{ws_url}/ws/browser-test?ticket=...` and talks to the real pipeline with the draft (or a
-    version). Nothing is dialled or stored. Rate-limited like the text console."""
+    version). Nothing is dialled or stored except the credits the AI services used, charged when
+    it ends (internal test-usage). Rate-limited like the text console."""
     await rate_limit.hit(
         redis, Limit.parse("test_chat_user", settings.rate_test_chat_user), str(ctx.user.id)
     )
@@ -253,6 +254,7 @@ async def voice_test_session(
     system, config = personalize(system, config, TEST_NAME)
     system += today_note(await load_org(session, ctx.organization_id))
     config = await with_platform_providers(session, config)
+    await billing.require_can_dial(session, ctx.organization_id)  # the test uses credits
     ticket = new_test_ticket()
     payload = {
         "organization_id": str(ctx.organization_id),
@@ -262,6 +264,7 @@ async def voice_test_session(
         "name": agent.name,
         "system_prompt": system,
         "config": config,
+        "test_id": str(uuid.uuid4()),  # the test is charged once
     }
     await redis.set(
         TEST_TICKET_PREFIX + ticket,

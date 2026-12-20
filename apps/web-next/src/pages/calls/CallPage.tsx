@@ -19,7 +19,7 @@ export function CallPage() {
         {t("calls.title")}
       </Link>
       <PageHeader
-        title={c ? t("call.title", { to: c.to_masked }) : t("calls.drawerTitle")}
+        title={c ? t(c.direction === "inbound" ? "call.titleIn" : "call.title", { to: c.contact?.name || c.to_masked || t("call.hiddenCaller") }) : t("calls.drawerTitle")}
         subtitle={
           c
             ? [c.campaign ? c.campaign.name : t("call.testCall"), c.agent ? `${c.agent.name} v${c.agent.version_no}` : null, dateTime(c.queued_at)]

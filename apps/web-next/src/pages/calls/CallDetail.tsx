@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Headphones } from "lucide-react";
+import { ChevronRight, Headphones } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -31,6 +31,7 @@ import {
   StatusPill,
   Timeline,
   TranscriptView,
+  cn,
   type AudioHandle,
   type Tone,
 } from "../../components/kit";
@@ -208,22 +209,26 @@ export function CallDetailView({ callId, compact = false }: { callId: string; co
       ),
     },
     { label: t("call.queued"), value: dateTime(c.queued_at) },
+    { label: t("call.duration"), value: formatDuration(c.duration_s) },
+  ];
+  const techFacts = [
     { label: t("call.answered"), value: dateTime(c.answered_at) },
     { label: t("call.ended"), value: dateTime(c.ended_at) },
-    { label: t("call.duration"), value: formatDuration(c.duration_s) },
     { label: t("call.billed"), value: formatDuration(c.billed_duration_s) },
     {
       label: t("call.providerCharge"),
       value: c.cost_amount != null ? `${c.cost_amount} ${c.cost_currency ?? t("call.noCurrency")}` : "—",
     },
     { label: t("call.hangup"), value: [c.hangup_cause, c.hangup_source].filter(Boolean).join(" · ") || "—" },
-    { label: t("call.endReason"), value: label(c.end_reason) },
     ...(me?.platform_admin ? [{ label: t("call.provider"), value: c.provider }] : []),
     { label: t("call.providerId"), value: <span className="break-all">{c.provider_call_id ?? "—"}</span> },
   ];
 
   const main = (
     <>
+      <Card title={t("call.analysis")}>
+        <AnalysisPanel callId={c.id} ended={!live} canCorrect={canCorrect} canRerun={canListen} />
+      </Card>
       <Card title={t("call.recording")}>
         {c.recordings.length === 0 ? (
           <Empty>{live ? t("call.recordingLater") : t("call.noRecording")}</Empty>
@@ -255,9 +260,54 @@ export function CallDetailView({ callId, compact = false }: { callId: string; co
           />
         )}
       </Card>
-      <Card title={t("call.analysis")}>
-        <AnalysisPanel callId={c.id} ended={!live} canCorrect={canCorrect} canRerun={canListen} />
+    </>
+  );
+
+  const side = (
+    <>
+      <Card title={t("call.details")}>
+        <DetailList layout="rows" items={facts} />
       </Card>
+      {(c.appointments ?? []).length > 0 && (
+        <Card title={t("nav.calendar")}>
+          <ul className="flex flex-col gap-2 text-sm">
+            {c.appointments?.map((a) => (
+              <li key={a.id} className="flex flex-wrap items-center gap-2 rounded-card border border-line px-3 py-2">
+                <Link to="/calendar" className="font-medium text-accent hover:underline">
+                  {formatDay(a.date, { weekday: "short", day: "numeric", month: "short" })}, {formatTime(a.time)}
+                </Link>
+                <span>{[a.name, a.details].filter(Boolean).join(" · ")}</span>
+                <span className="text-xs text-muted">· {label(a.status)}</span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+      {c.followups.length > 0 && (
+      <Card title={t("call.followups")}>
+          <ul className="flex flex-col gap-2 text-sm">
+            {c.followups.map((f) => (
+              <li key={f.id} className="flex flex-wrap items-center gap-2 rounded-card border border-line px-3 py-2">
+                <Badge>{t(`followups.kinds.${f.kind}`, { defaultValue: label(f.kind) })}</Badge>
+                <span>{f.details}</span>
+                {f.requested_time && <span className="text-muted">· {dateTime(f.requested_time)}</span>}
+                <span className="text-xs text-muted">· {label(f.status)}</span>
+              </li>
+            ))}
+          </ul>
+      </Card>
+      )}
+    </>
+  );
+
+  const technical = (
+    <details className="group rounded-card border border-line bg-surface shadow-card">
+      <summary className="flex cursor-pointer list-none items-center gap-2 px-5 py-3.5 text-[15px] font-semibold select-none">
+        <ChevronRight className="size-4 text-muted transition-transform group-open:rotate-90" aria-hidden />
+        {t("call.technical")}
+        <span className="text-sm font-normal text-muted">{t("call.technicalHint")}</span>
+      </summary>
+      <div className={cn("grid items-start gap-6 border-t border-line p-5", !compact && "xl:grid-cols-2")}>
       <Card title={t("call.costTitle")}>
         {c.cost ? <CostBreakdown cost={c.cost} /> : <Empty>{live ? t("call.costLater") : t("call.costNone")}</Empty>}
       </Card>
@@ -292,14 +342,6 @@ export function CallDetailView({ callId, compact = false }: { callId: string; co
           </div>
         )}
       </Card>
-    </>
-  );
-
-  const side = (
-    <>
-      <Card title={t("call.details")}>
-        <DetailList layout="rows" items={facts} />
-      </Card>
       <Card title={t("call.history")}>
         {c.events.length === 0 ? (
           <Empty>{t("call.noEvents")}</Empty>
@@ -312,37 +354,6 @@ export function CallDetailView({ callId, compact = false }: { callId: string; co
               meta: [dateTime(e.occurred_at), e.source, e.reason, e.ignored ? t("call.ignored") : null].filter(Boolean).join(" · "),
             }))}
           />
-        )}
-      </Card>
-      {(c.appointments ?? []).length > 0 && (
-        <Card title={t("nav.calendar")}>
-          <ul className="flex flex-col gap-2 text-sm">
-            {c.appointments?.map((a) => (
-              <li key={a.id} className="flex flex-wrap items-center gap-2 rounded-card border border-line px-3 py-2">
-                <Link to="/calendar" className="font-medium text-accent hover:underline">
-                  {formatDay(a.date, { weekday: "short", day: "numeric", month: "short" })}, {formatTime(a.time)}
-                </Link>
-                <span>{[a.name, a.details].filter(Boolean).join(" · ")}</span>
-                <span className="text-xs text-muted">· {label(a.status)}</span>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      )}
-      <Card title={t("call.followups")}>
-        {c.followups.length === 0 ? (
-          <Empty>{t("call.noFollowups")}</Empty>
-        ) : (
-          <ul className="flex flex-col gap-2 text-sm">
-            {c.followups.map((f) => (
-              <li key={f.id} className="flex flex-wrap items-center gap-2 rounded-card border border-line px-3 py-2">
-                <Badge>{t(`followups.kinds.${f.kind}`, { defaultValue: label(f.kind) })}</Badge>
-                <span>{f.details}</span>
-                {f.requested_time && <span className="text-muted">· {dateTime(f.requested_time)}</span>}
-                <span className="text-xs text-muted">· {label(f.status)}</span>
-              </li>
-            ))}
-          </ul>
         )}
       </Card>
       <Card title={t("call.webhooks")}>
@@ -379,14 +390,18 @@ export function CallDetailView({ callId, compact = false }: { callId: string; co
           </ul>
         </Card>
       )}
-    </>
+      <Card title={t("call.phoneFacts")}>
+        <DetailList layout="rows" items={techFacts} />
+      </Card>
+      </div>
+    </details>
   );
 
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center gap-2">
         <StatusPill tone={callStatusTone(c.status)}>{label(c.status)}</StatusPill>
-        {c.outcome && <StatusPill tone={outcomeTone(c.outcome)}>{label(c.outcome)}</StatusPill>}
+        {c.outcome && c.outcome !== c.status && <StatusPill tone={outcomeTone(c.outcome)}>{label(c.outcome)}</StatusPill>}
         {live && <span className="text-xs text-muted">{t("call.liveNote")}</span>}
       </div>
       {c.blocked_reasons.length > 0 && <Notice tone="bad" title={t("call.blocked")} lines={c.blocked_reasons.map((r) => label(r))} />}
@@ -399,7 +414,7 @@ export function CallDetailView({ callId, compact = false }: { callId: string; co
       )}
       <div className={compact ? "grid grid-cols-2 gap-3" : "grid grid-cols-2 gap-3 md:grid-cols-4"}>
         <StatTile label={t("call.talkTime")} value={formatDuration(c.duration_s)} note={t("call.billedNote", { time: formatDuration(c.billed_duration_s) })} />
-        <StatTile label={t("call.outcome")} value={c.outcome ? label(c.outcome) : "—"} note={c.end_reason ? label(c.end_reason) : undefined} />
+        <StatTile label={t("call.endReason")} value={c.end_reason ? label(c.end_reason) : "—"} note={c.ended_at ? dateTime(c.ended_at) : undefined} />
         <StatTile label={t("call.turns")} value={c.turn_metrics.length || "—"} note={t("call.lines", { count: c.transcript.length })} />
         <StatTile
           label={t("call.cost")}
@@ -420,6 +435,7 @@ export function CallDetailView({ callId, compact = false }: { callId: string; co
           </aside>
         </div>
       )}
+      {technical}
     </div>
   );
 }

@@ -13,10 +13,10 @@ import { REDIRECT, type Guide, type Shot, type ShotRow } from "./connectGuides";
 
 const LOGOS: Record<string, string> = { google_sheets: sheets, google_calendar: calendar, whatsapp, slack, hubspot };
 
-export function AppLogo({ kind }: { kind: string }) {
+export function AppLogo({ kind, small }: { kind: string; small?: boolean }) {
   return (
-    <span className="grid size-9 shrink-0 place-items-center rounded-xl border border-line bg-white">
-      <img src={LOGOS[kind]} alt="" className="size-5 object-contain" />
+    <span className={cn("grid shrink-0 place-items-center border border-line bg-white", small ? "size-6 rounded-md" : "size-11 rounded-xl")}>
+      <img src={LOGOS[kind]} alt="" className={cn("object-contain", small ? "size-3.5" : "size-6")} />
     </span>
   );
 }

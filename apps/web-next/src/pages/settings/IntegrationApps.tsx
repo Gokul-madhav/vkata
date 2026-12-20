@@ -1,8 +1,8 @@
-/** The app cards on the Integrations page: Google Sheets, Google Calendar, WhatsApp, Slack and
+/** One app's screen on the Integrations page: Google Sheets, Google Calendar, WhatsApp, Slack and
  * HubSpot. Google opens its own sign-in page; the others take a key pasted from their site. A key
  * goes to the api once and never comes back. */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink } from "lucide-react";
+import { ArrowLeft, ExternalLink } from "lucide-react";
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -25,10 +25,11 @@ import {
   type WhatsAppState,
   type WhatsAppTemplate,
 } from "../../api/integrations";
-import { Button, Card, Checkbox, Field, Input, LoadingBlock, Notice, Select, StatusPill, Switch, useToast } from "../../components/kit";
+import { Button, Card, Checkbox, ConfirmDialog, Field, Input, LoadingBlock, Notice, Select, StatusPill, Switch, cn, useToast } from "../../components/kit";
 import { dateTime } from "../../lib/format";
 import { AppLogo, ConnectGuide } from "./ConnectGuide";
 import { GUIDES, KEY_FIELDS } from "./connectGuides";
+import { RecentActivity } from "./IntegrationActivity";
 
 export function EventPicker({ value, onChange, options = EVENT_TYPES }: { value: EventType[]; onChange: (v: EventType[]) => void; options?: readonly EventType[] }) {
   const { t } = useTranslation();
@@ -269,7 +270,7 @@ function WhatsAppMessages({ wa }: { wa: WhatsAppState }) {
   );
 }
 
-/* ---------- one card ---------- */
+/* ---------- one app ---------- */
 
 function Settings({ it }: { it: IntegrationState }) {
   const { t } = useTranslation();
@@ -297,7 +298,7 @@ function Settings({ it }: { it: IntegrationState }) {
 function Facts({ it }: { it: IntegrationState }) {
   const { t } = useTranslation();
   const facts: ReactNode[] = [];
-  if (it.account_email) facts.push(t("integrations.signedInAs", { email: it.account_email }));
+  if (it.account_email && !it.whatsapp) facts.push(t("integrations.signedInAs", { email: it.account_email }));
   if (it.whatsapp) facts.push(`${it.whatsapp.verified_name} ${it.whatsapp.phone_number}`.trim());
   if (it.spreadsheet_url)
     facts.push(
@@ -317,67 +318,96 @@ function Facts({ it }: { it: IntegrationState }) {
   );
 }
 
-export function AppCard({ it }: { it: IntegrationState }) {
+/** One app's own screen: connect it, or change its settings and see what was sent. */
+export function AppScreen({ it, onBack, onActivity }: { it: IntegrationState; onBack: () => void; onActivity: (id: string) => void }) {
   const { t } = useTranslation();
+  const toast = useToast();
   const refresh = useRefresh();
-  const [open, setOpen] = useState(false);
-  const disconnect = useMutation({ mutationFn: () => disconnectApp(it.kind), onSuccess: refresh });
-  const connected = it.status !== "disconnected";
-  // An error means the saved access stopped working: connecting again fixes it.
-  const canConnect = it.status !== "connected";
+  const [confirm, setConfirm] = useState(false);
+  const disconnect = useMutation({
+    mutationFn: () => disconnectApp(it.kind),
+    onSuccess: () => {
+      toast(t("integrations.disconnected", { name: it.title }));
+      refresh();
+    },
+  });
+  const live = it.status === "connected";
+  const known = it.status !== "disconnected";
+  const does = t(`integrations.does.${it.kind}`, { defaultValue: it.description }).split("\n");
+  const hasSettings = it.kind === "whatsapp" || it.kind === "slack" || it.kind === "google_sheets";
   return (
-    <Card
-      title={
-        <span className="flex items-center gap-3">
-          <AppLogo kind={it.kind} />
-          {it.title}
-        </span>
-      }
-      action={
-        <div className="flex gap-2">
-          {canConnect && (
-            <Button
-              size="sm"
-              aria-label={`${t(connected ? "integrations.connectAgain" : "integrations.connect")} ${it.title}`}
-              aria-expanded={open}
-              onClick={() => setOpen(!open)}
-            >
-              {t(connected ? "integrations.connectAgain" : "integrations.connect")}
-            </Button>
-          )}
-          {connected && (
-            <Button
-              variant="danger"
-              size="sm"
-              aria-label={`${t("integrations.disconnect")} ${it.title}`}
-              onClick={() => disconnect.mutate()}
-              disabled={disconnect.isPending}
-            >
+    <div className="flex flex-col gap-5">
+      <div>
+        <Button size="sm" variant="ghost" icon={<ArrowLeft className="size-4" aria-hidden />} onClick={onBack}>
+          {t("integrations.allApps")}
+        </Button>
+      </div>
+      <Card>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex min-w-0 items-start gap-4">
+            <AppLogo kind={it.kind} />
+            <div className="min-w-0 text-sm">
+              <h2 className="flex flex-wrap items-center gap-2 text-lg font-semibold">
+                {it.title}
+                <StatusPill tone={live ? "ok" : known ? "bad" : "neutral"}>{t(`integrations.status.${it.status}`)}</StatusPill>
+              </h2>
+              <ul className="mt-2 list-disc space-y-1 pl-5 text-muted">
+                {does.map((x) => (
+                  <li key={x}>{x}</li>
+                ))}
+              </ul>
+              {known && (
+                <div className="mt-3">
+                  <Facts it={it} />
+                </div>
+              )}
+            </div>
+          </div>
+          {known && (
+            <Button variant="danger" size="sm" onClick={() => setConfirm(true)} disabled={disconnect.isPending}>
               {t("integrations.disconnect")}
             </Button>
           )}
         </div>
-      }
-    >
-      <div className="flex flex-col gap-4 text-sm">
-        <div className="flex flex-wrap items-center gap-2">
-          <StatusPill tone={it.status === "connected" ? "ok" : it.status === "error" ? "bad" : "neutral"}>{t(`integrations.status.${it.status}`)}</StatusPill>
-          <span className="text-muted">{it.description}</span>
-        </div>
-        <Notice tone="bad" lines={it.last_error ? [it.last_error] : []} />
-        <Notice tone="bad" lines={disconnect.isError ? errorLines(disconnect.error) : []} />
-        {canConnect && open && (
-          <KeyForm
-            it={it}
-            onDone={() => {
-              setOpen(false);
-              refresh();
-            }}
-          />
+        <Notice tone="bad" className="mt-4" title={it.last_error ? t("integrations.problem") : undefined} lines={it.last_error ? [it.last_error] : []} />
+        <Notice tone="bad" className="mt-4" lines={disconnect.isError ? errorLines(disconnect.error) : []} />
+      </Card>
+      {!live && (
+        <Card title={t(known ? "integrations.connectAgain" : "integrations.guide.title")}>
+          <div className="text-sm">
+            <KeyForm
+              it={it}
+              onDone={() => {
+                toast(t("integrations.nowConnected", { name: it.title }));
+                refresh();
+              }}
+            />
+          </div>
+        </Card>
+      )}
+      <div className={cn("grid items-start gap-5", live && hasSettings && it.id && "lg:grid-cols-[3fr_2fr]")}>
+        {live && hasSettings && (
+          <Card title={t(it.kind === "whatsapp" ? "integrations.messages" : "integrations.settings")}>
+            <div className="flex flex-col gap-4 text-sm">
+              <Settings key={it.connected_at} it={it} />
+            </div>
+          </Card>
         )}
-        {connected && <Facts it={it} />}
-        {it.status === "connected" && <Settings key={it.connected_at} it={it} />}
+        {known && it.id && <RecentActivity integrationId={it.id} onAll={() => onActivity(it.id ?? "")} />}
       </div>
-    </Card>
+      <ConfirmDialog
+        open={confirm}
+        onClose={() => setConfirm(false)}
+        onConfirm={() => {
+          disconnect.mutate();
+          setConfirm(false);
+        }}
+        title={t("integrations.disconnectTitle", { name: it.title })}
+        confirmLabel={t("integrations.disconnect")}
+        danger
+      >
+        {t("integrations.disconnectBody")}
+      </ConfirmDialog>
+    </div>
   );
 }

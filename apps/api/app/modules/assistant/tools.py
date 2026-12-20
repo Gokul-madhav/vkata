@@ -77,7 +77,8 @@ The app (left menu and pages):
 - Settings: Numbers & compliance (/settings/compliance: add and verify calling numbers, DND,
   calling hours), Team (/settings/team), Organisation (/settings/org), Integrations
   (/integrations), Billing (/billing).
-- Credits: 1 credit = 1 minute of calls. Building a lead page costs 2 credits; AI edits,
+- Credits: 1 credit = 1 minute of calls. Text and web-call tests use a small part of a
+  credit. Building a lead page costs 2 credits; AI edits,
   photos, looks and form changes are free.
 - Instant leads (agent page, "instant" tab): build a lead web page (4 steps: business, photos,
   look, form) or use your own site's form/link; pick a calling number; switch on "Take leads".
@@ -329,7 +330,7 @@ async def _overview(session: AsyncSession, ctx: OrgContext) -> Any:
         "calls_last_7_days": calls[0],
         "answered_last_7_days": calls[1],
         "talk_minutes_last_7_days": round(int(calls[2] or 0) / 60, 1),
-        "credits_left_this_month": float(round(left, 1)),
+        "credits_left_this_month": float(round(left, 3)),
         "active_calling_numbers": numbers,
         "contacts": contacts,
         "running_campaigns": running,

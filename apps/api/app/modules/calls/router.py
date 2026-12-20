@@ -38,7 +38,15 @@ from app.modules.appointments.service import load_org
 from app.modules.audit import actions
 from app.modules.audit.service import record
 from app.modules.calls.costs import UsageItem, call_cost
-from app.modules.calls.models import Call, CallEvent, CallWebhookEvent, Recording, TestNumber
+from app.modules.calls.explain import why_not_called
+from app.modules.calls.models import (
+    ACTIVE_STATUSES,
+    Call,
+    CallEvent,
+    CallWebhookEvent,
+    Recording,
+    TestNumber,
+)
 from app.modules.calls.schemas import (
     AgentRef,
     CallAppointmentOut,
@@ -48,6 +56,7 @@ from app.modules.calls.schemas import (
     CallListItem,
     CallPage,
     CallSummary,
+    CallViews,
     FollowUpOut,
     NamedRef,
     RecordingLink,
@@ -146,22 +155,31 @@ SORTS = {
 }
 
 
-@router.get("/calls", response_model=CallPage)
-async def list_calls(
-    ctx: Viewer,
-    session: SessionDep,
-    settings: SettingsDep,
-    filters: Annotated[CallFilters, Depends(call_filters)],
-    q: Annotated[str | None, Query(max_length=100)] = None,
-    sort: Annotated[str, Query(pattern=r"^-?(queued_at|duration|status)$")] = "-queued_at",
-    page: Annotated[int, Query(ge=1, le=10000)] = 1,
-    page_size: Annotated[int, Query(ge=1, le=200)] = 25,
-) -> CallPage:
-    """Call history (Phase 8): server-side filter, search, sort and pages. `q` matches the
-    contact's name or the last digits of the number."""
-    org = await session.get(Organization, ctx.organization_id)
+VIEW = r"^(live|interested|unanswered|incoming|problems)$"
+GOOD_OUTCOMES = ("interested", "meeting_scheduled")
+
+
+def _view(name: str) -> ColumnElement[bool]:
+    """The quick views of the calls page."""
+    if name == "live":
+        return Call.status.in_(ACTIVE_STATUSES)
+    if name == "interested":
+        ca = aliased(CallAnalysis)
+        return exists().where(ca.call_id == Call.id, ca.outcome.in_(GOOD_OUTCOMES))
+    if name == "unanswered":
+        return Call.status.in_(("no_answer", "busy"))
+    if name == "incoming":
+        return Call.direction == "inbound"
+    return Call.status.in_(("failed", "blocked_compliance"))  # problems
+
+
+async def _conditions(
+    session: SessionDep, org_id: uuid.UUID, filters: CallFilters, q: str | None
+) -> list[ColumnElement[bool]]:
+    """The filters plus the search: the contact's name or the last digits of the number."""
+    org = await session.get(Organization, org_id)
     f = dataclasses.replace(filters, tz=org.timezone if org else filters.tz)
-    cond = f.conditions(ctx.organization_id)
+    cond = f.conditions(org_id)
     if q and q.strip():
         term = q.strip()
         digits = "".join(ch for ch in term if ch.isdigit())
@@ -172,6 +190,51 @@ async def list_calls(
         if len(digits) >= 3:
             match.append(Call.to_e164.like(f"%{digits}"))
         cond.append(or_(*match))
+    return cond
+
+
+@router.get("/calls/views", response_model=CallViews)
+async def call_views(
+    ctx: Viewer,
+    session: SessionDep,
+    filters: Annotated[CallFilters, Depends(call_filters)],
+    q: Annotated[str | None, Query(max_length=100)] = None,
+) -> CallViews:
+    """Counts for the quick views, with the same filters and search as the list."""
+    cond = await _conditions(session, ctx.organization_id, filters, q)
+    names = ("live", "interested", "unanswered", "incoming", "problems")
+    row = (
+        await session.execute(
+            select(
+                func.count(),
+                *(func.count().filter(_view(n)) for n in names),
+                func.count().filter(Call.answered_at.is_not(None)),
+                func.coalesce(func.sum(Call.duration_s), 0),
+            )
+            .select_from(Call)
+            .where(*cond)
+        )
+    ).one()
+    keys = ("all", *names, "answered", "talk_s")
+    return CallViews(**{k: int(v) for k, v in zip(keys, row, strict=True)})
+
+
+@router.get("/calls", response_model=CallPage)
+async def list_calls(
+    ctx: Viewer,
+    session: SessionDep,
+    settings: SettingsDep,
+    filters: Annotated[CallFilters, Depends(call_filters)],
+    q: Annotated[str | None, Query(max_length=100)] = None,
+    view: Annotated[str | None, Query(pattern=VIEW)] = None,
+    sort: Annotated[str, Query(pattern=r"^-?(queued_at|duration|status)$")] = "-queued_at",
+    page: Annotated[int, Query(ge=1, le=10000)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=200)] = 25,
+) -> CallPage:
+    """Call history (Phase 8): server-side filter, search, sort and pages."""
+    cond = await _conditions(session, ctx.organization_id, filters, q)
+    if view:
+        cond.append(_view(view))
     total = int(await session.scalar(select(func.count()).select_from(Call).where(*cond)) or 0)
     column = SORTS[sort.lstrip("-")]
     order = column.desc().nulls_last() if sort.startswith("-") else column.asc().nulls_last()
@@ -185,6 +248,7 @@ async def list_calls(
             CallAnalysis.outcome,
             CallAnalysis.buying_intent,
             CallAnalysis.sentiment,
+            CallAnalysis.summary,
         )
         .outerjoin(Contact, Contact.id == Call.contact_id)
         .outerjoin(Campaign, Campaign.id == Call.campaign_id)
@@ -200,16 +264,18 @@ async def list_calls(
     items = [
         CallListItem(
             **_summary(c).model_dump(),
-            contact_name=contact_name or None,
+            contact_name=person or None,
             campaign_name=campaign_name,
             agent_id=agent_id,
             agent_name=agent_name,
             analysis_outcome=outcome,
             buying_intent=intent,
-            sentiment=sentiment,
+            sentiment=mood,
             cost_inr=cost.total_inr if (cost := _cost(settings, c, usage[c.id])) else None,
+            summary=text or None,
+            reason=why_not_called(c),
         )
-        for c, contact_name, campaign_name, agent_id, agent_name, outcome, intent, sentiment in rows
+        for c, person, campaign_name, agent_id, agent_name, outcome, intent, mood, text in rows
     ]
     return CallPage(items=items, total=total, page=page, page_size=page_size)
 

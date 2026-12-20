@@ -589,7 +589,11 @@ function Leads({ agentId, canEdit, live }: { agentId: string; canEdit: boolean; 
               </td>
               <td className="py-2.5 pr-3">{t(`instant.source.${l.source}`)}</td>
               <td className="py-2.5 pr-3">
-                <StatusPill tone={STATUS_TONE[l.status]}>{t(`instant.status.${l.status}`)}</StatusPill>
+                {l.call_status === "failed" || l.call_status === "blocked_compliance" ? (
+                  <StatusPill tone="bad">{t("instant.leads.notCalled")}</StatusPill>
+                ) : (
+                  <StatusPill tone={STATUS_TONE[l.status]}>{t(`instant.status.${l.status}`)}</StatusPill>
+                )}
                 {l.reason && <div className="mt-1 max-w-56 text-xs text-muted">{l.reason}</div>}
               </td>
               <td className="py-2.5 pr-3 text-xs">

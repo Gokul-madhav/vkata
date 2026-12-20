@@ -168,6 +168,21 @@ class InternalApiClient:
         items: list[dict[str, Any]] = data.get("items", [])
         return items
 
+    async def test_usage(
+        self,
+        organization_id: uuid.UUID,
+        test_id: str,
+        usage: dict[str, Any],
+        sources: dict[str, str],
+    ) -> None:
+        """What a browser test used, so its credits are charged (once per test id)."""
+        await self._call(
+            "POST",
+            "/internal/v1/test-usage",
+            organization_id,
+            {"test_id": test_id, "usage": usage, "sources": sources},
+        )
+
     async def test_slots(self, organization_id: uuid.UUID, date: str) -> dict[str, Any]:
         """Free times in the live calendar, for a browser test (nothing is booked)."""
         return await self._call(

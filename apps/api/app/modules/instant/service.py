@@ -42,8 +42,10 @@ from app.modules.agents.models import Agent
 from app.modules.audit import actions
 from app.modules.audit.service import record
 from app.modules.billing import service as billing
+from app.modules.calls.explain import why_not_called
 from app.modules.calls.models import Call
 from app.modules.calls.service import cancel_queued
+from app.modules.calls.test_numbers import require_diallable
 from app.modules.campaigns import checks
 from app.modules.campaigns.models import Campaign, CampaignContact, DispatchRegistry
 from app.modules.compliance import gate
@@ -631,6 +633,8 @@ async def intake(
         e164 = normalize_in(phone)
     except InvalidPhone as e:
         raise AppError("invalid_phone", str(e), 422, {"field": "phone"}) from e
+    if source == "test":
+        await require_diallable(session, settings, setup.organization_id, e164, field="phone")
     # One lead at a time per agent: two forms sent at once by the same person must not both
     # create the contact or the job (unique rows), nor both queue a call.
     await session.refresh(setup, with_for_update=True)
@@ -831,6 +835,10 @@ async def call_now(
     contact = await session.get(Contact, lead.contact_id) if lead.contact_id else None
     if contact is None or contact.deleted_at is not None:
         raise AppError("lead_not_callable", "This person's details were removed.", 409)
+    if contact.phone_e164:
+        await require_diallable(
+            session, settings, ctx.organization_id, contact.phone_e164, field="phone"
+        )
     await _schedule(session, settings, setup, lead, contact, datetime.now(UTC), manual=True)
     if lead.status != "scheduled":
         raise AppError("lead_not_callable", lead.reason, 409)
@@ -855,7 +863,7 @@ async def list_leads(
     lead_id: uuid.UUID | None = None,
 ) -> list[LeadOut]:
     stmt = (
-        select(InstantLead, Call.status)
+        select(InstantLead, Call)
         .outerjoin(Call, Call.id == InstantLead.call_id)
         .where(InstantLead.organization_id == org_id)
         .order_by(InstantLead.created_at.desc())
@@ -874,14 +882,14 @@ async def list_leads(
             phone_e164=lead.phone_e164,
             fields=lead.fields,
             status=lead.status,  # type: ignore[arg-type]
-            reason=lead.reason,
+            reason=lead.reason or why_not_called(call),
             call_at=lead.call_at,
             call_id=lead.call_id,
-            call_status=status,
+            call_status=call.status if call else None,
             contact_id=lead.contact_id,
             created_at=lead.created_at,
         )
-        for lead, status in rows
+        for lead, call in rows
     ]
 
 

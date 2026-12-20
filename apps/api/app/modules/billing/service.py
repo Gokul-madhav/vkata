@@ -16,10 +16,11 @@ for rows made outside the app) gets the trial plan's limits.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_UP, Decimal
 
 from sqlalchemy import Date, cast, delete, func, select
 from sqlalchemy.dialects.postgresql import insert
@@ -29,7 +30,9 @@ from sqlalchemy.sql.elements import ColumnElement
 from app.core.errors import AppError
 from app.core.settings import ApiSettings
 from app.modules.agents.models import Agent
+from app.modules.billing import razorpay
 from app.modules.billing.models import AddonPrice, CreditPurchase, Plan, Subscription, UsageDaily
+from app.modules.calls.costs import UsageItem, call_cost
 from app.modules.calls.models import Call
 from app.modules.campaigns.models import CallSlot
 from app.modules.conversations.models import UsageRecord
@@ -45,6 +48,8 @@ TELEPHONY_COST = "telephony_cost"
 # lead web page: 2) are a usage_records row with this metric and no call; they count against
 # the same monthly minutes as calls do.
 CREDITS_SPENT = "credits_spent"
+
+log = logging.getLogger(__name__)
 
 
 def month_start(at: datetime) -> datetime:
@@ -141,7 +146,7 @@ async def minutes_used(
             UsageRecord.created_at < end,
         )
     )
-    return (Decimal(int(seconds or 0)) / 60 + Decimal(spent or 0)).quantize(Decimal("0.01"))
+    return (Decimal(int(seconds or 0)) / 60 + Decimal(spent or 0)).quantize(Decimal("0.001"))
 
 
 async def bought_credits(
@@ -198,6 +203,65 @@ async def charge_credits(
             usage_date=at.date(),
         )
     )
+
+
+async def credit_value_inr(
+    session: AsyncSession, settings: ApiSettings, org_id: uuid.UUID, now: datetime | None = None
+) -> Decimal:
+    """What one credit is worth to this org, in rupees: its plan's price per minute. A free plan
+    has no price, so the first credit pack's price per credit is used."""
+    plan = (await plan_state(session, org_id, now)).plan
+    if plan.price_inr_month > 0 and plan.minutes_per_month > 0:
+        return plan.price_inr_month / plan.minutes_per_month
+    packs = await razorpay.packs(session, settings)
+    return Decimal(packs[0].rupees) / packs[0].credits if packs else Decimal(5)
+
+
+async def charge_test(
+    session: AsyncSession,
+    settings: ApiSettings,
+    org_id: uuid.UUID,
+    usage: list[UsageItem],
+    source: str,
+    *,
+    record_id: uuid.UUID | None = None,
+) -> Decimal:
+    """Take the credits a console test used: what the AI vendors charge for `usage` (no phone or
+    hosting cost), turned into credits and rounded up to 0.001. The work is already done, so this
+    never refuses: `require_can_dial` before the test does. The same `record_id` is charged
+    once. Returns the credits."""
+    cost = call_cost(
+        settings,
+        provider_cost=None,
+        provider_currency=None,
+        billed_s=None,
+        duration_s=None,
+        usage=usage,
+    )
+    if cost.notes:
+        log.warning("test usage without a price", extra={"notes": cost.notes, "source": source})
+    rupees = sum((line.amount_inr for line in cost.lines), Decimal(0))
+    if rupees <= 0:
+        return Decimal(0)
+    at = datetime.now(UTC)
+    credits = (rupees / await credit_value_inr(session, settings, org_id, at)).quantize(
+        Decimal("0.001"), rounding=ROUND_UP
+    )
+    await session.execute(
+        insert(UsageRecord)
+        .values(
+            id=record_id or uuid.uuid4(),
+            organization_id=org_id,
+            call_id=None,
+            metric=CREDITS_SPENT,
+            quantity=credits,
+            unit="credits",
+            source=source,
+            usage_date=at.date(),
+        )
+        .on_conflict_do_nothing(index_elements=["id"])
+    )
+    return credits
 
 
 async def dial_block_reason(

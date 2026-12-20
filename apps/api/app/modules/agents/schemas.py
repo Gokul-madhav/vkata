@@ -114,4 +114,5 @@ class TestChatResponse(BaseModel):
     retrieved: list[RetrievedChunkOut]
     retrieval_error: str | None
     usage: TestChatUsage
+    credits: float = 0  # what this reply cost the org
     latency_ms: int

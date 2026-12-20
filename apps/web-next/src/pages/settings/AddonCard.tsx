@@ -25,6 +25,7 @@ export function AddonCard({ code, canBuy, compact }: { code: string; canBuy: boo
   const done = () => {
     void qc.invalidateQueries({ queryKey: ["addons"] });
     void qc.invalidateQueries({ queryKey: ["inbound"] });
+    void qc.invalidateQueries({ queryKey: ["payments"] });
   };
   const verify = useMutation({
     mutationFn: verifyCreditPayment,

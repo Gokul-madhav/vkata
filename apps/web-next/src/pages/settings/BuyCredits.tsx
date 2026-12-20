@@ -26,7 +26,7 @@ export function BuyCredits({ canBuy }: { canBuy: boolean }) {
     mutationFn: verifyCreditPayment,
     onSuccess: (r) => {
       setMsg({ tone: "ok", text: t("buy.added", { n: r.credits }) });
-      void qc.invalidateQueries({ queryKey: ["billing"] });
+      for (const key of ["billing", "billing-details", "payments"]) void qc.invalidateQueries({ queryKey: [key] });
     },
     onError: (e) => setMsg({ tone: "bad", text: errorLines(e).join(" ") }),
   });

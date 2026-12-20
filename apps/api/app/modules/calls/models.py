@@ -211,8 +211,8 @@ class TestNumber(UUIDPrimaryKeyMixin, TenantMixin, Base):
     """A phone an org may place test calls to (migration 0007).
 
     Added in the app by a manager who confirms the person agreed to receive test calls from
-    an AI agent. Test calls go to these numbers or to DIAL_ALLOWLIST; campaigns never use
-    this list."""
+    an AI agent. Test calls go to these numbers or to DIAL_ALLOWLIST, and so do instant
+    leads while the local dial guard is on; list campaigns never use this list."""
 
     __tablename__ = "test_numbers"
     __table_args__ = (Index("uq_test_numbers_org_e164", "organization_id", "e164", unique=True),)

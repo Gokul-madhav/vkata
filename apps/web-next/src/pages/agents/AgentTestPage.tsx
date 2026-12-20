@@ -1,11 +1,13 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Mic, PhoneOff, RotateCcw, Send } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useParams } from "react-router";
 
 import { getAgent, getVersion, listVersions, startVoiceTest, testChat, type ChatMessage, type TestChatResponse } from "../../api/agents";
+import { atLeast } from "../../api/auth";
 import { errorLines } from "../../api/client";
+import { useAuth } from "../../auth/AuthProvider";
 import {
   Button,
   Card,
@@ -20,7 +22,9 @@ import {
   Switch,
   cn,
 } from "../../components/kit";
+import { credits } from "../../lib/format";
 import { VoiceCall, type VoiceEvent } from "../../lib/voiceCall";
+import { PhoneCallPanel } from "../calls/PhoneCall";
 
 const DRAFT = "draft";
 
@@ -45,6 +49,7 @@ function Retrieved({ result }: { result: TestChatResponse | null }) {
       <p className="text-xs text-muted">
         {t("test.stats", { ms: result.latency_ms, input: result.usage.input_tokens, output: result.usage.output_tokens })}
         {result.usage.cache_read_tokens > 0 && ` · ${t("test.cached", { count: result.usage.cache_read_tokens })}`}
+        {result.credits ? ` · ${t("test.credits", { n: credits(result.credits) })}` : ""}
       </p>
       <Notice tone="warn" title={result.retrieval_error ? t("test.searchFailed") : undefined} lines={result.retrieval_error ? [result.retrieval_error] : []} />
       {result.retrieved.length === 0 && !result.retrieval_error && <p className="text-sm text-muted">{t("test.noMatch")}</p>}
@@ -63,16 +68,26 @@ function Retrieved({ result }: { result: TestChatResponse | null }) {
   );
 }
 
+/** Read the credits again after a test used some. */
+function useCreditsRefresh(): () => void {
+  const qc = useQueryClient();
+  return () => {
+    for (const key of ["billing", "billing-details"]) void qc.invalidateQueries({ queryKey: [key] });
+  };
+}
+
 function TextConsole({ agentId, greeting, versionId }: { agentId: string; greeting: string; versionId: string | null }) {
   const { t } = useTranslation();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [last, setLast] = useState<TestChatResponse | null>(null);
   const end = useRef<HTMLDivElement>(null);
+  const refreshCredits = useCreditsRefresh();
   const send = useMutation({
     mutationFn: (history: ChatMessage[]) => testChat(agentId, history, versionId),
     onSuccess: (result, history) => {
       setLast(result);
+      refreshCredits();
       setMessages([...history, { role: "assistant", content: result.reply || t("test.noReply") }]);
     },
   });
@@ -148,6 +163,7 @@ function VoiceConsole({ agentId, versionId }: { agentId: string; versionId: stri
   const [headphones, setHeadphones] = useState(false);
   const [level, setLevel] = useState({ mic: 0, agent: 0 });
   const call = useRef<VoiceCall | null>(null);
+  const refreshCredits = useCreditsRefresh();
   const pendingLatency = useRef<number | null>(null);
   const end = useRef<HTMLDivElement>(null);
 
@@ -182,6 +198,8 @@ function VoiceConsole({ agentId, versionId }: { agentId: string; versionId: stri
           onLevel: (mic, agent) => setLevel({ mic, agent }),
           onClose: (code) => {
             call.current = null;
+            // The voice engine reports what the call used just after it ends.
+            window.setTimeout(refreshCredits, 3000);
             setStatus("idle");
             setLevel({ mic: 0, agent: 0 });
             const key = closeKey(code);
@@ -203,6 +221,7 @@ function VoiceConsole({ agentId, versionId }: { agentId: string; versionId: stri
 
   function hangUp() {
     call.current?.stop();
+    window.setTimeout(refreshCredits, 3000);
     call.current = null;
     setStatus("idle");
     setLevel({ mic: 0, agent: 0 });
@@ -265,17 +284,19 @@ function VoiceConsole({ agentId, versionId }: { agentId: string; versionId: stri
 export function AgentTestPage() {
   const { t } = useTranslation();
   const { agentId = "" } = useParams();
+  const { org } = useAuth();
+  const canCall = org ? atLeast(org.role, "manager") : false;
   const agent = useQuery({ queryKey: ["agent", agentId], queryFn: () => getAgent(agentId) });
   const versions = useQuery({ queryKey: ["versions", agentId], queryFn: () => listVersions(agentId) });
   const [choice, setChoice] = useState(DRAFT);
-  const [mode, setMode] = useState<"text" | "voice">("text");
+  const [mode, setMode] = useState<"text" | "voice" | "phone">("text");
   const version = useQuery({ queryKey: ["version", agentId, choice], queryFn: () => getVersion(agentId, choice), enabled: choice !== DRAFT });
   const greeting = choice === DRAFT ? agent.data?.config.greeting : version.data?.config.greeting;
   const versionId = choice === DRAFT ? null : choice;
 
   return (
     <>
-      <PageHeader title={agent.data ? t("test.titleFor", { name: agent.data.name }) : t("test.title")} subtitle={t("test.subtitle")} />
+      <PageHeader title={agent.data ? t("test.titleFor", { name: agent.data.name }) : t("test.title")} subtitle={t(mode === "phone" ? "test.phoneSubtitle" : "test.subtitle")} />
       {agent.isPending ? (
         <LoadingBlock rows={5} />
       ) : agent.isError ? (
@@ -283,20 +304,22 @@ export function AgentTestPage() {
       ) : (
         <div className="flex flex-col gap-5">
           <div className="flex flex-wrap items-end gap-4">
-            <div className="w-64">
-              <Field label={t("test.against")}>
-                {(p) => (
-                  <Select {...p} value={choice} onChange={(e) => setChoice(e.target.value)}>
-                    <option value={DRAFT}>{agent.data.has_unpublished_changes ? t("test.draftUnpublished") : t("test.draft")}</option>
-                    {versions.data?.items.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {t("test.version", { n: v.version_no })}
-                      </option>
-                    ))}
-                  </Select>
-                )}
-              </Field>
-            </div>
+            {mode !== "phone" && (
+              <div className="w-64">
+                <Field label={t("test.against")}>
+                  {(p) => (
+                    <Select {...p} value={choice} onChange={(e) => setChoice(e.target.value)}>
+                      <option value={DRAFT}>{agent.data.has_unpublished_changes ? t("test.draftUnpublished") : t("test.draft")}</option>
+                      {versions.data?.items.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {t("test.version", { n: v.version_no })}
+                        </option>
+                      ))}
+                    </Select>
+                  )}
+                </Field>
+              </div>
+            )}
             <SegmentedControl
               label={t("test.mode")}
               value={mode}
@@ -304,10 +327,20 @@ export function AgentTestPage() {
               options={[
                 { value: "text", label: t("test.text") },
                 { value: "voice", label: t("test.voice") },
+                ...(canCall ? [{ value: "phone" as const, label: t("test.phone") }] : []),
               ]}
             />
           </div>
-          {choice !== DRAFT && version.isPending ? (
+          <p className="-mt-2 text-sm text-muted">{t(`test.uses.${mode}`)}</p>
+          {mode === "phone" ? (
+            <Card title={t("test.phoneTitle")} className="max-w-2xl">
+              <p className="mb-4 text-sm text-muted">
+                {t("test.phoneText")}
+                {agent.data.has_unpublished_changes && ` ${t("test.phoneDraft")}`}
+              </p>
+              <PhoneCallPanel agentId={agentId} />
+            </Card>
+          ) : choice !== DRAFT && version.isPending ? (
             <LoadingBlock rows={5} />
           ) : mode === "voice" ? (
             <VoiceConsole key={`voice-${choice}`} agentId={agentId} versionId={versionId} />

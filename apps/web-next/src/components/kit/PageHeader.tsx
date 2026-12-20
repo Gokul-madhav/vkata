@@ -2,12 +2,12 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "react-router";
 
-import { NAV } from "../../app/nav";
+import { ADMIN_GROUP, NAV } from "../../app/nav";
 
 /** The page's place in the sidebar (group label + icon), so every top-level page gets the same
  * "eyebrow, icon, title" header without each page passing it in. */
 function useNavPlace(pathname: string) {
-  for (const g of NAV) {
+  for (const g of [...NAV, ADMIN_GROUP]) {
     const item = g.items.find((i) => i.to === pathname);
     if (item) return { group: g.label, icon: item.icon };
   }

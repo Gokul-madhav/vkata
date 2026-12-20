@@ -59,7 +59,7 @@ import {
   Tabs,
   type Tone,
 } from "../../components/kit";
-import { dateOnly } from "../../lib/format";
+import { credits as creditText, dateOnly } from "../../lib/format";
 
 type Tab = "businesses" | "numbers" | "plans" | "packs" | "providers" | "rules";
 
@@ -190,7 +190,7 @@ function Businesses({ onOpen }: { onOpen: (id: string) => void }) {
                 </td>
                 <td className="px-4 py-2.5">{o.plan_name}</td>
                 <td className="px-4 py-2.5 text-right tabular-nums">
-                  {num(o.credits_used)} / {num(o.credits_limit)}
+                  {creditText(o.credits_used)} / {num(o.credits_limit)}
                 </td>
                 <td className="px-4 py-2.5">
                   <StatusPill tone={KYC_TONE[o.kyc_status]}>
@@ -463,7 +463,7 @@ function OrgDrawer({
 
           <Card title="Plan and credits">
             <p className="mb-3 text-sm">
-              On <b>{d.org.plan_name}</b>. Used {num(d.org.credits_used)} of{" "}
+              On <b>{d.org.plan_name}</b>. Used {creditText(d.org.credits_used)} of{" "}
               {num(d.org.credits_limit)} credits this month.
             </p>
             <div className="grid gap-4 sm:grid-cols-2">

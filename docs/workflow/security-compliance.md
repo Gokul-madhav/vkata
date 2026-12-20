@@ -37,6 +37,8 @@ India (TRAI rules + DPDP data law) is strict about automated calls. Before **eve
 - **Valid consent** for that purpose (not revoked, not expired)
 - Inside the **calling window** in the contact's time zone, **and** inside the platform window (09:00–21:00) in **India time**. Only Indian (+91) numbers are called, so a contact saved with another time zone can never be called at night in India
 
+**Test calls.** A manager can ring any number from the test console, but must tick that the person agreed to it. The tick is saved in the audit log.
+
 An opt-out said on a call is saved by the agent's tool; if that fails, it is saved anyway when the call ends with reason `opt_out`. Production refuses to start with `DIAL_ALLOWLIST` set (those numbers could be test-called by any organization).
 
 **Who approves KYC and DLT headers.** When `PLATFORM_ADMIN_EMAILS` is set, a business can only **submit** its KYC (status "submitted") and its numbers start with the DLT header "pending". Only the platform admin (Vakta admin → Businesses / Numbers) marks them approved or rejected, and only then does the gate let calls through. If a business changes its KYC document after approval, it goes back to "submitted". Without `PLATFORM_ADMIN_EMAILS`, businesses still self-attest (old behaviour, for local testing).

@@ -13,8 +13,9 @@ from pydantic import SecretStr
 
 from app.core.settings import ApiSettings
 from app.modules.billing import razorpay
+from app.modules.members.roles import Role
 from app.tests.conftest import Factory
-from app.tests.phase4 import API, ready_org
+from app.tests.phase4 import API, as_role, ready_org
 
 SECRET, HOOK = "test_secret", "hook_secret"
 
@@ -112,7 +113,21 @@ async def test_buy_credits_verify_and_webhook(
     limit2 = (await client.get(f"{API}/billing", headers=org.h)).json()["minutes"]["limit"]
     assert limit2 == limit1 + 500
 
-    # Another org can't verify this org's order.
+    # The payment history: newest first, with who bought it (nobody for a free grant).
+    r = await client.get(f"{API}/billing/payments", headers=org.h)
+    assert r.json()["total"] == 2
+    newest, oldest = r.json()["items"]
+    assert newest["payment_id"] == "pay_Y" and newest["amount_paise"] == 229900
+    assert oldest["credits"] == 100 and oldest["status"] == "paid" and oldest["bought_by"]
+    assert oldest["free"] is False
+    manager = await as_role(factory, org, Role.MANAGER)
+    assert (await client.get(f"{API}/billing/payments", headers=manager)).status_code == 403
+    d = (await client.get(f"{API}/billing/details", headers=manager)).json()
+    assert d["bought_credits"] == 600 and d["plan_credits"] + 600 == limit2
+
+    # Another org can't verify this org's order, or see its payments.
     other = await ready_org(client, factory)
+    r = await client.get(f"{API}/billing/payments", headers=other.h)
+    assert r.json()["items"] == []
     r = await client.post(f"{API}/billing/credits/verify", json=good, headers=other.h)
     assert r.status_code == 404

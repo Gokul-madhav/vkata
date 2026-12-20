@@ -183,7 +183,21 @@ export interface CallListItem extends CallSummary {
   buying_intent: string | null;
   sentiment: string | null;
   cost_inr: string | null;
+  /** The analysis summary, once the call is analysed. */
+  summary?: string | null;
+  /** Why a failed or blocked call never reached the person. */
+  reason?: string;
 }
+
+/** The quick views of the calls page, besides "all". */
+export const CALL_VIEWS = ["live", "interested", "unanswered", "incoming", "problems"] as const;
+export type CallView = (typeof CALL_VIEWS)[number];
+
+/** How many calls each view holds, and the headline numbers, for the same filters. */
+export type CallViews = Record<"all" | CallView | "answered" | "talk_s", number>;
+
+export const getCallViews = (f: CallFilters & { q?: string } = {}) =>
+  apiRequest<CallViews>("GET", `/api/v1/calls/views${filterQuery({ ...f })}`);
 
 export interface CallPage {
   items: CallListItem[];
@@ -195,6 +209,7 @@ export interface CallPage {
 export const listCalls = (
   f: CallFilters & {
     q?: string;
+    view?: CallView;
     sort?: string;
     page?: number;
     page_size?: number;
@@ -214,6 +229,8 @@ export const placeTestCall = (body: {
   agent_id: string;
   to: string;
   phone_number_id?: string | null;
+  /** Needed for a number that isn't a saved test number: the person agreed to this call. */
+  consent_confirmed?: boolean;
 }) => apiRequest<CallSummary>("POST", "/api/v1/calls/test", { body });
 
 export function statusTone(status: string): "ok" | "bad" | "warn" | "neutral" {

@@ -271,7 +271,12 @@ async def _serve_browser_test(
         async def no_event(_kind: str, _detail: str = "") -> None:
             return None
 
-        async def completed(reason: str, usage: Usage, _sources: dict[str, str]) -> None:
+        async def completed(reason: str, usage: Usage, sources: dict[str, str]) -> None:
+            if data.get("test_id"):
+                # Raises when the api is unreachable: the session tries the report again.
+                await api.test_usage(
+                    agent.organization_id, str(data["test_id"]), usage_dict(usage), sources
+                )
             with contextlib.suppress(Exception):
                 await websocket.send_json(
                     {

@@ -38,6 +38,8 @@ class CallListItem(CallSummary):
     buying_intent: str | None = None
     sentiment: str | None = None
     cost_inr: Decimal | None = None  # total of calls/costs.py; None before the call ends
+    summary: str | None = None  # the analysis summary
+    reason: str = ""  # why a failed or blocked call never reached the person
 
 
 class CallPage(BaseModel):
@@ -45,6 +47,19 @@ class CallPage(BaseModel):
     total: int
     page: int
     page_size: int
+
+
+class CallViews(BaseModel):
+    """How many calls each quick view of the calls page holds, and its headline numbers."""
+
+    all: int
+    live: int
+    interested: int
+    unanswered: int
+    incoming: int
+    problems: int
+    answered: int
+    talk_s: int
 
 
 class NamedRef(BaseModel):
@@ -187,6 +202,9 @@ class TestCallRequest(BaseModel):
     agent_id: uuid.UUID
     to: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=32)]
     phone_number_id: uuid.UUID | None = None
+    # Needed for a number that is not one of the org's test numbers: the caller confirms the
+    # person agreed to this call from an AI agent (audited).
+    consent_confirmed: bool = False
 
 
 class RecordingLink(BaseModel):

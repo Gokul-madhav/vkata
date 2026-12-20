@@ -92,6 +92,8 @@ export interface WhatsAppTemplate {
 }
 
 export interface IntegrationState {
+  /** null = never connected. */
+  id: string | null;
   kind: string;
   title: string;
   description: string;
@@ -118,7 +120,7 @@ export const updateEndpoint = (id: string, body: Partial<Pick<Endpoint, "url" | 
 export const deleteEndpoint = (id: string) => apiRequest<null>("DELETE", `/api/v1/webhooks/endpoints/${id}`);
 export const rotateSecret = (id: string) => apiRequest<EndpointCreated>("POST", `/api/v1/webhooks/endpoints/${id}/rotate-secret`);
 export const sendTestEvent = (id: string) => apiRequest<Delivery>("POST", `/api/v1/webhooks/endpoints/${id}/test`);
-export const listDeliveries = (q: { status?: string; page?: number } = {}) =>
+export const listDeliveries = (q: { status?: string; page?: number; page_size?: number; integration_id?: string; endpoint_id?: string } = {}) =>
   apiRequest<DeliveryPage>("GET", `/api/v1/webhooks/deliveries${filterQuery({ ...q })}`);
 export const replayDelivery = (id: string) => apiRequest<Delivery>("POST", `/api/v1/webhooks/deliveries/${id}/replay`);
 

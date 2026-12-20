@@ -23,6 +23,7 @@ The database is the source of truth for concurrency (call_slots); Redis only met
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import uuid
 from collections.abc import Callable
@@ -40,6 +41,7 @@ from app.modules.agents.models import AgentVersion
 from app.modules.billing import service as billing
 from app.modules.calls.models import IN_FLIGHT_STATUSES, Call
 from app.modules.calls.state import TERMINAL, Outcome, Source, apply_transition
+from app.modules.calls.test_numbers import is_test_number
 from app.modules.campaigns import checks
 from app.modules.campaigns.models import CallSlot, Campaign, CampaignContact, DispatchRegistry
 from app.modules.campaigns.service import finish_if_idle
@@ -249,6 +251,10 @@ async def _process_call(  # noqa: PLR0911, PLR0912, PLR0915  (one decision chain
         if job is not None:
             job.status, job.attempts, job.updated_at = "active", call.attempt_no, now
         request = await dial_request(s, deps.settings, call)
+        if c.kind == "instant" and await is_test_number(s, org_id, request.to_e164):
+            # Trying out instant leads with your own approved test number (dial guard only;
+            # the compliance gate above already passed).
+            request = dataclasses.replace(request, approved_test_number=True)
         await s.commit()
 
     if await dial(deps, request):

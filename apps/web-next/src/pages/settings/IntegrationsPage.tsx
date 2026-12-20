@@ -1,280 +1,108 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy } from "lucide-react";
-import { useState } from "react";
+/** Integrations: a tile for each app (opening its own screen), webhooks, and what was sent.
+ * The address keeps the place: ?app=slack, ?tab=webhooks, ?tab=activity. */
+import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router";
 
 import { atLeast } from "../../api/auth";
-import { errorLines } from "../../api/client";
-import {
-  createEndpoint,
-  deleteEndpoint,
-  listDeliveries,
-  listEndpoints,
-  listIntegrations,
-  replayDelivery,
-  rotateSecret,
-  sendTestEvent,
-  updateEndpoint,
-  type Endpoint,
-  type EventType,
-} from "../../api/integrations";
+import { listEndpoints, listIntegrations, type IntegrationState } from "../../api/integrations";
 import { useAuth } from "../../auth/AuthProvider";
-import {
-  Button,
-  Card,
-  ConfirmDialog,
-  DataTable,
-  EmptyState,
-  ErrorState,
-  Field,
-  FilterSelect,
-  Input,
-  LoadingBlock,
-  Notice,
-  PageHeader,
-  StatusPill,
-  type Column,
-} from "../../components/kit";
+import { Button, ErrorState, LoadingBlock, Notice, PageHeader, StatusPill, Tabs } from "../../components/kit";
 import { dateTime } from "../../lib/format";
-import { AppCard, EventPicker } from "./IntegrationApps";
+import { AppLogo } from "./ConnectGuide";
+import { ActivityTab } from "./IntegrationActivity";
+import { AppScreen } from "./IntegrationApps";
+import { WebhooksTab } from "./IntegrationWebhooks";
 
-const STATUS_TONE = { succeeded: "ok", failed: "bad", retrying: "warn", pending: "neutral" } as const;
 const CALLBACK_TONE: Record<string, "ok" | "bad"> = { connected: "ok", calendar: "ok", expired: "bad", denied: "bad", forbidden: "bad", google: "bad", keys: "bad", api: "bad" };
+const TABS = ["apps", "webhooks", "activity"] as const;
+type Tab = (typeof TABS)[number];
 
-function EndpointRow({ e, onSecret }: { e: Endpoint; onSecret: (s: string) => void }) {
+function Tile({ it, onOpen }: { it: IntegrationState; onOpen: () => void }) {
   const { t } = useTranslation();
-  const qc = useQueryClient();
-  const refresh = () => {
-    void qc.invalidateQueries({ queryKey: ["webhook-endpoints"] });
-    void qc.invalidateQueries({ queryKey: ["webhook-deliveries"] });
-  };
-  const toggle = useMutation({ mutationFn: () => updateEndpoint(e.id, { active: !e.active }), onSuccess: refresh });
-  const test = useMutation({ mutationFn: () => sendTestEvent(e.id), onSuccess: refresh });
-  const rotate = useMutation({
-    mutationFn: () => rotateSecret(e.id),
-    onSuccess: (r) => {
-      onSecret(r.secret);
-      refresh();
-    },
-  });
-  const remove = useMutation({ mutationFn: () => deleteEndpoint(e.id), onSuccess: refresh });
-  const [confirm, setConfirm] = useState(false);
+  const connected = it.status !== "disconnected";
+  const action = t(it.status === "connected" ? "integrations.manage" : connected ? "integrations.fix" : "integrations.connect");
   return (
-    <li className="flex flex-col gap-2 border-b border-line px-5 py-3 last:border-0">
-      <div className="flex flex-wrap items-center gap-2">
-        <code className="min-w-0 flex-1 truncate text-sm">{e.url}</code>
-        {!e.active && <StatusPill tone="neutral">{t("integrations.off")}</StatusPill>}
-        {e.last_delivery_status && (
-          <StatusPill tone={STATUS_TONE[e.last_delivery_status as keyof typeof STATUS_TONE] ?? "neutral"}>
-            {t("integrations.last", { status: t(`integrations.delivery.${e.last_delivery_status}`, { defaultValue: e.last_delivery_status }) })}
-          </StatusPill>
-        )}
+    <li className="flex flex-col rounded-card border border-line bg-surface p-5 shadow-card">
+      <div className="flex items-start justify-between gap-3">
+        <AppLogo kind={it.kind} />
+        {connected && <StatusPill tone={it.status === "connected" ? "ok" : "bad"}>{t(`integrations.status.${it.status}`)}</StatusPill>}
       </div>
-      <p className="text-xs text-muted">
-        {e.description && `${e.description} · `}
-        {e.events.join(", ")} · {t("integrations.secretHint", { hint: e.secret_hint })}
-      </p>
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="secondary" onClick={() => test.mutate()} disabled={!e.active || test.isPending}>
-          {t("integrations.sendTest")}
-        </Button>
-        <Button size="sm" variant="secondary" onClick={() => toggle.mutate()}>
-          {e.active ? t("integrations.turnOff") : t("integrations.turnOn")}
-        </Button>
-        <Button size="sm" variant="secondary" onClick={() => rotate.mutate()}>
-          {t("integrations.newSecret")}
-        </Button>
-        <Button size="sm" variant="ghost" onClick={() => setConfirm(true)}>
-          {t("common.delete")}
-        </Button>
-      </div>
-      <Notice tone="bad" lines={[toggle, test, rotate, remove].flatMap((m) => (m.isError ? errorLines(m.error) : []))} />
-      <ConfirmDialog open={confirm} onClose={() => setConfirm(false)} onConfirm={() => remove.mutate()} title={t("integrations.deleteTitle")} confirmLabel={t("common.delete")} danger>
-        {t("integrations.deleteBody", { url: e.url })}
-      </ConfirmDialog>
+      <h3 className="mt-4 text-base font-semibold">{it.title}</h3>
+      <p className="mt-1 flex-1 text-sm text-muted">{t(`integrations.short_about.${it.kind}`, { defaultValue: it.description })}</p>
+      {connected && <p className="mt-3 text-xs text-muted">{it.last_delivery_at ? t("integrations.lastSent", { at: dateTime(it.last_delivery_at) }) : t("integrations.nothingSent")}</p>}
+      <Button className="mt-4" variant={it.status === "connected" ? "secondary" : "primary"} aria-label={`${action} ${it.title}`} onClick={onOpen}>
+        {action}
+      </Button>
     </li>
   );
 }
 
-function Webhooks() {
-  const { t } = useTranslation();
-  const qc = useQueryClient();
-  const endpoints = useQuery({ queryKey: ["webhook-endpoints"], queryFn: listEndpoints });
-  const [url, setUrl] = useState("");
-  const [description, setDescription] = useState("");
-  const [events, setEvents] = useState<EventType[]>(["call.completed", "call.analyzed"]);
-  const [secret, setSecret] = useState<string | null>(null);
-  const create = useMutation({
-    mutationFn: createEndpoint,
-    onSuccess: (r) => {
-      setSecret(r.secret);
-      setUrl("");
-      setDescription("");
-      void qc.invalidateQueries({ queryKey: ["webhook-endpoints"] });
-    },
-  });
+function Tiles({ title, apps, onOpen }: { title: string; apps: IntegrationState[]; onOpen: (kind: string) => void }) {
+  if (apps.length === 0) return null;
   return (
-    <Card title={t("integrations.webhooks")} bodyClassName="p-0">
-      <p className="px-5 pt-4 text-sm text-muted">{t("integrations.webhooksHelp")}</p>
-      {secret && (
-        <div className="px-5 pt-4">
-          <Notice tone="warn" title={t("integrations.copySecret")}>
-            <div className="mt-1 flex flex-wrap items-center gap-2">
-              <code className="rounded bg-surface px-2 py-1 break-all text-ink">{secret}</code>
-              <Button size="sm" variant="secondary" icon={<Copy className="size-4" aria-hidden />} onClick={() => void navigator.clipboard?.writeText(secret)}>
-                {t("integrations.copy")}
-              </Button>
-              <Button size="sm" variant="secondary" onClick={() => setSecret(null)}>
-                {t("integrations.stored")}
-              </Button>
-            </div>
-          </Notice>
-        </div>
-      )}
-      {endpoints.isPending ? (
-        <div className="p-5">
-          <LoadingBlock rows={2} />
-        </div>
-      ) : endpoints.isError ? (
-        <div className="p-5">
-          <ErrorState error={endpoints.error} onRetry={() => void endpoints.refetch()} />
-        </div>
-      ) : endpoints.data.length === 0 ? (
-        <div className="p-5">
-          <EmptyState title={t("integrations.noEndpoints")} />
-        </div>
-      ) : (
-        <ul className="mt-2">
-          {endpoints.data.map((e) => (
-            <EndpointRow key={e.id} e={e} onSecret={setSecret} />
-          ))}
-        </ul>
-      )}
-      <form
-        onSubmit={(ev) => {
-          ev.preventDefault();
-          create.mutate({ url, description, events });
-        }}
-        className="flex flex-col gap-3 border-t border-line bg-surface-2/40 px-5 py-4"
-        aria-label={t("integrations.addEndpoint")}
-      >
-        <h3 className="text-sm font-semibold">{t("integrations.addEndpoint")}</h3>
-        <div className="grid gap-3 sm:grid-cols-[2fr_1fr]">
-          <Field label={t("integrations.url")}>
-            {(p) => <Input {...p} type="url" required placeholder="https://example.com/vkata-webhook" value={url} onChange={(e) => setUrl(e.target.value)} />}
-          </Field>
-          <Field label={t("integrations.description")}>{(p) => <Input {...p} maxLength={200} value={description} onChange={(e) => setDescription(e.target.value)} />}</Field>
-        </div>
-        <EventPicker value={events} onChange={setEvents} />
-        <div>
-          <Button type="submit" disabled={!url || events.length === 0 || create.isPending}>
-            {t("integrations.addEndpoint")}
-          </Button>
-        </div>
-        <Notice tone="bad" lines={create.isError ? errorLines(create.error) : []} />
-      </form>
-    </Card>
+    <section>
+      <h2 className="mb-3 text-sm font-semibold">{title}</h2>
+      <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {apps.map((it) => (
+          <Tile key={it.kind} it={it} onOpen={() => onOpen(it.kind)} />
+        ))}
+      </ul>
+    </section>
   );
 }
 
-type Delivery = Awaited<ReturnType<typeof listDeliveries>>["items"][number];
-
-function DeliveryLog() {
+function Content() {
   const { t } = useTranslation();
-  const qc = useQueryClient();
-  const [status, setStatus] = useState("");
-  const [page, setPage] = useState(1);
-  const log = useQuery({
-    queryKey: ["webhook-deliveries", status, page],
-    queryFn: () => listDeliveries({ status: status || undefined, page }),
-    placeholderData: keepPreviousData,
-    refetchInterval: 10_000,
-  });
-  const replay = useMutation({ mutationFn: replayDelivery, onSuccess: () => void qc.invalidateQueries({ queryKey: ["webhook-deliveries"] }) });
-  const deliveryLabel = (s: string) => t(`integrations.delivery.${s}`, { defaultValue: s });
-  const columns: Column<Delivery>[] = [
-    { key: "when", header: t("integrations.when"), optional: false, cell: (d) => <span className="whitespace-nowrap">{dateTime(d.created_at)}</span>, csv: (d) => d.created_at },
-    {
-      key: "event",
-      header: t("integrations.event.title"),
-      cell: (d) => (
-        <>
-          <code className="text-xs">{d.event_type}</code>
-          {d.replay_of && <span className="block text-xs text-muted">{t("integrations.replay")}</span>}
-        </>
-      ),
-      csv: (d) => d.event_type,
-    },
-    { key: "to", header: t("integrations.to"), hideBelow: "md", cell: (d) => <span className="block max-w-56 truncate" title={d.target}>{d.target}</span>, csv: (d) => d.target },
-    {
-      key: "status",
-      header: t("calls.status"),
-      cell: (d) => (
-        <>
-          <StatusPill tone={STATUS_TONE[d.status]}>{deliveryLabel(d.status)}</StatusPill>
-          <span className="block text-xs text-muted">
-            {t("integrations.tries", { count: d.attempts })}
-            {d.next_attempt_at && d.status === "retrying" && ` · ${t("integrations.next", { at: dateTime(d.next_attempt_at) })}`}
-          </span>
-        </>
-      ),
-      csv: (d) => d.status,
-    },
-    {
-      key: "result",
-      header: t("integrations.result"),
-      hideBelow: "lg",
-      cell: (d) => (
-        <span className="text-xs">
-          {d.last_status_code && `HTTP ${d.last_status_code}`}
-          {d.response_ms !== null && ` · ${d.response_ms} ms`}
-          {d.last_error && <span className={d.status === "succeeded" ? "block text-muted" : "block text-bad"}>{d.last_error}</span>}
-        </span>
-      ),
-      csv: (d) => d.last_status_code ?? "",
-    },
-    {
-      key: "replay",
-      header: "",
-      optional: false,
-      align: "right",
-      cell: (d) =>
-        (d.status === "failed" || d.status === "succeeded") && (
-          <Button size="sm" variant="secondary" onClick={() => replay.mutate(d.id)} disabled={replay.isPending}>
-            {t("integrations.replayButton")}
-          </Button>
-        ),
-    },
-  ];
+  const [params, setParams] = useSearchParams();
+  const apps = useQuery({ queryKey: ["integrations"], queryFn: listIntegrations });
+  const endpoints = useQuery({ queryKey: ["webhook-endpoints"], queryFn: listEndpoints });
+  const failed = [apps, endpoints].find((q) => q.isError);
+  if (failed) return <ErrorState error={failed.error} onRetry={() => void failed.refetch()} />;
+  if (!apps.data || !endpoints.data) return <LoadingBlock rows={4} />;
+
+  // Back from Google's sign-in page: ?connected=<app>, or ?error=<reason>.
+  const done = params.get("connected");
+  const resultKey = done ? (done === "google_calendar" ? "calendar" : "connected") : params.get("error");
+  const tone = resultKey ? CALLBACK_TONE[resultKey] : undefined;
+  const result = resultKey && tone && <Notice tone={tone} className="mb-5" lines={[t(`integrations.callback.${resultKey}`)]} />;
+  const current = apps.data.find((a) => a.kind === (params.get("app") ?? done));
+  if (current)
+    return (
+      <>
+        {result}
+        <AppScreen key={current.kind} it={current} onBack={() => setParams({})} onActivity={(id) => setParams({ tab: "activity", to: id })} />
+      </>
+    );
+
+  const tab = TABS.find((x) => x === params.get("tab")) ?? "apps";
+  const openApp = (kind: string) => setParams({ app: kind });
   return (
-    <Card title={t("integrations.log")} bodyClassName="p-0">
-      <DataTable
-        id="deliveries"
-        caption={t("integrations.log")}
-        columns={columns}
-        rows={log.data?.items}
-        rowKey={(d) => d.id}
-        exportName="webhook-deliveries"
-        loading={log.isPending}
-        error={log.isError ? log.error : undefined}
-        onRetry={() => void log.refetch()}
-        empty={{ title: t("integrations.nothingSent") }}
-        toolbar={
-          <FilterSelect
-            label={t("calls.status")}
-            value={status}
-            onChange={(v) => {
-              setStatus(v);
-              setPage(1);
-            }}
-            options={["succeeded", "retrying", "failed", "pending"].map((s) => ({ value: s, label: deliveryLabel(s) }))}
+    <>
+      {result}
+      <Tabs
+        label={t("integrations.title")}
+        tabs={TABS.map((x) => ({ value: x, label: t(`integrations.tabs.${x}`) }))}
+        value={tab}
+        onChange={(x: Tab) => setParams(x === "apps" ? {} : { tab: x })}
+      >
+        {tab === "webhooks" ? (
+          <WebhooksTab endpoints={endpoints.data} />
+        ) : tab === "activity" ? (
+          <ActivityTab
+            apps={apps.data}
+            endpoints={endpoints.data}
+            target={params.get("to") ?? ""}
+            onTarget={(to) => setParams(to ? { tab: "activity", to } : { tab: "activity" })}
           />
-        }
-        pagination={log.data ? { page, pageSize: log.data.page_size, total: log.data.total, onPage: setPage } : undefined}
-      />
-      <Notice tone="bad" className="m-4" lines={replay.isError ? errorLines(replay.error) : []} />
-    </Card>
+        ) : (
+          <div className="flex flex-col gap-8">
+            <Tiles title={t("integrations.yours")} apps={apps.data.filter((a) => a.status !== "disconnected")} onOpen={openApp} />
+            <Tiles title={t("integrations.available")} apps={apps.data.filter((a) => a.status === "disconnected")} onOpen={openApp} />
+          </div>
+        )}
+      </Tabs>
+    </>
   );
 }
 
@@ -282,30 +110,10 @@ export function IntegrationsPage() {
   const { t } = useTranslation();
   const { org } = useAuth();
   const isAdmin = org ? atLeast(org.role, "admin") : false;
-  const [params] = useSearchParams();
-  const integrations = useQuery({ queryKey: ["integrations"], queryFn: listIntegrations, enabled: isAdmin });
-  const done = params.get("connected");
-  const resultKey = done ? (done === "google_calendar" ? "calendar" : "connected") : params.get("error");
-  const tone = resultKey ? CALLBACK_TONE[resultKey] : undefined;
   return (
     <>
       <PageHeader title={t("integrations.title")} subtitle={t("integrations.subtitle")} />
-      {!isAdmin ? (
-        <Notice tone="info" lines={[t("integrations.adminOnly")]} />
-      ) : (
-        <div className="flex flex-col gap-6">
-          {resultKey && tone && <Notice tone={tone} lines={[t(`integrations.callback.${resultKey}`)]} />}
-          {integrations.isPending ? (
-            <LoadingBlock rows={2} />
-          ) : integrations.isError ? (
-            <ErrorState error={integrations.error} onRetry={() => void integrations.refetch()} />
-          ) : (
-            integrations.data.map((it) => <AppCard key={it.kind} it={it} />)
-          )}
-          <Webhooks />
-          <DeliveryLog />
-        </div>
-      )}
+      {isAdmin ? <Content /> : <Notice tone="info" lines={[t("integrations.adminOnly")]} />}
     </>
   );
 }

@@ -1,6 +1,7 @@
 import { Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Navigate } from "react-router";
 
 import {
   Badge,
@@ -27,6 +28,7 @@ import {
   useToast,
 } from "../components/kit";
 import { ApiError } from "../api/client";
+import { useAuth } from "../auth/AuthProvider";
 
 function Section({ title, note, children }: { title: string; note?: string; children: React.ReactNode }) {
   return (
@@ -38,15 +40,17 @@ function Section({ title, note, children }: { title: string; note?: string; chil
 }
 
 /** Gallery of the component kit (Phase 11, Step 3). Fixed sample content, not data: this page
- * exists to review the building blocks in both themes and three languages. */
+ * exists to review the building blocks in both themes and three languages. Platform admin only. */
 export function KitPage() {
   const { t } = useTranslation();
+  const { me } = useAuth();
   const toast = useToast();
   const [sw, setSw] = useState(true);
   const [seg, setSeg] = useState<"flexible" | "balanced" | "strict">("balanced");
   const [tab, setTab] = useState<"overview" | "script" | "voice">("overview");
   const [dialog, setDialog] = useState(false);
   const [drawer, setDrawer] = useState(false);
+  if (!me?.platform_admin) return <Navigate to="/" replace />;
 
   return (
     <>

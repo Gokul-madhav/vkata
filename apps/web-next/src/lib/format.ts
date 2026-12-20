@@ -34,3 +34,13 @@ export function dateOnly(iso: string | null | undefined): string {
   const sameYear = d.getFullYear() === new Date().getFullYear();
   return d.toLocaleDateString(undefined, { day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }) });
 }
+
+/** Credits with their decimals: "99.996", "87.50". A short test uses only a few thousandths. */
+export function credits(n: number | string): string {
+  return Number(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 3 });
+}
+
+/** A number the Indian way: "1,20,000". */
+export function num(n: number | string, digits = 0): string {
+  return Number(n).toLocaleString("en-IN", { maximumFractionDigits: digits });
+}

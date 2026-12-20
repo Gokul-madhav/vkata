@@ -1,12 +1,14 @@
 """ "Call my test number" (master prompt 5B; Phase 5 manual test, ADR 0002 #12).
 
-A one-off call from an agent's published version to a number in DIAL_ALLOWLIST (the
-developer's own verified test phone) or in the org's test numbers (added in the app by a
-manager who confirmed the person agreed to test calls; migration 0007). A number on the org's
-do-not-call list is never called. It goes through the same machinery as a
-campaign call: the compliance gate (org KYC/A2P/DLT, number series, calling window; the
-allow-list entry stands in for consent), the CPS meter, a concurrency slot, the state machine
-and the provider. It has no campaign, so it is never retried.
+A one-off call from an agent's published version to a number in DIAL_ALLOWLIST (the developer's
+own verified test phone) or in the org's test numbers (added in the app by a manager who
+confirmed the person agreed to test calls; migration 0007), or to any other number when the
+manager confirms on this very call that the person agreed (`consent_confirmed`: audited, and
+limited per org by RATE_TEST_CALL_ORG). A number on the org's do-not-call list is never called.
+It goes through the same machinery as a campaign call: the compliance gate (org KYC/A2P/DLT,
+number series, calling window; the allow-list entry stands in for consent), the CPS meter, a
+concurrency slot, the state machine and the provider. It has no campaign, so it is never
+retried.
 """
 
 from __future__ import annotations
@@ -21,15 +23,18 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.deps import OrgContext
-from app.common.phones import InvalidPhone, normalize_in
+from app.common import rate_limit
+from app.common.phones import InvalidPhone, mask, normalize_in
+from app.common.rate_limit import Limit
 from app.core.errors import AppError
 from app.core.settings import ApiSettings
 from app.modules.audit import actions
 from app.modules.audit.service import record
 from app.modules.billing import service as billing
-from app.modules.calls.models import Call, TestNumber
+from app.modules.calls.models import Call
 from app.modules.calls.schemas import TestCallRequest
 from app.modules.calls.state import apply_transition
+from app.modules.calls.test_numbers import is_test_number
 from app.modules.campaigns.dispatcher import Deps, acquire_slot, dial, dial_request, take_cps
 from app.modules.campaigns.service import _published_agent
 from app.modules.compliance import gate
@@ -38,6 +43,11 @@ from app.modules.compliance.models import PhoneNumber
 from app.modules.compliance.service import gate_number, gate_profile, get_profile, policy
 from app.modules.contacts.models import Suppression
 from app.modules.telephony.base import TelephonyProvider
+
+CONFIRM_CONSENT = (
+    "Confirm that this person agreed to get a call from your AI agent. Numbers saved as test "
+    "numbers do not need this."
+)
 
 
 async def place_test_call(
@@ -56,13 +66,13 @@ async def place_test_call(
     except InvalidPhone as e:
         raise AppError("invalid_phone", str(e), 422, {"field": "to"}) from e
     approved = await is_test_number(session, ctx.organization_id, to)
-    if not approved and to not in settings.dial_allowlist_set:
+    consented_now = not approved and to not in settings.dial_allowlist_set
+    if consented_now and not body.consent_confirmed:
         raise AppError(
             "not_a_test_number",
-            "Add this number to your test numbers first (Calls page). The person must agree "
-            "to receive test calls.",
+            CONFIRM_CONSENT,
             422,
-            {"field": "to"},
+            {"field": "consent_confirmed"},
         )
     suppressed = await session.execute(
         select(Suppression.id).where(
@@ -100,6 +110,12 @@ async def place_test_call(
             {"reasons": [{"code": r.value, "message": gate.MESSAGES[r]} for r in result.reasons]},
         )
     assert number is not None  # noqa: S101  (the gate reports number_missing)
+    if consented_now:
+        await rate_limit.hit(
+            redis,
+            Limit.parse("test_call_org", settings.rate_test_call_org),
+            str(ctx.organization_id),
+        )
     call = Call(
         organization_id=ctx.organization_id,
         agent_version_id=version_id,
@@ -127,10 +143,11 @@ async def place_test_call(
         entity_id=call.id,
         organization_id=ctx.organization_id,
         actor_user_id=ctx.user.id,
+        after={"to": mask(to), "consent_confirmed_on_call": consented_now},
         request=request,
     )
     dial_req = await dial_request(session, settings, call)
-    if approved:
+    if approved or consented_now:
         dial_req = dataclasses.replace(dial_req, approved_test_number=True)
     call_id = call.id
     await session.commit()
@@ -145,10 +162,3 @@ async def place_test_call(
         dial_req,
     )
     return call_id
-
-
-async def is_test_number(session: AsyncSession, org_id: uuid.UUID, e164: str) -> bool:
-    row = await session.execute(
-        select(TestNumber.id).where(TestNumber.organization_id == org_id, TestNumber.e164 == e164)
-    )
-    return row.first() is not None

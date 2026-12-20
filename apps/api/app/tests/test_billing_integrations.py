@@ -94,6 +94,35 @@ async def add_call(
 # ---------- usage ----------
 
 
+async def test_details_add_up_to_the_used_credits(
+    client: httpx.AsyncClient, factory: Factory, engine: AsyncEngine
+) -> None:
+    org = await ready_org(client, factory)
+    other = await ready_org(client, factory)
+    now = datetime.now(UTC)
+    before = billing.month_start(now) - timedelta(days=1)
+    await add_call(engine, org, ended=now, billed=90, duration=80)
+    incoming = await add_call(engine, org, ended=now, billed=60, duration=60)
+    await add_call(engine, org, ended=now, billed=None, status="no_answer")  # costs nothing
+    await add_call(engine, org, ended=before, billed=240, duration=240)
+    await add_call(engine, other, ended=now, billed=600, duration=600)
+    async with create_sessionmaker(engine)() as s:
+        await s.execute(text("UPDATE calls SET direction='inbound' WHERE id=:i"), {"i": incoming})
+        s.add(UsageRecord(organization_id=org.id, call_id=None, metric=billing.CREDITS_SPENT,
+                          quantity=Decimal(2), unit="credits", source="instant_page",
+                          usage_date=now.date()))  # fmt: skip
+        await s.commit()
+    d = (await client.get(f"{API}/billing/details", headers=org.h)).json()
+    assert [(x["key"], x["credits"], x["calls"]) for x in d["by_type"]] == [
+        ("single", 1.5, 1),
+        ("incoming", 1.0, 1),
+    ]
+    (agent,) = d["by_agent"]
+    assert agent["key"] == str(org.agent_id) and (agent["credits"], agent["calls"]) == (2.5, 2)
+    assert d["by_campaign"] == [] and d["other"][0]["key"] == "instant_page"
+    assert d["used_credits"] == 4.5 and d["previous_used"] == 4.0
+
+
 async def test_usage_totals_reconcile_with_call_records(
     client: httpx.AsyncClient, factory: Factory, engine: AsyncEngine, app_engine: AsyncEngine
 ) -> None:

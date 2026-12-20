@@ -174,7 +174,7 @@ export function TrendChart({
             ))}
             {points.map((p, i) =>
               (i % every === 0 && points.length - 1 - i >= every / 2) || i === points.length - 1 ? (
-                <text key={i} x={x(i)} y={H - 6} textAnchor="middle" className="fill-muted text-[11px]">
+                <text key={i} x={x(i)} y={H - 6} textAnchor={i === points.length - 1 && i > 0 ? "end" : "middle"} className="fill-muted text-[11px]">
                   {formatX(String(p[xKey]))}
                 </text>
               ) : null,

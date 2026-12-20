@@ -4,6 +4,13 @@ Newest first. Add one line whenever the workflow changes (new service, module, t
 
 | Date | Change |
 |---|---|
+| 2026-12-20 | **Credits show decimals (web-next).** 2 to 3 decimals on the menu card, Billing, test console and admin, and the balance is read again after each test. |
+| 2026-12-20 | **Testing an agent uses credits.** Text test = Claude cost; web call = Claude + Sarvam cost; real phone = 1 credit per minute from the plan. Shown on Billing as "Text tests" and "Web call tests". The voice engine reports a web call's usage to `POST /internal/v1/test-usage` (charged once per test). |
+| 2026-12-20 | **Calls page redesigned and phone calls in the test console (web-next).** Each call says in a sentence what happened; quick views (Live now, Interested, Not answered, Incoming, Problems) with counts (`GET /calls/views`); call page shows the summary first and folds technical facts. The test console has **Phone call**: ring any number after ticking that the person agreed, and follow it live. New key `RATE_TEST_CALL_ORG`. |
+| 2026-12-20 | **Component kit is only for the Vakta admin (web-next).** It moved to the *Platform* menu group; other users do not see it in the menu or search, and its address sends them Home. |
+| 2026-12-20 | **Instant leads "Try it" fixed.** On a local server it now rings your approved test numbers (before, the call was queued and then failed). Other numbers are refused at once, and the leads list shows why a call failed. |
+| 2026-12-20 | **Integrations page redesigned (web-next).** Tabs Apps, Webhooks and Activity; each app has its own screen. |
+| 2026-12-20 | **Billing & usage redesigned (web-next).** Four tabs: Overview, Usage, Plans and credits, Payments. New `GET /billing/details` and `GET /billing/payments`. |
 | 2026-12-20 | **Google keys now belong to each business.** Google Sheets and Calendar ask for the business's own client ID and secret on the Integrations page. `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` are gone from `.env`. |
 | 2026-12-20 | **Help for connecting apps (web-next → Integrations).** Logos, and a picture guide that shows where to get each key for WhatsApp, Slack, HubSpot and Google. |
 | 2026-12-20 | **New integrations: WhatsApp, Google Calendar, Slack, HubSpot** (web-next → Integrations). WhatsApp has four messages you can switch on: details, appointment, missed call, team alert. Five new events, also for webhooks. No new table or `.env` key; Google needs the Calendar API switched on. |

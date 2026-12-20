@@ -93,6 +93,8 @@ class ApiSettings(BaseServiceSettings):
     # the console). Tune per embedding model.
     knowledge_min_score: float = 0.2
     rate_test_chat_user: str = "60/600"
+    # Test calls from one org to numbers outside its test numbers (consent ticked per call).
+    rate_test_call_org: str = "30/3600"
     # Signs and verifies service tokens between voice-engine and api (`aud=vkata:internal`).
     internal_service_secret: SecretStr = SecretStr("local-dev-only-internal-secret-change-me-00")
     agent_config_cache_ttl_s: int = 3600  # versions are immutable; TTL only bounds memory
@@ -255,6 +257,18 @@ class ApiSettings(BaseServiceSettings):
     @property
     def dial_allowlist_set(self) -> frozenset[str]:
         return frozenset(n.strip() for n in self.dial_allowlist.split(",") if n.strip())
+
+    @property
+    def dial_guard_required(self) -> bool:
+        """A real provider on a development server: never dial a number nobody listed."""
+        return self.telephony_provider != "fake" and self.environment not in (
+            "staging",
+            "production",
+        )
+
+    @property
+    def dial_guard_on(self) -> bool:
+        return self.dial_guard_required or bool(self.dial_allowlist_set)
 
     @property
     def platform_admin_set(self) -> frozenset[str]:

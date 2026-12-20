@@ -369,7 +369,7 @@ function Editor({
             <Button variant="secondary" data-tour="agent-assistant" icon={<Sparkles className="size-4" aria-hidden />} onClick={onAssistant}>
               {t("builder.assistant.open")}
             </Button>
-            <RingMeButton agentId={agent.id} published={agent.status === "published"} />
+            <RingMeButton agentId={agent.id} />
             <ButtonLink
               to={`/agents/${agent.id}/test`}
               variant="secondary"

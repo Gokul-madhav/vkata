@@ -7,7 +7,7 @@ import { GUIDES, KEY_FIELDS } from "./connectGuides";
 
 const LAZY = { timeout: 4000 };
 const app = (kind: string, title: string, over: Partial<IntegrationState> = {}): IntegrationState => ({
-  kind, title, description: `About ${title}`, status: "disconnected", account_email: null,
+  id: over.status ? `id-${kind}` : null, kind, title, description: `About ${title}`, status: "disconnected", account_email: null,
   spreadsheet_url: null, include_phone: false, events: [], last_error: null, last_delivery_at: null, connected_at: null, whatsapp: null, ...over,
 });
 const off = { enabled: false, template: "", language: "", params: [] };
@@ -17,7 +17,7 @@ const WA: WhatsAppState = {
   fields: { details: ["customer_name", "request"], appointment: ["when"], missed: ["customer_name", "business_name"], team: ["summary"] },
 };
 
-function open(apps: IntegrationState[]) {
+function open(apps: IntegrationState[], deliveries: unknown[] = []) {
   const sent: { path: string; body: unknown }[] = [];
   const keep = ({ path, body }: { path: string; body: unknown }) => {
     sent.push({ path, body });
@@ -26,7 +26,7 @@ function open(apps: IntegrationState[]) {
   mockApi({
     "GET /api/v1/integrations": () => json(apps),
     "GET /api/v1/webhooks/endpoints": () => json([]),
-    "GET /api/v1/webhooks/deliveries": () => json({ items: [], total: 0, page: 1, page_size: 25 }),
+    "GET /api/v1/webhooks/deliveries": () => json({ items: deliveries, total: deliveries.length, page: 1, page_size: 25 }),
     "GET /api/v1/integrations/whatsapp/templates": () => json([{ name: "missed_call", language: "en", text: "Hi {{1}}. {{2}}", blanks: 2 }]),
     "PUT /api/v1/integrations/whatsapp/messages": keep,
     "POST /api/v1/integrations/slack/connect": keep,
@@ -83,6 +83,22 @@ describe("integrations page", () => {
     expect(sent[0]?.body).toEqual({});
   });
 
+  it("groups apps, and shows an app's own activity with the reason something was left out", async () => {
+    const left = {
+      id: "d1", event_id: "e", event_type: "call.missed", target: "WhatsApp", endpoint_id: null, integration_id: "id-slack", status: "succeeded", attempts: 1,
+      next_attempt_at: null, last_status_code: null, last_error: "Not sent: the number is on the do-not-call list.", response_ms: null, delivered_at: null,
+      replay_of: null, created_at: "2026-12-20T06:00:00Z", call_id: null, followup_id: null,
+    };
+    open([app("slack", "Slack", { status: "connected", connected_at: "x", events: ["call.missed"] }), app("hubspot", "HubSpot")], [left]);
+    expect(await screen.findByRole("heading", { name: "Your connected apps" }, LAZY)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Connect HubSpot" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Manage Slack" }));
+    expect(await screen.findByText(/do-not-call list/)).toBeInTheDocument();
+    expect(screen.getByText("Left out")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "All apps" }));
+    expect(screen.getByRole("tab", { name: "Webhooks" })).toBeInTheDocument();
+  });
+
   it("every box has a guide step that says where to find it", () => {
     for (const [kind, fields] of Object.entries(KEY_FIELDS)) {
       for (const f of fields) {
@@ -94,6 +110,7 @@ describe("integrations page", () => {
 
   it("switches on a WhatsApp message and fills its blanks", async () => {
     const sent = open([app("whatsapp", "WhatsApp", { status: "connected", connected_at: "2026-12-20", whatsapp: WA })]);
+    fireEvent.click(await screen.findByRole("button", { name: "Manage WhatsApp" }, LAZY));
     fireEvent.click(await screen.findByRole("switch", { name: /did not pick up/ }, LAZY));
     fireEvent.click(screen.getByRole("combobox", { name: "WhatsApp template" }));
     fireEvent.click(screen.getByRole("option", { name: "missed_call (en)", hidden: true })); // jsdom hides popovers

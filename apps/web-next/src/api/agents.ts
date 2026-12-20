@@ -168,6 +168,8 @@ export interface TestChatResponse {
   retrieved: RetrievedChunk[];
   retrieval_error: string | null;
   usage: { input_tokens: number; output_tokens: number; cache_read_tokens: number };
+  /** Credits this reply used. */
+  credits?: number;
   latency_ms: number;
 }
 

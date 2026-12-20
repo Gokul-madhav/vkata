@@ -1,89 +1,196 @@
+/** Billing & usage: credits left and how long they last, where they went, plans, payments. */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
+import { CalendarClock, Gauge, History, RefreshCw } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { useSearchParams } from "react-router";
 
 import { atLeast } from "../../api/auth";
-import { changePlan, getBilling, listPlans, refreshUsage, type Billing, type Meter } from "../../api/billing";
+import { getBilling, getBillingDetails, refreshUsage, type Billing, type BillingDetails, type Meter } from "../../api/billing";
 import { errorLines } from "../../api/client";
 import { useAuth } from "../../auth/AuthProvider";
-import { Button, Card, ChartCard, ErrorState, LoadingBlock, Notice, PageHeader, StatusPill, TrendChart, cn } from "../../components/kit";
-import { dateTime } from "../../lib/format";
+import { Button, Card, ErrorState, LoadingBlock, Notice, PageHeader, StatusPill, Tabs, cn } from "../../components/kit";
+import { credits, dateOnly, num } from "../../lib/format";
 import { useValueLabel } from "../../lib/labels";
-import { AddonCard } from "./AddonCard";
-import { BuyCredits } from "./BuyCredits";
+import { PaymentsTab, PlansTab } from "./BillingPlans";
+import { DailyChart, ShareTable, UsageTab } from "./BillingUsage";
 
-const UNITS: Record<string, string> = { seconds: "s", tokens: "tokens", characters: "chars", minutes: "min", currency: "" };
+const DAY = 86_400_000;
+const TABS = ["overview", "usage", "plans", "payments"] as const;
+type Tab = (typeof TABS)[number];
 
-function fmt(n: number | string, digits = 0): string {
-  return Number(n).toLocaleString(undefined, { maximumFractionDigits: digits });
-}
-
-function MeterTile({ label, m, unit = "" }: { label: string; m: Meter; unit?: string }) {
-  const { t } = useTranslation();
-  const share = m.limit > 0 ? m.used / m.limit : 0;
+function Fact({ icon, label, value, note }: { icon: ReactNode; label: string; value: string; note?: string }) {
   return (
-    <div className="rounded-card border border-line bg-surface p-4 shadow-card">
-      <div className="flex items-center justify-between gap-2">
-        <p className="truncate text-xs font-medium text-muted">{label}</p>
-        {share >= 1 ? <StatusPill tone="bad">{t("billing.limitReached")}</StatusPill> : share >= 0.8 ? <StatusPill tone="warn">{t("billing.almostFull")}</StatusPill> : null}
-      </div>
-      <p className="mt-1 text-2xl font-semibold tabular-nums">
-        {fmt(m.used, 1)}
-        <span className="text-base font-normal text-muted">
-          {" "}
-          / {fmt(m.limit)} {unit}
-        </span>
-      </p>
-      <div className="mt-2 h-2 rounded-full bg-surface-2" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={m.limit} aria-valuenow={m.used}>
-        <div className="h-2 rounded-full bg-series-1" style={{ width: `${Math.min(100, Math.max(m.used > 0 ? 2 : 0, share * 100))}%` }} />
+    <div className="flex gap-3">
+      <span className="mt-0.5 text-accent [&_svg]:size-5">{icon}</span>
+      <div>
+        <p className="text-xs text-muted">{label}</p>
+        <p className="font-semibold tabular-nums">{value}</p>
+        {note && <p className="text-xs text-muted">{note}</p>}
       </div>
     </div>
   );
 }
 
-function UsageTable({ b }: { b: Billing }) {
+function Credits({ b, d, onPlans }: { b: Billing; d: BillingDetails; onPlans: () => void }) {
   const { t } = useTranslation();
-  if (b.usage.length === 0) return <p className="text-sm text-muted">{b.aggregated_at ? t("billing.noUsage") : t("billing.noUsageYet")}</p>;
+  const label = useValueLabel();
+  const [now] = useState(() => Date.now());
+  const total = d.plan_credits + d.bought_credits;
+  const other = d.other.reduce((a, x) => a + x.credits, 0);
+  const calls = Math.max(0, d.used_credits - other);
+  const left = Math.max(0, total - d.used_credits);
+  const width = (n: number) => `${total > 0 ? Math.min(100, (n / total) * 100) : 0}%`;
+
+  const end = new Date(b.period_end).getTime();
+  const days = (now - new Date(b.period_start).getTime()) / DAY;
+  const pace = days >= 3 ? d.used_credits / days : null; // the first days say too little
+  const outAt = pace ? now + (left / pace) * DAY : Infinity;
+  const paceNote =
+    pace === null
+      ? t("billing.paceEarly")
+      : left === 0
+        ? undefined
+        : outAt < end
+          ? t("billing.paceOut", { date: dateOnly(new Date(outAt).toISOString()) })
+          : t("billing.paceOk");
+  const legend = [
+    { key: "calls", text: t("billing.usedCalls"), n: calls, dot: "bg-series-1" },
+    { key: "other", text: t("billing.usedOther"), n: other, dot: "bg-series-2" },
+    { key: "left", text: t("billing.left"), n: left, dot: "border border-muted bg-surface-2" },
+  ];
   return (
-    <table className="w-full text-sm">
-      <caption className="sr-only">{t("billing.usage")}</caption>
-      <thead className="text-left text-xs text-muted">
-        <tr>
-          <th className="py-1.5 font-medium">{t("billing.what")}</th>
-          <th className="py-1.5 text-right font-medium">{t("billing.thisPeriod")}</th>
-          <th className="py-1.5 text-right font-medium">{t("analytics.calls")}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {b.usage.map((u) => (
-          <tr key={u.metric} className="border-t border-line">
-            <td className="py-1.5">
-              {t(`billing.metrics.${u.metric}.label`, { defaultValue: u.metric })}
-              <span className="block text-xs text-muted">{t(`billing.metrics.${u.metric}.help`, { defaultValue: "" })}</span>
-            </td>
-            <td className="py-1.5 text-right tabular-nums">
-              {fmt(u.quantity, u.unit === "currency" ? 3 : 1)} {UNITS[u.unit] ?? u.unit}
-            </td>
-            <td className="py-1.5 text-right tabular-nums">{u.calls}</td>
-          </tr>
+    <Card>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <p className="text-sm text-muted">{t("billing.creditsLeft")}</p>
+          <p className="mt-1 text-4xl font-semibold tracking-tight tabular-nums">
+            {credits(left)} <span className="text-lg font-normal text-muted">{t("billing.ofTotal", { n: num(total) })}</span>
+          </p>
+          <p className="mt-1 text-sm text-muted">{t("billing.includes", { plan: num(d.plan_credits), bought: num(d.bought_credits) })}</p>
+        </div>
+        <div className="flex flex-col gap-3 sm:items-end">
+          <p className="flex items-center gap-2 font-semibold">
+            {t("billing.plan", { name: b.plan.name })}
+            <StatusPill tone={b.status === "cancelled" || b.status === "past_due" ? "bad" : "ok"}>{label(b.status)}</StatusPill>
+          </p>
+          <Button onClick={onPlans}>{t("billing.buyCredits")}</Button>
+        </div>
+      </div>
+      <div
+        className="mt-5 flex h-3 gap-0.5 overflow-hidden rounded-full bg-surface-2"
+        role="meter"
+        aria-label={t("billing.creditsLeft")}
+        aria-valuemin={0}
+        aria-valuemax={total}
+        aria-valuenow={left}
+      >
+        <span className="bg-series-1" style={{ width: width(calls) }} />
+        <span className="bg-series-2" style={{ width: width(other) }} />
+      </div>
+      <ul className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-sm">
+        {legend.map((l) => (
+          <li key={l.key} className="flex items-center gap-2">
+            <span className={cn("size-2.5 rounded-full", l.dot)} aria-hidden />
+            <span className="text-muted">{l.text}</span>
+            <span className="font-medium tabular-nums">{credits(l.n)}</span>
+          </li>
         ))}
-      </tbody>
-    </table>
+      </ul>
+      <div className="mt-5 grid gap-4 border-t border-line pt-5 text-sm sm:grid-cols-3">
+        <Fact icon={<Gauge aria-hidden />} label={t("billing.pace")} value={pace === null ? "—" : t("billing.paceDay", { n: credits(pace) })} note={paceNote} />
+        <Fact icon={<History aria-hidden />} label={t("billing.lastMonth")} value={t("billing.lastMonthUsed", { n: credits(d.previous_used) })} />
+        <Fact
+          icon={<CalendarClock aria-hidden />}
+          label={t("billing.thisMonth")}
+          value={`${dateOnly(b.period_start)} – ${dateOnly(new Date(end - DAY).toISOString())}`}
+          note={t("billing.resets", { date: dateOnly(b.period_end) })}
+        />
+      </div>
+    </Card>
+  );
+}
+
+function Limit({ label, m }: { label: string; m: Meter }) {
+  const { t } = useTranslation();
+  const share = m.limit > 0 ? m.used / m.limit : 0;
+  return (
+    <div>
+      <div className="flex items-baseline justify-between gap-3 text-sm">
+        <span>{label}</span>
+        <span className="font-semibold tabular-nums">
+          {num(m.used)} <span className="font-normal text-muted">/ {num(m.limit)}</span>
+        </span>
+      </div>
+      <div className="mt-2 h-2 rounded-full bg-surface-2" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={m.limit} aria-valuenow={m.used}>
+        <div className="h-2 rounded-full bg-series-1" style={{ width: `${Math.min(100, share * 100)}%` }} />
+      </div>
+      {share >= 1 && (
+        <div className="mt-2">
+          <StatusPill tone="warn">{t("billing.limitReached")}</StatusPill>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Overview({ b, d, go }: { b: Billing; d: BillingDetails; go: (t: Tab) => void }) {
+  const { t } = useTranslation();
+  const total = d.plan_credits + d.bought_credits;
+  const low = !b.blocked && total > 0 && (total - d.used_credits) / total <= 0.2;
+  const rows = [...d.by_type, ...d.other].sort((x, y) => y.credits - x.credits);
+  return (
+    <div className="flex flex-col gap-5">
+      {b.blocked_message && <Notice tone="warn" title={t("billing.paused")} lines={[b.blocked_message, t("billing.pausedNote")]} />}
+      {low && <Notice tone="warn" title={t("billing.low")} lines={[t("billing.lowBody")]} />}
+      <Credits b={b} d={d} onPlans={() => go("plans")} />
+      <div className="grid items-start gap-5 lg:grid-cols-5">
+        <div className="lg:col-span-3">
+          <ShareTable title={t("billing.where")} rows={rows} total={d.used_credits} empty={t("billing.nothing")} />
+        </div>
+        <Card
+          title={t("billing.limits")}
+          className="lg:col-span-2"
+          action={
+            <Button size="sm" variant="secondary" onClick={() => go("plans")}>
+              {t("billing.seePlans")}
+            </Button>
+          }
+        >
+          <div className="flex flex-col gap-5">
+            <Limit label={t("billing.concurrent")} m={b.concurrent_calls} />
+            <Limit label={t("billing.agents")} m={b.agents} />
+            <Limit label={t("billing.seats")} m={b.seats} />
+          </div>
+        </Card>
+      </div>
+      <DailyChart b={b} />
+    </div>
   );
 }
 
 export function BillingPage() {
   const { t } = useTranslation();
-  const label = useValueLabel();
   const { org } = useAuth();
   const isOwner = org ? atLeast(org.role, "owner") : false;
   const isAdmin = org ? atLeast(org.role, "admin") : false;
   const qc = useQueryClient();
+  const [params, setParams] = useSearchParams();
   const billing = useQuery({ queryKey: ["billing"], queryFn: getBilling });
-  const plans = useQuery({ queryKey: ["billing-plans"], queryFn: listPlans });
-  const refresh = useMutation({ mutationFn: refreshUsage, onSuccess: (b) => qc.setQueryData(["billing"], b) });
-  const change = useMutation({ mutationFn: changePlan, onSuccess: () => void qc.invalidateQueries({ queryKey: ["billing"] }) });
-  const price = (p: string) => (Number(p) === 0 ? t("billing.free") : t("billing.perMonth", { price: fmt(p) }));
+  const details = useQuery({ queryKey: ["billing-details"], queryFn: getBillingDetails });
+  const refresh = useMutation({
+    mutationFn: refreshUsage,
+    onSuccess: (b) => {
+      qc.setQueryData(["billing"], b);
+      void qc.invalidateQueries({ queryKey: ["billing-details"] });
+    },
+  });
+  const tabs = TABS.filter((x) => x !== "payments" || isAdmin);
+  const tab = tabs.find((x) => x === params.get("tab")) ?? "overview";
+  const go = (x: Tab) => setParams(x === "overview" ? {} : { tab: x });
+  const failed = [billing, details].find((q) => q.isError);
+  const b = billing.data;
+  const d = details.data;
 
   return (
     <>
@@ -92,89 +199,29 @@ export function BillingPage() {
         subtitle={t("billing.subtitle")}
         actions={
           isAdmin &&
-          billing.data && (
+          b && (
             <Button variant="secondary" icon={<RefreshCw className="size-4" aria-hidden />} onClick={() => refresh.mutate()} disabled={refresh.isPending}>
               {refresh.isPending ? t("billing.refreshing") : t("billing.refresh")}
             </Button>
           )
         }
       />
-      {billing.isPending ? (
-        <LoadingBlock rows={4} />
-      ) : billing.isError ? (
-        <ErrorState error={billing.error} onRetry={() => void billing.refetch()} />
-      ) : (
-        <div className="flex flex-col gap-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-accent bg-accent-soft px-5 py-4">
-            <div>
-              <p className="flex items-center gap-2 text-lg font-semibold">
-                {t("billing.plan", { name: billing.data.plan.name })}
-                <StatusPill tone={billing.data.status === "cancelled" || billing.data.status === "past_due" ? "bad" : "ok"}>{label(billing.data.status)}</StatusPill>
-              </p>
-              <p className="text-sm text-muted">
-                {t("billing.period", { from: dateTime(billing.data.period_start), to: dateTime(billing.data.period_end) })} · {price(billing.data.plan.price_inr_month)}
-              </p>
-            </div>
-          </div>
-          {billing.data.blocked_message && <Notice tone="warn" title={t("billing.paused")} lines={[billing.data.blocked_message, t("billing.pausedNote")]} />}
-          <Notice tone="bad" lines={refresh.isError ? errorLines(refresh.error) : []} />
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <MeterTile label={t("billing.minutes")} m={billing.data.minutes} unit="min" />
-            <MeterTile label={t("billing.concurrent")} m={billing.data.concurrent_calls} />
-            <MeterTile label={t("billing.agents")} m={billing.data.agents} />
-            <MeterTile label={t("billing.seats")} m={billing.data.seats} />
-          </div>
-          <AddonCard code="inbound" canBuy={isAdmin} />
-          <BuyCredits canBuy={isAdmin} />
-          <div className="grid gap-5 lg:grid-cols-5">
-            <ChartCard title={t("billing.perDay")} className="lg:col-span-3">
-              <TrendChart
-                points={billing.data.daily_minutes}
-                series={[{ key: "minutes", label: t("billing.callMinutes"), color: 1 }]}
-                xKey="day"
-                formatX={(d) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short" })}
-              />
-            </ChartCard>
-            <Card title={t("billing.usage")} className="lg:col-span-2">
-              <UsageTable b={billing.data} />
-              <p className="mt-3 text-xs text-muted">
-                {billing.data.aggregated_at ? t("billing.updated", { at: dateTime(billing.data.aggregated_at) }) : t("billing.notBuilt")} {t("billing.utc")}
-              </p>
-            </Card>
-          </div>
-          <Card title={t("billing.plans")}>
-            <div className="grid gap-4 md:grid-cols-3">
-              {(plans.data ?? []).map((p) => {
-                const current = p.code === billing.data.plan.code;
-                return (
-                  <div key={p.code} className={cn("flex flex-col rounded-card border p-4", current ? "border-accent bg-accent-soft ring-1 ring-accent" : "border-line")}>
-                    <p className="font-semibold">{p.name}</p>
-                    <p className="text-sm text-muted">{price(p.price_inr_month)}</p>
-                    <ul className="mt-3 flex flex-1 flex-col gap-1 text-sm">
-                      <li>{t("billing.planMinutes", { n: fmt(p.minutes_per_month) })}</li>
-                      <li>{t("billing.planConcurrent", { n: p.max_concurrent_calls })}</li>
-                      <li>{t("billing.planAgents", { n: p.max_agents })}</li>
-                      <li>{t("billing.planSeats", { n: p.max_seats })}</li>
-                    </ul>
-                    {current ? (
-                      <p className="mt-3 text-xs font-medium">{t("billing.current")}</p>
-                    ) : isOwner && billing.data.self_serve ? (
-                      <Button className="mt-4" variant="secondary" onClick={() => change.mutate(p.code)} disabled={change.isPending}>
-                        {t("billing.switchTo", { name: p.name })}
-                      </Button>
-                    ) : null}
-                  </div>
-                );
-              })}
-            </div>
-            <Notice tone="bad" className="mt-3" lines={change.isError ? errorLines(change.error) : []} />
-            <p className="mt-3 text-xs text-muted">
-              {t("billing.provider", { provider: billing.data.provider })}
-              {!isOwner && ` ${t("billing.ownerOnly")}`}
-            </p>
-          </Card>
-        </div>
-      )}
+      <Notice tone="bad" className="mb-4" lines={refresh.isError ? errorLines(refresh.error) : []} />
+      <Tabs label={t("billing.title")} tabs={tabs.map((x) => ({ value: x, label: t(`billing.tabs.${x}`) }))} value={tab} onChange={go}>
+        {tab === "payments" ? (
+          <PaymentsTab />
+        ) : failed ? (
+          <ErrorState error={failed.error} onRetry={() => void failed.refetch()} />
+        ) : !b || !d ? (
+          <LoadingBlock rows={4} />
+        ) : tab === "usage" ? (
+          <UsageTab b={b} d={d} />
+        ) : tab === "plans" ? (
+          <PlansTab b={b} d={d} isOwner={isOwner} isAdmin={isAdmin} />
+        ) : (
+          <Overview b={b} d={d} go={go} />
+        )}
+      </Tabs>
     </>
   );
 }

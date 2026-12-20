@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncIterator
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -30,6 +30,7 @@ from app.modules.campaigns.models import CallSlot
 from app.modules.members.roles import Role
 from app.modules.telephony.base import DialRequest, DialResult, ProviderCallStatus, ProviderError
 from app.modules.telephony.callbacks import callback_url, session_token, verify_session_token
+from app.modules.telephony.factory import AllowlistedProvider
 from app.modules.telephony.fake import FakeProvider
 from app.modules.telephony.plivo.signature import compute_signature
 from app.modules.telephony.processing import (
@@ -75,6 +76,7 @@ def psettings(settings: ApiSettings) -> ApiSettings:
             "public_api_url": "https://api.example.test",
             "public_voice_ws_url": "wss://voice.example.test",
             "dial_allowlist": TEST_PHONE,
+            "rate_test_call_org": "1/3600",
             # Phase 5 path: the Answer XML speaks the disclosures, recording starts on answer.
             "answer_speak_disclosures": True,
         }
@@ -757,6 +759,7 @@ async def test_test_call_only_to_allowlisted_numbers(
     body = {"agent_id": org.agent_id, "to": "9800000999"}
     r = await pclient.post(f"{API}/calls/test", json=body, headers=org.h)
     assert r.status_code == 422 and r.json()["error"]["code"] == "not_a_test_number"
+    assert r.json()["error"]["details"]["field"] == "consent_confirmed"
     viewer = await as_role(factory, org, Role.VIEWER)
     r = await pclient.post(f"{API}/calls/test", json={**body, "to": TEST_PHONE}, headers=viewer)
     assert r.status_code == 403
@@ -771,6 +774,92 @@ async def test_test_call_only_to_allowlisted_numbers(
     call = await call_row(app_engine, org, uuid.UUID(r.json()["id"]))
     assert call.status == "initiating" and call.campaign_id is None
     assert call.provider_call_id == f"fake-{call.id}"
+
+
+async def test_test_call_to_any_number_with_consent(
+    pclient: httpx.AsyncClient,
+    papp: FastAPI,
+    factory: Factory,
+) -> None:
+    """Any number may get a test call once the manager confirms the person agreed; the
+    do-not-call list still wins, and the numbers per hour are limited."""
+    org = await ready_org(pclient, factory)
+    anyone = "+919800000555"  # neither a test number nor in DIAL_ALLOWLIST
+    body = {"agent_id": org.agent_id, "to": anyone, "consent_confirmed": True}
+    r = await pclient.post(f"{API}/calls/test", json=body, headers=org.h)
+    if r.status_code == 422:  # outside the 09:00-21:00 platform window right now
+        codes = {x["code"] for x in r.json()["error"]["details"]["reasons"]}
+        assert codes <= {"outside_calling_window", "not_a_calling_day"}
+    else:
+        assert r.status_code == 202, r.text
+        provider: FakeProvider = papp.state.telephony
+        assert provider.dialled[-1].to_e164 == anyone
+        assert provider.dialled[-1].approved_test_number is True
+        r = await pclient.post(
+            f"{API}/calls/test", json={**body, "to": "+919800000556"}, headers=org.h
+        )
+        assert r.status_code == 429
+
+    r = await pclient.post(
+        f"{API}/suppressions", json={"phone": anyone, "reason": "manual"}, headers=org.h
+    )
+    assert r.status_code == 201, r.text
+    r = await pclient.post(f"{API}/calls/test", json=body, headers=org.h)
+    assert r.status_code == 422 and r.json()["error"]["code"] == "number_suppressed"
+
+
+async def test_call_views_count_and_filter(
+    pclient: httpx.AsyncClient, factory: Factory, app_engine: AsyncEngine
+) -> None:
+    org = await ready_org(pclient, factory)
+    async with create_sessionmaker(app_engine)() as s:
+        await set_tenant(s, org_id=org.id)
+        now = datetime.now(UTC)
+        version = (await s.execute(text("SELECT id FROM agent_versions LIMIT 1"))).scalar_one()
+        for i, (status, direction) in enumerate(
+            [
+                ("completed", "outbound"),
+                ("completed", "inbound"),
+                ("no_answer", "outbound"),
+                ("failed", "outbound"),
+                ("ringing", "outbound"),
+            ]
+        ):
+            s.add(
+                Call(
+                    organization_id=org.id,
+                    agent_version_id=version,
+                    provider="fake",
+                    direction=direction,
+                    to_e164=f"+91980000070{i}",
+                    status=status,
+                    idempotency_key=f"v{i}",
+                    queued_at=now,
+                    answered_at=now if status == "completed" else None,
+                    duration_s=60 if status == "completed" else None,
+                    error={"message": "number is not in DIAL_ALLOWLIST"}
+                    if status == "failed"
+                    else None,
+                )
+            )
+        await s.commit()
+    v = (await pclient.get(f"{API}/calls/views", headers=org.h)).json()
+    assert v == {
+        "all": 5,
+        "live": 1,
+        "interested": 0,
+        "unanswered": 1,
+        "incoming": 1,
+        "problems": 1,
+        "answered": 2,
+        "talk_s": 120,
+    }
+    r = await pclient.get(f"{API}/calls", params={"view": "problems"}, headers=org.h)
+    assert r.json()["total"] == 1 and "test numbers" in r.json()["items"][0]["reason"]
+    r = await pclient.get(f"{API}/calls", params={"view": "nope"}, headers=org.h)
+    assert r.status_code == 422
+    other = await ready_org(pclient, factory)
+    assert (await pclient.get(f"{API}/calls/views", headers=other.h)).json()["all"] == 0
 
 
 async def test_test_numbers_added_in_the_app(
@@ -1041,3 +1130,57 @@ async def test_call_without_a_slot_is_handed_to_the_reconciler(
     assert result.settled == 1
     assert (await call_row(app_engine, org, call_id)).status == "completed"
     assert await count(engine, "SELECT count(*) FROM call_slots") == 0
+
+
+async def test_try_it_lead_calls_an_approved_test_number(
+    pclient: httpx.AsyncClient,
+    psettings: ApiSettings,
+    factory: Factory,
+    app_engine: AsyncEngine,
+) -> None:
+    """Instant leads "Try it" while the dial guard is on: an approved test number is dialled,
+    any other number is refused at once instead of failing minutes later."""
+    org = await ready_org(pclient, factory)
+    instant = f"{API}/agents/{org.agent_id}/instant"
+    setup = {
+        "source_mode": "own_site",
+        "phone_number_id": org.number_id,
+        "weekdays": [0, 1, 2, 3, 4, 5, 6],
+        "window_start": "00:00",
+        "window_end": "23:59",
+    }
+    r = await pclient.put(instant, json=setup, headers=org.h)
+    assert r.status_code == 200, r.text
+    r = await pclient.post(f"{instant}/live", json={"live": True}, headers=org.h)
+    assert r.status_code == 200, r.text
+
+    mine = "+919800000777"  # not in DIAL_ALLOWLIST
+    lead = {"name": "Ravi", "phone": mine, "consent": True}
+    r = await pclient.post(f"{instant}/test-lead", json=lead, headers=org.h)
+    assert r.status_code == 422 and r.json()["error"]["code"] == "not_a_test_number"
+    assert (await pclient.get(f"{instant}/leads", headers=org.h)).json() == []
+
+    add = {"number": mine, "label": "Ravi", "consent_confirmed": True}
+    r = await pclient.post(f"{API}/test-numbers", json=add, headers=org.h)
+    assert r.status_code == 201, r.text
+    r = await pclient.post(f"{instant}/test-lead", json=lead, headers=org.h)
+    assert r.status_code == 201 and r.json()["status"] == "scheduled", r.text
+
+    # A stranger's lead from the owner's site is still stopped by the guard, with the reason.
+    key = (await pclient.get(instant, headers=org.h)).json()["intake_key"]
+    stranger = "+919800000888"
+    r = await pclient.post(f"{API}/leads/{key}", json={"phone": stranger, "consent": True})
+    assert r.status_code == 202, r.text
+
+    inner = FakeProvider()
+    guard = AllowlistedProvider(inner, psettings.dial_allowlist_set, require=True)
+    d = deps(app_engine, psettings, now=calling_hours() + timedelta(days=2))
+    d.provider = guard
+    await dispatch_once(d)
+    assert [x.to_e164 for x in inner.dialled] == [mine]
+    leads = {
+        x["phone_e164"]: x for x in (await pclient.get(f"{instant}/leads", headers=org.h)).json()
+    }
+    assert leads[mine]["call_status"] == "initiating" and leads[mine]["reason"] == ""
+    assert leads[stranger]["call_status"] == "failed"
+    assert "test numbers" in leads[stranger]["reason"]

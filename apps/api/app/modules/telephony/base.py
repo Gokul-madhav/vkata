@@ -23,8 +23,10 @@ class DialRequest:
     idempotency_key: str
     time_limit_s: int = 3600  # hard stop at the provider
     ring_timeout_s: int = 30
-    # A test call to one of the org's approved test numbers (test_numbers table): the local
-    # dial guard lets it through like a DIAL_ALLOWLIST number. Set only by place_test_call.
+    # A test call or an instant lead's call to one of the org's approved test numbers
+    # (test_numbers table), or a test call whose caller confirmed the person agreed: the
+    # local dial guard lets it through like a DIAL_ALLOWLIST number. Never set for ordinary
+    # campaigns.
     approved_test_number: bool = False
 
 

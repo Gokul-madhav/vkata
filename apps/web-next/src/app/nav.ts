@@ -73,15 +73,18 @@ export const NAV: NavGroup[] = [
       { to: "/billing", label: "nav.billing", icon: CreditCard },
       { to: "/settings/team", label: "nav.team", icon: UserRoundCog },
       { to: "/settings/org", label: "nav.organization", icon: Building2 },
-      { to: "/kit", label: "nav.kit", icon: Blocks },
     ],
   },
 ];
 
-/** Only for the platform admin (the vkata operator); the api hides /admin from everyone else. */
+/** Only for the platform admin (the vkata operator): both pages send everyone else Home, and the
+ *  api hides /admin. */
 export const ADMIN_GROUP: NavGroup = {
   label: "nav.platform",
-  items: [{ to: "/admin", label: "nav.admin", icon: ShieldCheck }],
+  items: [
+    { to: "/admin", label: "nav.admin", icon: ShieldCheck },
+    { to: "/kit", label: "nav.kit", icon: Blocks },
+  ],
 };
 
 export const NAV_ITEMS: NavItem[] = [HOME, ...NAV.flatMap((g) => g.items), ...ADMIN_GROUP.items];

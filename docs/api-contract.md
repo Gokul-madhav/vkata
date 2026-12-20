@@ -124,9 +124,10 @@ Per-campaign contact lists (`/campaigns/{id}/contacts`) are deferred to Phase 8;
 | Method | Path | Role | Request → Response |
 |---|---|---|---|
 | GET | /calls | viewer | `campaign_id`, `status`, `limit≤200` → CallSummary[] (number masked) **(built, Phase 5)** |
+| GET | /calls/views | viewer | same filters and `q` as `/calls` → CallViews: how many calls in each quick view (`live`, `interested`, `unanswered`, `incoming`, `problems`), answered, talk seconds. `/calls` takes `view=` **(built)** |
 | GET | /calls/{id} | viewer | — → CallDetail: state history, provider webhooks (raw payload for manager+ only), recordings, billing **(built, Phase 5)** |
 | GET | /calls/{id}/recordings/{rid}/url | manager (audited) | — → `{url, expires_in_s: 300}` presigned **(built, Phase 5)** |
-| POST | /calls/test | manager | `{agent_id, to, phone_number_id?}` → 202 CallSummary. `to` must be in `DIAL_ALLOWLIST` (422 `not_a_test_number`); gate reasons → 422 `call_not_allowed` with `details.reasons`; 429 `capacity_reached` **(built, Phase 5)** |
+| POST | /calls/test | manager | `{agent_id, to, phone_number_id?, consent_confirmed?}` → 202 CallSummary. `to` is a saved test number, in `DIAL_ALLOWLIST`, or any Indian number with `consent_confirmed: true` (else 422 `not_a_test_number`; limit `RATE_TEST_CALL_ORG`, default 30 an hour per org, 429); gate reasons → 422 `call_not_allowed` with `details.reasons`; 429 `capacity_reached` **(built, Phase 5)** |
 | GET | /calls/{id}/transcript | viewer | — → TranscriptOut |
 | GET | /calls/{id}/analysis | viewer | — → CallAnalysisOut (AI + corrections + effective) |
 | POST | /calls/{id}/analysis/corrections | manager | CorrectionCreate → CorrectionOut |
@@ -145,6 +146,8 @@ Per-campaign contact lists (`/campaigns/{id}/contacts`) are deferred to Phase 8;
 | POST | /integrations/{kind}/connect | admin | Google: client_id, client_secret (empty = the saved ones) → authorize_url; others: the pasted key → IntegrationOut |
 | PATCH/DELETE | /integrations/{kind} | admin | events, include_phone (Sheets, Slack) / disconnect |
 | GET · PUT · POST | /integrations/whatsapp/templates · /messages · /test | admin | approved templates · which messages are on · test to the team number |
+| GET | /billing/details | viewer | — → where this period's credits went |
+| GET | /billing/payments | admin | page → credits and add-ons bought |
 | GET | /billing/subscription · /usage | owner, admin | — → SubscriptionOut / UsageReport |
 | GET | /audit-logs | admin | filters → Page[AuditLogOut] |
 

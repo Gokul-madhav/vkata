@@ -27,6 +27,7 @@ import { getBilling } from "../api/billing";
 import { useAuth } from "../auth/AuthProvider";
 import { CommandPalette, DropdownMenu, IconButton, Wordmark, cn, type Command } from "../components/kit";
 import { LANGUAGES } from "../i18n";
+import { credits } from "../lib/format";
 import { ADMIN_GROUP, HOME, NAV, NAV_ITEMS, oldAppUrl, type NavItem } from "./nav";
 import { useIsWidePage } from "./pageWidth";
 import { SetupGuide } from "./SetupGuide";
@@ -108,14 +109,14 @@ function MinutesCard() {
   if (!billing.data) return null;
   const { minutes, plan, blocked } = billing.data;
   const share = minutes.limit > 0 ? Math.min(1, minutes.used / minutes.limit) : 0;
-  const left = Math.max(0, Math.round((minutes.limit - minutes.used) * 10) / 10);
+  const left = Math.max(0, minutes.limit - minutes.used);
   return (
     <div data-tour="credits" className="rounded-card border border-line bg-surface p-3.5 shadow-card">
       <div className="flex items-center justify-between">
         <span className="vk-eyebrow">{t("usage.left")}</span>
         <span className="text-xs text-muted">{t("usage.plan", { plan: plan.name })}</span>
       </div>
-      <div className="mt-1.5 text-[26px] leading-none font-semibold tracking-tight">{left.toLocaleString()}</div>
+      <div className="mt-1.5 text-[26px] leading-none font-semibold tracking-tight">{credits(left)}</div>
       <div
         className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-surface-2"
         role="progressbar"
@@ -130,11 +131,11 @@ function MinutesCard() {
         />
       </div>
       <div className="mt-1.5 text-xs text-muted">
-        {t("usage.of", { used: Math.round(minutes.used * 10) / 10, limit: minutes.limit })}
+        {t("usage.of", { used: credits(minutes.used), limit: minutes.limit })}
       </div>
       {blocked && <div className="mt-1 text-xs font-semibold text-bad">{t("usage.paused")}</div>}
       <Link
-        to="/billing"
+        to="/billing?tab=plans"
         className="mt-3 flex h-9 items-center justify-center gap-1.5 rounded-control border border-line text-sm font-medium hover:bg-surface-2"
       >
         <Plus className="size-4" aria-hidden />
@@ -375,7 +376,7 @@ export function Shell() {
 
 function ShellFrame() {
   const { t, i18n } = useTranslation();
-  const { org } = useAuth();
+  const { org, me } = useAuth();
   const { theme, setTheme } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
@@ -414,7 +415,7 @@ function ShellFrame() {
   const commands = useMemo<Command[]>(() => {
     const go = t("palette.goTo");
     const act = t("palette.actions");
-    const pages: Command[] = NAV_ITEMS.filter((item) => item.to !== "/admin").map((item) => {
+    const pages: Command[] = NAV_ITEMS.filter((item) => me?.platform_admin || !ADMIN_GROUP.items.includes(item)).map((item) => {
       const Icon = item.icon;
       return {
         id: `go-${item.to}`,
@@ -449,7 +450,7 @@ function ShellFrame() {
       },
     ];
     return [...pages, ...actions];
-  }, [t, i18n, navigate, setTheme, theme, location.pathname]);
+  }, [t, i18n, navigate, setTheme, theme, location.pathname, me?.platform_admin]);
 
   const openSearch = () => setPaletteOpen(true);
 

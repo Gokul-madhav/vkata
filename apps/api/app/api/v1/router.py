@@ -11,6 +11,7 @@ from app.modules.appointments.router import router as calendar_router
 from app.modules.assistant.router import router as assistant_router
 from app.modules.audit.router import router as audit_router
 from app.modules.auth.router import router as auth_router
+from app.modules.billing.details import router as billing_details_router
 from app.modules.billing.payments_router import router as payments_router
 from app.modules.billing.router import router as billing_router
 from app.modules.calls.router import router as calls_router
@@ -50,6 +51,7 @@ api_v1.include_router(analytics_router)
 api_v1.include_router(followups_router)
 api_v1.include_router(calendar_router)
 api_v1.include_router(billing_router)
+api_v1.include_router(billing_details_router)
 api_v1.include_router(integrations_router)
 api_v1.include_router(instant_router)
 api_v1.include_router(inbound_router)

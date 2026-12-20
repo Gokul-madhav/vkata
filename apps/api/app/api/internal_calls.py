@@ -45,6 +45,8 @@ from app.database.tenant import set_tenant
 from app.modules.agents.models import Agent, AgentVersion
 from app.modules.agents.voice_test import TEST_TICKET_PREFIX
 from app.modules.appointments import service as calendar
+from app.modules.billing import service as billing
+from app.modules.calls.costs import UsageItem
 from app.modules.calls.models import Call
 from app.modules.contacts.models import Suppression
 from app.modules.contacts.service import record_opt_out
@@ -606,6 +608,37 @@ async def test_retrieve(  # noqa: PLR0917  (FastAPI dependencies)
     if agent is None:
         raise AppError("agent_not_found", "Agent not found", 404)
     return await _retrieve(session, embedder, settings, org_id=org_id, agent_id=agent_id, body=body)
+
+
+class TestUsageIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    test_id: uuid.UUID
+    usage: UsageIn
+    sources: SourcesIn
+
+
+@router.post("/test-usage", response_model=Ok)
+async def test_usage(
+    body: TestUsageIn,
+    session: SessionDep,
+    settings: SettingsDep,
+    creds: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+) -> Ok:
+    """A browser test ended: charge the credits its listening, AI and voice used, once."""
+    if creds is None:
+        raise _unauthorized()
+    org_id = verify_service_token(settings, creds.credentials)
+    await set_tenant(session, org_id=org_id)
+    items = [
+        UsageItem(metric, Decimal(str(quantity)), str(getattr(body.sources, UNITS[metric][1])))
+        for metric, quantity in body.usage.model_dump().items()
+        if UNITS[metric][1]
+    ]
+    await billing.charge_test(
+        session, settings, org_id, items, "test_voice", record_id=body.test_id
+    )
+    await session.commit()
+    return Ok()
 
 
 @router.post("/calendar/test-slots", response_model=SlotsOut)

@@ -1,0 +1,83 @@
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+
+import type { Billing, BillingDetails, Payment, Plan } from "../../api/billing";
+import { json, makeMe, mockApi, renderApp } from "../../test/app";
+
+const LAZY = { timeout: 4000 };
+const plan = (code: string, name: string, agents: number, price: string): Plan => ({
+  code, name, minutes_per_month: 100, max_concurrent_calls: 2, max_agents: agents, max_seats: 5, price_inr_month: price,
+});
+const now = Date.now();
+const iso = (days: number) => new Date(now + days * 86_400_000).toISOString();
+const BILLING: Billing = {
+  plan: plan("growth", "Growth", 10, "4999"), status: "active", provider: "manual", self_serve: true, period_start: iso(-10), period_end: iso(20),
+  minutes: { used: 90, limit: 150 }, concurrent_calls: { used: 0, limit: 2 }, agents: { used: 4, limit: 10 }, seats: { used: 2, limit: 5 },
+  blocked: null, blocked_message: null, usage: [], daily_minutes: [], aggregated_at: null,
+};
+const DETAILS: BillingDetails = {
+  plan_credits: 100, bought_credits: 50, used_credits: 90, previous_used: 40,
+  by_type: [{ key: "campaign", name: null, credits: 88, calls: 30 }],
+  by_agent: [{ key: "a1", name: "Asha", credits: 88, calls: 30 }],
+  by_campaign: [], other: [{ key: "instant_page", name: null, credits: 2, calls: 0 }],
+};
+const PAYMENT: Payment = {
+  id: "p1", kind: "credits", status: "paid", credits: 50, amount_paise: 24900, currency: "INR", free: false, at: iso(-2), payment_id: "pay_X",
+  bought_by: "Priya", starts_at: null, ends_at: null,
+};
+
+function open(path = "/billing", role: "owner" | "manager" = "owner") {
+  const switched: unknown[] = [];
+  mockApi(
+    {
+      "GET /api/v1/billing": () => json(BILLING),
+      "GET /api/v1/billing/details": () => json(DETAILS),
+      "GET /api/v1/billing/plans": () => json([plan("trial", "Trial", 2, "0"), BILLING.plan]),
+      "GET /api/v1/billing/credits/packs": () => json({ enabled: false, key_id: "", packs: [] }),
+      "GET /api/v1/billing/addons": () => json([]),
+      "GET /api/v1/billing/payments": () => json({ items: [PAYMENT], total: 1, page: 1, page_size: 25 }),
+      "POST /api/v1/billing/plan": ({ body }) => {
+        switched.push(body);
+        return json(plan("trial", "Trial", 2, "0"));
+      },
+    },
+    { me: makeMe(role) },
+  );
+  renderApp(path);
+  return switched;
+}
+
+describe("billing page", () => {
+  it("shows credits left, when they run out and where they went", async () => {
+    open();
+    const meter = await screen.findByRole("meter", { name: "Credits left this month" }, LAZY);
+    expect(meter).toHaveAttribute("aria-valuenow", "60");
+    expect(screen.getByText("100 from your plan + 50 bought or added")).toBeInTheDocument();
+    expect(screen.getByText("9.00 credits a day")).toBeInTheDocument(); // 90 in 10 days: 60 last under 7 more
+    expect(screen.getByText(/run out around/)).toBeInTheDocument();
+    const where = screen.getByRole("table", { name: "Where your credits went" });
+    expect(within(where).getByRole("row", { name: /Campaign calls.*30.*88.*98%/ })).toBeInTheDocument();
+    expect(within(where).getByText("Building lead pages")).toBeInTheDocument();
+  });
+
+  it("asks before switching plan, and says what will be over the limit", async () => {
+    const switched = open("/billing?tab=plans");
+    fireEvent.click(await screen.findByRole("button", { name: "Switch to Trial" }, LAZY));
+    expect(screen.getByText(/You have 4 agents and this plan allows 2/)).toBeInTheDocument();
+    expect(switched).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm", hidden: true }));
+    await waitFor(() => expect(switched).toEqual([{ code: "trial" }]));
+  });
+
+  it("lists payments for admins only", async () => {
+    open("/billing?tab=payments");
+    expect(await screen.findByText("pay_X", {}, LAZY)).toBeInTheDocument();
+    expect(screen.getByText("₹249")).toBeInTheDocument();
+  });
+
+  it("hides payments from a manager", async () => {
+    open("/billing?tab=payments", "manager");
+    expect(await screen.findByRole("tab", { name: "Overview", selected: true }, LAZY)).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Payments" })).not.toBeInTheDocument();
+  });
+});

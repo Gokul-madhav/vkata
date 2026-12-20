@@ -101,3 +101,38 @@ export interface Addon {
 }
 export const listAddons = () => apiRequest<Addon[]>("GET", "/api/v1/billing/addons");
 export const orderAddon = (code: string) => apiRequest<CreditOrder>("POST", "/api/v1/billing/addons/order", { body: { code } });
+
+/** Where this period's credits went (billing/details.py). The parts add up to used_credits. */
+export interface Share {
+  key: string;
+  name: string | null;
+  credits: number;
+  calls: number;
+}
+export interface BillingDetails {
+  plan_credits: number;
+  bought_credits: number;
+  used_credits: number;
+  previous_used: number;
+  by_type: Share[];
+  by_agent: Share[];
+  by_campaign: Share[];
+  other: Share[];
+}
+export interface Payment {
+  id: string;
+  kind: string;
+  status: "created" | "paid" | "failed";
+  credits: number;
+  amount_paise: number;
+  currency: string;
+  free: boolean;
+  at: string;
+  payment_id: string | null;
+  bought_by: string | null;
+  starts_at: string | null;
+  ends_at: string | null;
+}
+export const getBillingDetails = () => apiRequest<BillingDetails>("GET", "/api/v1/billing/details");
+export const listPayments = (page: number) =>
+  apiRequest<{ items: Payment[]; total: number; page: number; page_size: number }>("GET", `/api/v1/billing/payments?page=${page}`);

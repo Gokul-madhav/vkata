@@ -75,8 +75,6 @@ def create_provider(
         inner = PlivoProvider(settings)
     else:
         inner = FakeProvider(on_dial=on_fake_dial)
-    real = settings.telephony_provider != "fake"
-    require = real and settings.environment not in ("staging", "production")
-    if not settings.dial_allowlist_set and not require:
+    if not settings.dial_guard_on:
         return inner
-    return AllowlistedProvider(inner, settings.dial_allowlist_set, require)
+    return AllowlistedProvider(inner, settings.dial_allowlist_set, settings.dial_guard_required)

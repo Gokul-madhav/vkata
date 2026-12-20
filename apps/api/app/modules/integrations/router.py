@@ -257,6 +257,7 @@ class GoogleConnect(BaseModel):
 
 
 class IntegrationOut(BaseModel):
+    id: uuid.UUID | None  # for the delivery log's filter; None = never connected
     kind: str
     title: str
     description: str
@@ -568,6 +569,7 @@ def _integration_out(
         hubspot.KIND: hubspot.EVENTS,
     }
     return IntegrationOut(
+        id=row.id if row else None,
         kind=kind,
         title=title,
         description=description,
