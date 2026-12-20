@@ -66,9 +66,9 @@ async def test_incoming_calls_need_the_monthly_addon(
     orders = iter(["order_ad1", "order_ad2"])
 
     async def fake_order(
-        settings: ApiSettings, pack: razorpay.Pack, receipt: str, notes: dict[str, str]
+        settings: ApiSettings, paise: int, receipt: str, notes: dict[str, str]
     ) -> str:
-        assert pack.paise == 99900 and receipt.startswith("ad_")
+        assert paise == 99900 and receipt.startswith("ad_")
         return next(orders)
 
     monkeypatch.setattr(razorpay, "create_order", fake_order)

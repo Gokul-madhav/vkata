@@ -15,12 +15,18 @@ def beat_schedule(  # noqa: PLR0917  (one interval per scheduled task)
     delivery_sweep_interval_s: float = 5.0,
     usage_aggregate_interval_s: float = 600.0,
     repair_interval_s: float = 300.0,
+    retention_interval_s: float = 3600.0,
 ) -> dict[str, dict[str, Any]]:
     return {
         "telephony-repair": {
             "task": "telephony.repair",
             "schedule": repair_interval_s,
             "options": {"expires": repair_interval_s},
+        },
+        "telephony-retention": {
+            "task": "telephony.retention",
+            "schedule": retention_interval_s,
+            "options": {"expires": retention_interval_s},
         },
         "deliveries-sweep": {
             "task": "deliveries.sweep",

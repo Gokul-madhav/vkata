@@ -67,6 +67,8 @@ class FakeProvider:
     transfers: list[tuple[str, str, str]] = field(default_factory=list)  # (call id, url, to)
     statuses: dict[str, ProviderCallStatus] = field(default_factory=dict)
 
+    deleted_recordings: list[str] = field(default_factory=list)
+
     async def dial(self, request: DialRequest) -> DialResult:
         if outcome_for(request.to_e164) == "rejected":
             raise ProviderError("fake provider: number rejected", retryable=False)
@@ -86,6 +88,9 @@ class FakeProvider:
     ) -> RecordingStarted:
         self.recordings.append((provider_call_id, callback_url))
         return RecordingStarted(provider_recording_id=f"rec-{provider_call_id}")
+
+    async def delete_recording(self, provider_recording_id: str) -> None:
+        self.deleted_recordings.append(provider_recording_id)
 
     async def transfer(self, provider_call_id: str, *, xml_url: str, to_e164: str) -> None:
         self.transfers.append((provider_call_id, xml_url, to_e164))

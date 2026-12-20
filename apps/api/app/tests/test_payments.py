@@ -55,9 +55,9 @@ async def test_buy_credits_verify_and_webhook(
     orders = iter(["order_A1", "order_B2"])
 
     async def fake_order(
-        settings: ApiSettings, pack: razorpay.Pack, receipt: str, notes: dict[str, str]
+        settings: ApiSettings, paise: int, receipt: str, notes: dict[str, str]
     ) -> str:
-        assert pack.paise == pack.rupees * 100 and receipt.startswith("cr_")
+        assert paise in (49900, 229900) and receipt.startswith("cr_")
         return next(orders)
 
     monkeypatch.setattr(razorpay, "create_order", fake_order)

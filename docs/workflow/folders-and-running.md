@@ -68,4 +68,4 @@ make web-next-dev    # new website with hot reload on :5175
 2. A database change = a new Alembic migration in `apps/api/migrations/versions/`.
 3. `make check` must pass before committing.
 4. Important decisions get an ADR in `docs/decisions/`; phase results go in `docs/progress.md`; **this file gets updated too**.
-5. **CI** (`.github/workflows/ci.yml`) runs on every pull request: Python lint/typecheck/tests with real Postgres + Redis, web lint/typecheck/tests/build, dependency audits, and Docker image builds.
+5. **CI** (`.github/workflows/ci.yml`) runs on every pull request and every push to `master`: Python lint/typecheck/tests with real Postgres + Redis, lint/typecheck/tests/build for both websites (`web` and `web-next`), dependency audits, and Docker image builds.

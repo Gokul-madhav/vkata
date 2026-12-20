@@ -47,7 +47,8 @@ class VoiceSettings(BaseServiceSettings):
     # interrupt it. Background voices (a video, people nearby) no longer cut the agent off
     # on a sound alone. 1 = the old behaviour (any voice interrupts).
     barge_in_min_words: int = Field(default=3, ge=1, le=10)
-    turn_speech_timeout_s: float = Field(default=0.4, ge=0.1, le=2.0)
+    # 0.3 s since 2026-12-20: 0.1 s faster. Raise it if the agent cuts people off.
+    turn_speech_timeout_s: float = Field(default=0.3, ge=0.1, le=2.0)
 
     # ---- conversation control ----
     tool_timeout_s: float = Field(default=4.0, ge=0.5, le=20)
@@ -84,9 +85,10 @@ class VoiceSettings(BaseServiceSettings):
     # How long Sarvam may go quiet in the middle of a reply before the reply counts as done.
     tts_stop_timeout_s: float = Field(default=8.0, ge=2.0, le=20.0)
     tts_streaming_enabled: bool = True
-    # How LLM text is cut before the voice: "sentence" (default, most natural), "phrase"
-    # (also at , ; : once long enough, or after the wait below) or "token" (every token).
-    tts_aggregation_mode: Literal["sentence", "phrase", "token"] = "sentence"
+    # How LLM text is cut before the voice: "first_phrase" (default: the start of each reply
+    # goes at the first , ; : once long enough, or after the wait below; the rest in sentences),
+    # "sentence", "phrase" (every piece) or "token" (every token).
+    tts_aggregation_mode: Literal["sentence", "phrase", "first_phrase", "token"] = "first_phrase"
     # Characters Sarvam buffers before it starts speaking (its min_buffer_size, 30-200) and
     # the shortest phrase the "phrase" mode sends.
     tts_min_chunk_size: int = Field(default=30, ge=30, le=200)
@@ -95,7 +97,7 @@ class VoiceSettings(BaseServiceSettings):
     tts_max_chunk_size: int = Field(default=150, ge=50, le=500)
     # "phrase" mode: text waiting this long (and at least the minimum size) is sent at the
     # next word boundary. 0 = no time limit.
-    tts_max_aggregation_wait_ms: int = Field(default=1000, ge=0, le=10000)
+    tts_max_aggregation_wait_ms: int = Field(default=400, ge=0, le=10000)
     # Most seconds of agent audio one reply may hold before extra audio is dropped (memory
     # bound per call; a normal reply is well under 30 s).
     tts_audio_buffer_limit: float = Field(default=60.0, ge=5.0, le=600.0)

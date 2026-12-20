@@ -81,11 +81,11 @@ def verify_webhook(settings: ApiSettings, body: bytes, signature: str) -> bool:
 
 
 async def create_order(
-    settings: ApiSettings, pack: Pack, receipt: str, notes: dict[str, str]
+    settings: ApiSettings, paise: int, receipt: str, notes: dict[str, str]
 ) -> str:
-    """The Razorpay order id for this pack."""
+    """The Razorpay order id for this amount."""
     auth = (settings.razorpay_key_id, settings.razorpay_key_secret.get_secret_value())
-    body = {"amount": pack.paise, "currency": "INR", "receipt": receipt[:40], "notes": notes}
+    body = {"amount": paise, "currency": "INR", "receipt": receipt[:40], "notes": notes}
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
             r = await client.post(f"{API}/orders", json=body, auth=auth)

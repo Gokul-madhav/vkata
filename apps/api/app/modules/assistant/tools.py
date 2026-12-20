@@ -77,7 +77,8 @@ The app (left menu and pages):
 - Settings: Numbers & compliance (/settings/compliance: add and verify calling numbers, DND,
   calling hours), Team (/settings/team), Organisation (/settings/org), Integrations
   (/integrations), Billing (/billing).
-- Credits: 1 credit = 1 minute of calls. Text and web-call tests use a small part of a
+- Credits: 1 credit = 1 minute of calls. Text and web-call tests, the agent builder and
+  this assistant use a small part of a
   credit. Building a lead page costs 2 credits; AI edits,
   photos, looks and form changes are free.
 - Instant leads (agent page, "instant" tab): build a lead web page (4 steps: business, photos,

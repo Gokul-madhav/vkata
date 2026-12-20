@@ -367,7 +367,7 @@ function Hero({ cta }: { cta: string }) {
             </a>
           </div>
           <ul className="mt-8 flex flex-wrap gap-x-6 gap-y-2 text-sm text-[var(--lp-muted)]" data-reveal style={delay(320)}>
-            {["No code needed", "100 free minutes a month", "Consent checks built in"].map((s) => (
+            {["No code needed", "1 agent and 10 credits free", "Consent checks built in"].map((s) => (
               <li key={s} className="flex items-center gap-1.5">
                 <Check className="size-4 text-[var(--lp-warm)]" aria-hidden /> {s}
               </li>
@@ -589,7 +589,7 @@ function Pricing({ cta }: { cta: string }) {
           Simple credits. <span className="lp-grad">1 credit = 1 minute.</span>
         </h2>
         <p className="mx-auto mt-4 max-w-xl text-[var(--lp-muted)]" data-reveal style={delay(160)}>
-          Start free with 100 minutes a month. Move the sliders to see which plan covers your calls.
+          Start free with 1 agent and 10 credits a month (1 credit is 1 minute of calls). Move the sliders to see which plan covers your calls.
         </p>
         <PlanFinder cta={cta} />
         <h3 className="mt-20 text-2xl font-bold" data-reveal>

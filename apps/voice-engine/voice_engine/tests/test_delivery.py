@@ -102,6 +102,14 @@ async def test_phrase_mode_cuts_at_a_comma_only_once_long_enough() -> None:
     assert out == ["Yes, sure.", "Our Kokapet project has two bedroom flats,", "and parking."]
 
 
+async def test_first_phrase_mode_is_quick_once_per_reply() -> None:
+    agg = DeliveryTextAggregator(mode="first_phrase", min_chars=30, max_chars=150)
+    reply = "Our Kokapet project has two bedroom flats, and parking, and also a very big garden."
+    cut = ["Our Kokapet project has two bedroom flats,", "and parking, and also a very big garden."]
+    assert await pieces(agg, [reply]) == cut
+    assert await pieces(agg, [reply]) == cut  # the next reply starts quickly again
+
+
 async def test_sentence_mode_ignores_commas() -> None:
     agg = DeliveryTextAggregator(mode="sentence", min_chars=30, max_chars=150)
     out = await pieces(agg, ["Our Kokapet project has two bedroom flats, and parking."])
@@ -301,7 +309,7 @@ def test_percentiles() -> None:
 def test_defaults_keep_existing_agents_working() -> None:
     s = settings()
     assert s.tts_streaming_enabled and s.tts_barge_in_enabled
-    assert s.tts_aggregation_mode == "sentence"
+    assert s.tts_aggregation_mode == "first_phrase"
     assert (s.tts_min_chunk_size, s.tts_max_chunk_size) == (30, 150)
 
 

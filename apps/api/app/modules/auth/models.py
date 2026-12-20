@@ -33,6 +33,8 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # phone number Firebase proved (phone sign-in).
     firebase_uid: Mapped[str | None] = mapped_column(String(128), unique=True)
     phone_e164: Mapped[str | None] = mapped_column(String(20))
+    # Free credits are given once per user, with their first business.
+    free_trial_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class RefreshToken(UUIDPrimaryKeyMixin, Base):

@@ -31,6 +31,9 @@ export interface Billing {
   self_serve: boolean;
   period_start: string;
   period_end: string;
+  /** A plan bought with Razorpay ends then (null = no end). */
+  paid_until: string | null;
+  payments_enabled: boolean;
   minutes: Meter;
   concurrent_calls: Meter;
   agents: Meter;
@@ -54,6 +57,8 @@ export interface Invoice {
 export const getBilling = () => apiRequest<Billing>("GET", "/api/v1/billing");
 export const listPlans = () => apiRequest<Plan[]>("GET", "/api/v1/billing/plans");
 export const changePlan = (code: string) => apiRequest<Plan>("POST", "/api/v1/billing/plan", { body: { code } });
+/** One month of a plan; then verifyCreditPayment, as for credits. */
+export const orderPlan = (code: string) => apiRequest<CreditOrder>("POST", "/api/v1/billing/plan/order", { body: { code } });
 export const refreshUsage = () => apiRequest<Billing>("POST", "/api/v1/billing/usage/refresh");
 export const listInvoices = () => apiRequest<Invoice[]>("GET", "/api/v1/billing/invoices");
 
@@ -122,6 +127,7 @@ export interface BillingDetails {
 export interface Payment {
   id: string;
   kind: string;
+  pack: string;
   status: "created" | "paid" | "failed";
   credits: number;
   amount_paise: number;

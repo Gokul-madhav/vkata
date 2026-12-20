@@ -4,14 +4,16 @@ import { Check } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { changePlan, listPayments, listPlans, type Billing, type BillingDetails, type Payment, type Plan } from "../../api/billing";
+import { changePlan, listPayments, listPlans, orderPlan, verifyCreditPayment, type Billing, type BillingDetails, type Payment, type Plan } from "../../api/billing";
 import { errorLines } from "../../api/client";
+import { useAuth } from "../../auth/AuthProvider";
 import { Button, Card, ConfirmDialog, DataTable, Notice, StatusPill, cn, useToast, type Column } from "../../components/kit";
 import { dateOnly, dateTime, num } from "../../lib/format";
+import { loadCheckout, openCheckout } from "../../lib/razorpay";
 import { AddonCard } from "./AddonCard";
 import { BuyCredits } from "./BuyCredits";
 
-function Plans({ b, d, isOwner }: { b: Billing; d: BillingDetails; isOwner: boolean }) {
+function Plans({ b, d, isOwner, isAdmin }: { b: Billing; d: BillingDetails; isOwner: boolean; isAdmin: boolean }) {
   const { t } = useTranslation();
   const toast = useToast();
   const qc = useQueryClient();
@@ -21,13 +23,43 @@ function Plans({ b, d, isOwner }: { b: Billing; d: BillingDetails; isOwner: bool
     mutationFn: changePlan,
     onSuccess: (p) => {
       toast(t("billing.switched", { name: p.name }));
-      for (const key of ["billing", "billing-details"]) void qc.invalidateQueries({ queryKey: [key] });
+      refresh();
     },
   });
+  const { me } = useAuth();
+  const [msg, setMsg] = useState<{ tone: "ok" | "bad"; text: string } | null>(null);
+  const refresh = () => {
+    for (const key of ["billing", "billing-details", "payments"]) void qc.invalidateQueries({ queryKey: [key] });
+  };
+  const bad = (text: string) => setMsg({ tone: "bad", text });
+  const verify = useMutation({
+    mutationFn: verifyCreditPayment,
+    onSuccess: (r) => {
+      setMsg({ tone: "ok", text: t("billing.planPaid", { date: dateOnly(r.ends_at) }) });
+      refresh();
+    },
+    onError: (e) => bad(errorLines(e).join(" ")),
+  });
+  const buy = useMutation({
+    mutationFn: async (code: string) => {
+      await loadCheckout();
+      return orderPlan(code);
+    },
+    onSuccess: (order) =>
+      openCheckout(
+        order,
+        { name: me?.user.full_name ?? "", email: me?.user.email ?? "" },
+        { paid: (r) => verify.mutate(r), dismissed: () => bad(t("buy.cancelled")), failed: (m) => bad(m ?? t("buy.failed")) },
+      ),
+    onError: (e) => bad(errorLines(e).join(" ")),
+  });
+  // Free switching is only for servers that allow it (local trials); otherwise a plan is paid.
   const canSwitch = isOwner && b.self_serve;
+  const canBuy = !b.self_serve && isAdmin && b.payments_enabled;
+  const busy = change.isPending || buy.isPending || verify.isPending;
   const warnings = next
     ? [
-        d.used_credits >= next.minutes_per_month + d.bought_credits ? t("billing.overCredits") : "",
+        b.self_serve && d.used_credits >= next.minutes_per_month + d.bought_credits ? t("billing.overCredits") : "",
         b.agents.used > next.max_agents ? t("billing.overAgents", { used: b.agents.used, limit: next.max_agents }) : "",
         b.seats.used > next.max_seats ? t("billing.overSeats", { used: b.seats.used, limit: next.max_seats }) : "",
       ].filter(Boolean)
@@ -59,9 +91,15 @@ function Plans({ b, d, isOwner }: { b: Billing; d: BillingDetails; isOwner: bool
                   </li>
                 ))}
               </ul>
+              {current && b.paid_until && <p className="mt-4 text-xs text-muted">{t("billing.paidUntil", { date: dateOnly(b.paid_until) })}</p>}
               {!current && canSwitch && (
-                <Button className="mt-5" variant="secondary" onClick={() => setNext(p)} disabled={change.isPending}>
+                <Button className="mt-5" variant="secondary" onClick={() => setNext(p)} disabled={busy}>
                   {t("billing.switchTo", { name: p.name })}
+                </Button>
+              )}
+              {!free && canBuy && (!current || b.paid_until) && (
+                <Button className="mt-5" variant={current ? "secondary" : "primary"} onClick={() => setNext(p)} disabled={busy}>
+                  {current ? t("billing.addMonth") : t("billing.buyPlan", { name: p.name })}
                 </Button>
               )}
             </div>
@@ -69,18 +107,30 @@ function Plans({ b, d, isOwner }: { b: Billing; d: BillingDetails; isOwner: bool
         })}
       </div>
       <Notice tone="bad" className="mt-3" lines={[plans, change].flatMap((q) => (q.isError ? errorLines(q.error) : []))} />
-      <p className="mt-4 text-xs text-muted">{!b.self_serve ? t("billing.planContact") : isOwner ? t("billing.planNote") : t("billing.ownerOnly")}</p>
+      {verify.isPending && <p className="mt-3 text-sm text-muted">{t("buy.verifying")}</p>}
+      {msg && <Notice tone={msg.tone} className="mt-3" lines={[msg.text]} />}
+      <p className="mt-4 text-xs text-muted">
+        {b.self_serve ? (isOwner ? t("billing.planNote") : t("billing.ownerOnly")) : !b.payments_enabled ? t("buy.off") : isAdmin ? t("billing.planPrepaid") : t("buy.adminsOnly")}
+      </p>
       <ConfirmDialog
         open={next !== null}
         onClose={() => setNext(null)}
         onConfirm={() => {
-          if (next) change.mutate(next.code);
+          setMsg(null);
+          if (next) (b.self_serve ? change : buy).mutate(next.code);
           setNext(null);
         }}
-        title={t("billing.switchTitle", { name: next?.name ?? "" })}
+        title={t(b.self_serve ? "billing.switchTitle" : "billing.buyTitle", { name: next?.name ?? "" })}
       >
         <div className="flex flex-col gap-3 text-sm">
-          <p>{t("billing.switchBody")}</p>
+          <p>
+            {b.self_serve || !next
+              ? t("billing.switchBody")
+              : t(next.code === b.plan.code ? "billing.addMonthBody" : "billing.buyBody", { price: num(next.price_inr_month) })}
+          </p>
+          {!b.self_serve && b.paid_until && next && next.code !== b.plan.code && (
+            <Notice tone="warn" lines={[t("billing.losesPlan", { name: b.plan.name, date: dateOnly(b.paid_until) })]} />
+          )}
           <Notice tone="warn" lines={warnings} />
         </div>
       </ConfirmDialog>
@@ -93,7 +143,7 @@ export function PlansTab({ b, d, isOwner, isAdmin }: { b: Billing; d: BillingDet
     <div className="flex flex-col gap-5">
       <BuyCredits canBuy={isAdmin} />
       <AddonCard code="inbound" canBuy={isAdmin} />
-      <Plans b={b} d={d} isOwner={isOwner} />
+      <Plans b={b} d={d} isOwner={isOwner} isAdmin={isAdmin} />
     </div>
   );
 }
@@ -104,7 +154,7 @@ export function PaymentsTab() {
   const { t } = useTranslation();
   const [page, setPage] = useState(1);
   const q = useQuery({ queryKey: ["payments", page], queryFn: () => listPayments(page), placeholderData: keepPreviousData });
-  const item = (p: Payment) => (p.kind === "credits" ? t("billing.pay.credits", { n: num(p.credits) }) : t(`billing.pay.${p.kind}`, { defaultValue: p.kind }));
+  const item = (p: Payment) => (p.kind === "plan" ? t("billing.pay.plan", { name: p.pack.charAt(0).toUpperCase() + p.pack.slice(1) }) : p.pack === "carried_over" ? t("billing.pay.carried", { n: num(p.credits) }) : p.kind === "credits" ? t("billing.pay.credits", { n: num(p.credits) }) : t(`billing.pay.${p.kind}`, { defaultValue: p.kind }));
   const amount = (p: Payment) => (p.free ? t("billing.pay.free") : `₹${num(p.amount_paise / 100, 2)}`);
   const by = (p: Payment) => (p.free ? t("billing.pay.given") : (p.bought_by ?? "—"));
   const status = (p: Payment) => t(`billing.pay.st.${p.status}`);

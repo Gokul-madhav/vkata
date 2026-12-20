@@ -8,8 +8,8 @@ import { json, mockApi, renderApp } from "../../test/app";
 const LAZY = { timeout: 4000 };
 
 const BILLING = {
-  plan: { code: "trial", name: "Trial", minutes_per_month: 100, max_concurrent_calls: 2, max_agents: 2, max_seats: 3, price_inr_month: "0" },
-  status: "trialing", provider: "manual", self_serve: true, period_start: "2026-12-01", period_end: "2026-12-31",
+  plan: { code: "trial", name: "Free", minutes_per_month: 10, max_concurrent_calls: 2, max_agents: 1, max_seats: 3, price_inr_month: "0" },
+  status: "trialing", provider: "manual", self_serve: false, payments_enabled: false, paid_until: null, period_start: "2026-12-01", period_end: "2026-12-31",
   minutes: { used: 0, limit: 100 }, concurrent_calls: { used: 0, limit: 2 }, agents: { used: 0, limit: 2 }, seats: { used: 1, limit: 3 },
   blocked: null, blocked_message: null, usage: [], daily_minutes: [], aggregated_at: null,
 };

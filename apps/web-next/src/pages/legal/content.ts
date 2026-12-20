@@ -165,9 +165,10 @@ export const TERMS: Doc = {
       title: "Credits",
       body: [
         [
-          "1 credit is 1 minute of calls. Some other things also use credits, such as 2 credits to build a lead page. Testing an agent by text or web call uses a small part of a credit, based on the AI and voice it uses. A test on a real phone is charged like any call.",
-          "Your plan's credits renew on the 1st of each month. Unused plan credits do not carry over.",
-          "Credits you buy are added to the calendar month you buy them in. Any left at the end of that month expire.",
+          "1 credit is 1 minute of calls. Some other things also use credits, such as 2 credits to build a lead page. Testing an agent by text or web call, the agent builder and the in-app assistant use a small part of a credit, based on the AI and voice they use. A test on a real phone is charged like any call.",
+          "Your plan's credits renew once a month. The Billing page shows the date. Unused plan credits do not carry over.",
+          "The Free plan has 1 agent and 10 credits a month. Its credits come only with the first business you create.",
+          "Credits you buy are added to your current billing month. Any left at the end of that month expire.",
           "Credits can be used only inside Vakta. They are not money, earn no interest, and cannot be moved to another account or exchanged for cash. Refunds follow the [[/refunds|refund policy]].",
         ],
       ],
@@ -277,7 +278,9 @@ export const PRIVACY: Doc = {
       title: "How long we keep it",
       body: [
         [
-          "Account, contact and call data: while the account is open, or until the business erases it.",
+          "Call recordings: 15 days after the call. Then they are deleted automatically.",
+          "The words of a call (transcript): 180 days after the call. The short summary stays with the call.",
+          "Account, contact and other call data: while the account is open, or until the business erases it.",
           "When a business erases a contact, we remove the person's details, transcripts and recordings. We keep the phone number on a do-not-call list so that the person is not called again.",
           "When an account is closed at the owner's request, we delete its personal data within 30 days.",
           "Payment, tax and legal records: as long as the law requires.",
@@ -325,9 +328,9 @@ export const REFUNDS: Doc = {
       title: "Cancelling",
       body: [
         [
-          "Credit packs and the Incoming calls add-on are one-time payments. Nothing renews by itself, so there is nothing to cancel.",
+          "Credit packs, monthly plans and the Incoming calls add-on are one-time payments. Nothing renews by itself, so there is nothing to cancel.",
           "The add-on stops at the end of the days you paid for, unless you buy it again.",
-          "You can cancel a paid monthly plan at any time by emailing {email}. It keeps working until the end of the period you paid for.",
+          "A paid plan works until the end of the month you paid for. Then your account goes back to the Free plan, unless you pay for another month.",
         ],
       ],
     },
@@ -392,7 +395,7 @@ export const DELIVERY: Doc = {
       body: [
         [
           "Credits and add-ons: in your account as soon as the payment is confirmed, normally within a few minutes.",
-          "Monthly plans: switched on within 1 working day of payment.",
+          "Monthly plans: start as soon as the payment is confirmed, normally within a few minutes.",
         ],
         "You can build and test agents as soon as you sign up. Calling your own customers also needs your business and phone number to be approved. This depends on your documents and on telecom registration, so it can take longer.",
       ],
@@ -419,9 +422,9 @@ export const PRICING: Doc = {
         [
           "The amount shown at checkout is the full amount you pay.",
           "Pay by UPI, card or net banking through Razorpay.",
-          "Credit packs and add-ons are one-time payments. Nothing is charged automatically.",
-          "Plan credits renew on the 1st of each month and do not carry over.",
-          "Bought credits are added to the current calendar month and expire when it ends.",
+          "Credit packs, monthly plans and add-ons are one-time payments. Nothing is charged automatically.",
+          "Plan credits renew once a month and do not carry over.",
+          "Bought credits are added to your current billing month and expire when it ends.",
           "Building a lead page uses 2 credits.",
         ],
         "You can ask for a refund within 7 days if you have not used what you bought. See the [[/refunds|refund policy]].",

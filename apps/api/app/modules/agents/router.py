@@ -254,7 +254,7 @@ async def voice_test_session(
     system, config = personalize(system, config, TEST_NAME)
     system += today_note(await load_org(session, ctx.organization_id))
     config = await with_platform_providers(session, config)
-    await billing.require_can_dial(session, ctx.organization_id)  # the test uses credits
+    await billing.require_credits(session, ctx.organization_id)  # the test uses credits
     ticket = new_test_ticket()
     payload = {
         "organization_id": str(ctx.organization_id),

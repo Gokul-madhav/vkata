@@ -88,6 +88,7 @@ INSTANT_LEAD_CALLED = "instant.lead_called"
 INBOUND_NUMBERS_SET = "inbound.numbers_set"
 # Platform admin (the vkata operator, PLATFORM_ADMIN_EMAILS).
 PLATFORM_COMPLIANCE_REVIEWED = "platform.compliance_reviewed"
+PLATFORM_AGENT_LIMIT_SET = "platform.agent_limit_set"
 PLATFORM_PLAN_SET = "platform.plan_set"
 PLATFORM_CREDITS_GRANTED = "platform.credits_granted"
 PLATFORM_PLAN_SAVED = "platform.plan_saved"

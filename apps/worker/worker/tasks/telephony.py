@@ -4,6 +4,7 @@ loop, a database connection as `app_user` (tenant from the task arguments) and a
 - telephony.process_webhook: apply one stored provider callback, then enqueue follow-ups.
 - telephony.start_recording: start Plivo recording on an answered call.
 - telephony.fetch_recording: copy a finished recording into S3 (retries with backoff).
+- telephony.retention (beat, hourly): delete recordings and transcripts past their days.
 - telephony.purge_recordings: delete stored files after a DPDP erasure.
 - telephony.reconcile: beat, every 60 s: settle calls with no provider news.
 - telephony.repair: beat, every 5 min: redo work whose task message was lost (unprocessed
@@ -47,6 +48,7 @@ from app.modules.telephony.repair import (
     stale_recordings_and_orphans,
     unprocessed_webhooks,
 )
+from app.modules.telephony.retention import delete_old
 from worker.celery_app import celery_app
 from worker.tasks.campaigns import close_provider, provider_for
 
@@ -211,6 +213,29 @@ def reconcile() -> dict[str, int]:
     result = asyncio.run(run_reconcile(ApiSettings()))
     if any(result.values()):
         log.info("reconcile pass", extra=result)
+    return result
+
+
+# ---------- retention ----------
+
+
+async def run_retention(settings: ApiSettings, now: datetime | None = None) -> dict[str, int]:
+    provider = make_provider(settings)
+    try:
+        async with database(settings) as sm:
+            stats = await delete_old(
+                sm, ObjectStorage.from_settings(settings), provider, now or datetime.now(UTC)
+            )
+    finally:
+        await close_provider(provider)
+    return dict(stats.__dict__)
+
+
+@celery_app.task(name="telephony.retention", acks_late=True, soft_time_limit=900, time_limit=960)
+def retention() -> dict[str, int]:
+    result = asyncio.run(run_retention(ApiSettings()))
+    if any(result.values()):
+        log.info("old recordings and transcripts deleted", extra=result)
     return result
 
 

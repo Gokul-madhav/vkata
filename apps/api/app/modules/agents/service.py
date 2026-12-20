@@ -374,7 +374,7 @@ async def test_chat(
             TEMPLATE_VERSION,
             None,
         )
-    await billing.require_can_dial(session, ctx.organization_id)  # a reply uses credits
+    await billing.require_credits(session, ctx.organization_id)  # a reply uses credits
     # {{name}} -> a sample name, as a real caller would hear it (agents/personalize.py).
     system, personal = personalize(system, {"greeting": config.greeting}, TEST_NAME)
     config = config.model_copy(update={"greeting": personal["greeting"]})
@@ -412,7 +412,7 @@ async def test_chat(
         raise AppError("llm_error", str(e), 503 if e.retryable else 502) from e
     latency_ms = round((time.perf_counter() - started) * 1000)
     source = f"{llm.provider if llm.provider in TEST_CHAT_PROVIDERS else DEFAULT_LLM[0]}:{model}"
-    credits = await billing.charge_test(
+    credits = await billing.charge_usage(
         session,
         settings,
         ctx.organization_id,

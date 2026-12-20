@@ -28,7 +28,8 @@ extended by `DeliveryTextAggregator`:
 
 | Mode (`TTS_AGGREGATION_MODE`) | Cuts the text… |
 |---|---|
-| `sentence` (default) | at sentence ends (`. ! ? ।` …), plus a size cap at a word boundary |
+| `sentence` | at sentence ends (`. ! ? ।` …), plus a size cap at a word boundary |
+| `first_phrase` (default) | like `phrase` for the first piece of each reply, so the caller hears the agent sooner; then whole sentences |
 | `phrase` | also after `, ; :` or a dash once `TTS_MIN_CHUNK_SIZE` characters are buffered, and when text has waited `TTS_MAX_AGGREGATION_WAIT_MS` (at the next word boundary) |
 | `token` | not at all: every LLM token goes straight to Sarvam (Pipecat's token mode) |
 
@@ -114,10 +115,10 @@ repeat with `TTS_MIN_CHUNK_SIZE=50` (the old Sarvam buffer) to compare.
 | Key | Default | What it does |
 |---|---|---|
 | `TTS_STREAMING_ENABLED` | `true` | Sarvam WebSocket streaming. `false` = Sarvam HTTP API |
-| `TTS_AGGREGATION_MODE` | `sentence` | `sentence`, `phrase` or `token` (section 2) |
+| `TTS_AGGREGATION_MODE` | `first_phrase` | `first_phrase`, `sentence`, `phrase` or `token` (section 2) |
 | `TTS_MIN_CHUNK_SIZE` | `30` | Sarvam `min_buffer_size` (30-200) and the shortest phrase |
 | `TTS_MAX_CHUNK_SIZE` | `150` | Sarvam `max_chunk_length` (50-500) and the longest piece |
-| `TTS_MAX_AGGREGATION_WAIT_MS` | `1000` | `phrase` mode: send waiting text after this long (0 = off) |
+| `TTS_MAX_AGGREGATION_WAIT_MS` | `400` | `phrase` and `first_phrase` mode: send waiting text after this long (0 = off) |
 | `TTS_STOP_TIMEOUT_S` | `8` | how long Sarvam may go quiet mid-reply before the reply counts as done (Pipecat default 3 s ended long replies early) |
 | `TTS_AUDIO_BUFFER_LIMIT` | `60` | Most seconds of audio one reply may hold |
 | `TTS_BARGE_IN_ENABLED` | `true` | The caller can interrupt the agent |
@@ -129,7 +130,7 @@ Existing agents need no change: the defaults keep sentence-based delivery and ba
 From the most to the least targeted, each in `.env` then restart the voice-engine:
 
 1. Old Sarvam buffer: `TTS_MIN_CHUNK_SIZE=50`.
-2. Old aggregation: `TTS_AGGREGATION_MODE=sentence` (the default; only `phrase` cuts at commas).
+2. Old aggregation: `TTS_AGGREGATION_MODE=sentence` (never cuts at commas).
 3. Sarvam HTTP instead of streaming: `TTS_STREAMING_ENABLED=false`.
 4. Full code rollback: revert the commit that added `voice_engine/delivery/` (no database or
    api change to undo).

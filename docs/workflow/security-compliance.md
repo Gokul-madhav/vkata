@@ -37,6 +37,10 @@ India (TRAI rules + DPDP data law) is strict about automated calls. Before **eve
 - **Valid consent** for that purpose (not revoked, not expired)
 - Inside the **calling window** in the contact's time zone, **and** inside the platform window (09:00–21:00) in **India time**. Only Indian (+91) numbers are called, so a contact saved with another time zone can never be called at night in India
 
+**How long we keep calls.** Recordings are deleted 15 days after the call (our file and Plivo's copy; `organizations.recording_retention_days`). The words of a call are removed after 180 days (`transcript_retention_days`). The short summary stays.
+
+**Secrets.** Set your own `JWT_SECRET` and `ENCRYPTION_KEYS`; production refuses the defaults. Changing `JWT_SECRET` signs everyone out. Never lose `ENCRYPTION_KEYS`: saved integration keys can't be read without it.
+
 **Test calls.** A manager can ring any number from the test console, but must tick that the person agreed to it. The tick is saved in the audit log.
 
 An opt-out said on a call is saved by the agent's tool; if that fails, it is saved anyway when the call ends with reason `opt_out`. Production refuses to start with `DIAL_ALLOWLIST` set (those numbers could be test-called by any organization).

@@ -33,6 +33,10 @@ class AssistantTurn:
     text: str
     tool_calls: list[ToolCall]
     stop_reason: str
+    model: str = ""
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cached_tokens: int = 0
 
 
 class AssistantModel(Protocol):
@@ -88,7 +92,16 @@ class AnthropicAssistant:
             for b in msg.content
             if b.type == "tool_use"
         ]
-        return AssistantTurn(list(msg.content), text, calls, str(msg.stop_reason))
+        return AssistantTurn(
+            list(msg.content),
+            text,
+            calls,
+            str(msg.stop_reason),
+            model=msg.model,
+            input_tokens=msg.usage.input_tokens + (msg.usage.cache_creation_input_tokens or 0),
+            output_tokens=msg.usage.output_tokens,
+            cached_tokens=msg.usage.cache_read_input_tokens or 0,
+        )
 
 
 @dataclass

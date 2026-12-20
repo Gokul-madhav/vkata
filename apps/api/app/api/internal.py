@@ -33,6 +33,7 @@ from app.modules.agents.models import AgentVersion
 from app.modules.agents.personalize import for_incoming, personalize
 from app.modules.agents.platform import with_platform_providers
 from app.modules.appointments.service import load_org, today_note
+from app.modules.billing.service import talk_limit_s
 from app.modules.calls.models import Call
 from app.modules.calls.state import apply_transition
 from app.modules.contacts.models import Contact
@@ -279,6 +280,9 @@ async def open_voice_session(
     system, config = personalize(system, config, contact.name if contact else None)
     system += today_note(await load_org(session, call.organization_id))
     config = await with_platform_providers(session, config)
+    # Little credit left: a shorter call (the agent says goodbye in time).
+    max_s = talk_limit_s(call, int(config.get("max_call_duration_s") or 300))
+    config = {**config, "max_call_duration_s": max_s}
     agent = agent.model_copy(update={"system_prompt": system, "config": config})
     version = await session.get(AgentVersion, call.agent_version_id)
     out = VoiceSessionOut(

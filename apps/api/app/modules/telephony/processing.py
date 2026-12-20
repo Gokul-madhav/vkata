@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.settings import ApiSettings
 from app.modules.agents.models import AgentVersion
+from app.modules.billing.service import talk_limit_s
 from app.modules.calls.models import Call, CallWebhookEvent, Recording
 from app.modules.calls.state import TERMINAL
 from app.modules.campaigns.dispatcher import handle_provider_event
@@ -179,7 +180,7 @@ async def connect_xml(
     (internal.py open_voice_session)."""
     version = await s.get(AgentVersion, call.agent_version_id)
     config: dict[str, Any] = dict(version.config) if version else {}
-    max_s = int(config.get("max_call_duration_s") or 300)
+    max_s = talk_limit_s(call, int(config.get("max_call_duration_s") or 300))
     speak = disclosures(config) if settings.answer_speak_disclosures else ""
     body = xml.stream_response(
         ws_url=f"{settings.public_voice_ws_url.rstrip('/')}/ws/plivo",

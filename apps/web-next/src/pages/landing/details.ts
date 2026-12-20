@@ -142,7 +142,7 @@ export const INSIDE = [
 /** Starting prices, as seeded in the database (migrations 0010 and 0018). Vakta admin can
  * change the live ones: if it does, change them here too. */
 export const PLANS = [
-  { code: "trial", name: "Trial", rupees: 0, minutes: 100, calls: 2, agents: 2, seats: 3 },
+  { code: "trial", name: "Free", rupees: 0, minutes: 10, calls: 2, agents: 1, seats: 3 },
   { code: "starter", name: "Starter", rupees: 4999, minutes: 1000, calls: 5, agents: 5, seats: 5 },
   { code: "growth", name: "Growth", rupees: 19999, minutes: 5000, calls: 20, agents: 20, seats: 20 },
 ] as const;

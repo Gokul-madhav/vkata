@@ -19,8 +19,11 @@ from app.api.deps import RedisDep, SessionDep, SettingsDep, Viewer
 from app.common import rate_limit
 from app.common.rate_limit import Limit
 from app.core.errors import AppError
+from app.modules.agent_builder.llm import add_usage
 from app.modules.assistant import tools
 from app.modules.assistant.llm import AssistantError, AssistantModel
+from app.modules.billing import service as billing
+from app.modules.calls.costs import UsageItem
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/assistant", tags=["assistant"])
@@ -68,6 +71,7 @@ async def chat(
     await rate_limit.hit(
         redis, Limit.parse("assistant_user", settings.rate_assistant_user), str(ctx.user.id)
     )
+    await billing.require_credits(session, ctx.organization_id)
     turns = [t for t in body.messages if t.content.strip()]
     if not turns or turns[-1].role != "user":
         raise AppError("invalid_chat", "The last message must be the user's question.", 422)
@@ -80,8 +84,10 @@ async def chat(
         "Viewers can look but not change things; managers and above can build, publish and call."
     )
     llm = _model(request)
+    org_id = ctx.organization_id
     actions: list[dict[str, Any]] = []
     reply = ""
+    usage: list[UsageItem] = []
     for _ in range(MAX_ROUNDS):
         try:
             turn = await llm.turn(
@@ -89,6 +95,9 @@ async def chat(
             )
         except AssistantError as e:
             raise AppError("assistant_failed", str(e), 502) from e
+        usage = add_usage(
+            usage, turn.model, turn.input_tokens, turn.output_tokens, turn.cached_tokens
+        )
         if not turn.tool_calls:
             reply = turn.text
             break
@@ -118,6 +127,8 @@ async def chat(
     else:
         reply = turn.text or "That took too many steps. Could you ask in a simpler way?"
     await session.rollback()  # read-only: nothing to keep
+    await billing.charge_usage(session, settings, org_id, usage, "assistant")
+    await session.commit()
     if not reply:
         reply = "Done." if actions else "Sorry, I couldn't find an answer to that."
     # The same page twice is one button.

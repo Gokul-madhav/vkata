@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any, Protocol
 
 import anthropic
 
 from app.core.settings import ApiSettings
+from app.modules.calls.costs import UsageItem
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 FALLBACK_MODELS = frozenset({"claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2"})
@@ -39,6 +41,37 @@ class BuilderModel(Protocol):
     async def generate(
         self, *, system: str, user: str, schema: dict[str, Any], max_tokens: int
     ) -> BuilderReply: ...
+
+
+class MeteredBuilder:
+    """Counts what the calls through it used, so they can be charged."""
+
+    def __init__(self, inner: BuilderModel) -> None:
+        self._inner = inner
+        self.usage: list[UsageItem] = []
+
+    async def generate(
+        self, *, system: str, user: str, schema: dict[str, Any], max_tokens: int
+    ) -> BuilderReply:
+        r = await self._inner.generate(
+            system=system, user=user, schema=schema, max_tokens=max_tokens
+        )
+        self.usage = add_usage(self.usage, r.model, r.input_tokens, r.output_tokens)
+        return r
+
+
+def add_usage(
+    items: list[UsageItem], model: str, input_tokens: int, output_tokens: int, cached: int = 0
+) -> list[UsageItem]:
+    """`items` plus one model answer's tokens (one item per metric, as call_cost wants)."""
+    total = {i.metric: i.quantity for i in items}
+    for metric, n in (
+        ("llm_input_tokens", input_tokens),
+        ("llm_output_tokens", output_tokens),
+        ("llm_cache_read_tokens", cached),
+    ):
+        total[metric] = total.get(metric, Decimal(0)) + n
+    return [UsageItem(m, n, f"anthropic:{model}") for m, n in total.items()]
 
 
 def builder_model_name(settings: ApiSettings) -> str:

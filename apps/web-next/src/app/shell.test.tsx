@@ -4,10 +4,10 @@ import { describe, expect, it } from "vitest";
 import { json, makeMe, mockApi, renderApp } from "../test/app";
 
 const BILLING = {
-  plan: { code: "trial", name: "Trial", minutes_per_month: 100, max_concurrent_calls: 2, max_agents: 2, max_seats: 3, price_inr_month: "0" },
+  plan: { code: "trial", name: "Free", minutes_per_month: 10, max_concurrent_calls: 2, max_agents: 1, max_seats: 3, price_inr_month: "0" },
   status: "trialing",
   provider: "manual",
-  self_serve: true,
+  self_serve: false, payments_enabled: false, paid_until: null,
   period_start: "2026-12-01",
   period_end: "2026-12-31",
   minutes: { used: 10, limit: 100 },

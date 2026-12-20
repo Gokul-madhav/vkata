@@ -63,7 +63,12 @@ class ApiSettings(BaseServiceSettings):
 
     # Links in emails point at the web app.
     web_base_url: str = "http://localhost:5173"
-    email_backend: Literal["console"] = "console"  # real provider: later phase
+    # console = written to the api log (dev); smtp = really sent (common/email.py).
+    email_backend: Literal["console", "smtp"] = "console"
+    smtp_host: str = ""
+    smtp_port: int = 587  # 587 = STARTTLS, 465 = TLS
+    smtp_user: str = ""
+    smtp_password: SecretStr = SecretStr("")
     email_from: str = "vkata <no-reply@vkata.local>"
 
     # Rate limits: "<max>/<window seconds>", counted in Redis per hashed IP or email.
@@ -230,8 +235,8 @@ class ApiSettings(BaseServiceSettings):
     encryption_keys: SecretStr = SecretStr("")
     # "manual" = plans changed by the owner (dev) or an operator; Razorpay comes later.
     billing_provider: Literal["manual"] = "manual"
-    # Owners may switch plans themselves while billing_provider is manual (dev/pilot only).
-    billing_self_serve_plans: bool = True
+    # True = owners may switch plans without paying (local trials only; refused in production).
+    billing_self_serve_plans: bool = False
     # Platform admins (the vkata operator, not a customer): comma-separated emails. Such a user,
     # with a confirmed email, gets the Admin screens: every business, KYC/DLT approval, plans
     # and prices, credit packs, calling numbers. When set, businesses can no longer approve
@@ -311,6 +316,10 @@ class ApiSettings(BaseServiceSettings):
             problems.append("EMBEDDING_PROVIDER=fake is for tests only")
         if self.email_backend == "console":
             problems.append("EMAIL_BACKEND=console is for local development only")
+        elif not self.smtp_host:
+            problems.append("SMTP_HOST must be set when EMAIL_BACKEND=smtp")
+        if self.billing_self_serve_plans:
+            problems.append("BILLING_SELF_SERVE_PLANS lets businesses take paid plans for free")
         keys = self.encryption_keys.get_secret_value()
         if not keys:
             problems.append("ENCRYPTION_KEYS must be set (Fernet key: see .env.example)")

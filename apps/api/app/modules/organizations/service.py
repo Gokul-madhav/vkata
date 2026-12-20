@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import secrets
 import unicodedata
+from datetime import UTC, datetime
 
 from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -41,7 +42,13 @@ async def create_organization(
     member = OrganizationMember(organization_id=org.id, user_id=owner.id, role=Role.OWNER.value)
     session.add(member)
     await session.flush()
-    await create_subscription(session, org.id)  # Phase 9: every org starts on the trial plan
+    # Every business starts on the free plan; its free credits come once per user. The row
+    # lock keeps two businesses made at the same moment from both getting them.
+    await session.refresh(owner, with_for_update=True)
+    first = owner.free_trial_used_at is None
+    if first:
+        owner.free_trial_used_at = datetime.now(UTC)
+    await create_subscription(session, org.id, free_credits=first)
     audit.record(
         session,
         action=ORG_CREATED,

@@ -23,10 +23,12 @@ class Organization(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
     )
     recording_retention_days: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=90, server_default="90"
+        Integer, nullable=False, default=15, server_default="15"
     )
     transcript_retention_days: Mapped[int] = mapped_column(
         Integer, nullable=False, default=180, server_default="180"
     )
     # Plan limit on calls in flight (Phase 9 billing sets it); NULL = ORG_DEFAULT_MAX_CONCURRENT.
     max_concurrent_calls: Mapped[int | None] = mapped_column(Integer)
+    # The platform admin's agent limit for this business; NULL = the plan's.
+    max_agents: Mapped[int | None] = mapped_column(Integer)

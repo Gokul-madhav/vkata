@@ -41,6 +41,7 @@ import type {
   PhoneNumber,
 } from "../../api/compliance";
 import { useAuth } from "../../auth/AuthProvider";
+import { AgentLimit } from "./AgentLimit";
 import {
   Button,
   Card,
@@ -465,6 +466,7 @@ function OrgDrawer({
             <p className="mb-3 text-sm">
               On <b>{d.org.plan_name}</b>. Used {creditText(d.org.credits_used)} of{" "}
               {num(d.org.credits_limit)} credits this month.
+              {d.org.paid_until && ` The plan is paid until ${dateOnly(d.org.paid_until)}.`}
             </p>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Plan">
@@ -538,6 +540,8 @@ function OrgDrawer({
               <Errors error={grant.error} />
             </div>
           </Card>
+
+          <AgentLimit key={d.org.agents_limit_own ?? "plan"} org={d.org} />
 
           <Card title="Incoming calls add-on">
             <p className="mb-3 flex items-center gap-2 text-sm">

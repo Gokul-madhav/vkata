@@ -126,9 +126,10 @@ function RecordingRow({
   return (
     <li className="flex flex-col gap-2 border-b border-line py-2 first:pt-0 last:border-0 last:pb-0">
       <div className="flex flex-wrap items-center gap-3 text-sm">
-        <StatusPill tone={rec.stored ? "ok" : rec.status === "failed" ? "bad" : "warn"}>{label(rec.status)}</StatusPill>
+        <StatusPill tone={rec.stored ? "ok" : rec.status === "failed" ? "bad" : rec.status === "deleted" ? "neutral" : "warn"}>{label(rec.status)}</StatusPill>
         <span className="tabular-nums">{formatDuration(rec.duration_s)}</span>
         {rec.size_bytes != null && <span className="text-muted">{Math.round(rec.size_bytes / 1024)} KB</span>}
+        {rec.status === "deleted" && <span className="text-muted">{t("call.recordingExpired")}</span>}
         {rec.last_error && <span className="text-bad">{rec.last_error}</span>}
         {rec.stored && canListen && !url && (
           <Button size="sm" onClick={() => link.mutate()} disabled={link.isPending} icon={<Headphones className="size-4" aria-hidden />}>

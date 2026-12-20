@@ -33,13 +33,17 @@ from app.modules.agents.models import Agent
 from app.modules.billing import razorpay
 from app.modules.billing.models import AddonPrice, CreditPurchase, Plan, Subscription, UsageDaily
 from app.modules.calls.costs import UsageItem, call_cost
-from app.modules.calls.models import Call
+from app.modules.calls.models import IN_FLIGHT_STATUSES, Call
 from app.modules.campaigns.models import CallSlot
 from app.modules.conversations.models import UsageRecord
 from app.modules.members.models import Invitation, OrganizationMember
+from app.modules.organizations.models import Organization
 
 DEFAULT_PLAN = "trial"
 INACTIVE = ("cancelled",)
+PULSE_S = 30  # phone calls are billed in 30 s steps
+MIN_CALL_S = 60  # less credit than this: no call is started
+GOODBYE_S = 10
 
 # Metrics derived from `calls` (the rest come from usage_records as they are).
 CALL_MINUTES = "call_minutes"
@@ -84,9 +88,14 @@ async def plan_by_code(session: AsyncSession, code: str) -> Plan:
 
 
 async def create_subscription(
-    session: AsyncSession, org_id: uuid.UUID, now: datetime | None = None, code: str = DEFAULT_PLAN
+    session: AsyncSession,
+    org_id: uuid.UUID,
+    now: datetime | None = None,
+    code: str = DEFAULT_PLAN,
+    *,
+    free_credits: bool = True,
 ) -> Subscription:
-    """New organizations start on the trial plan (the caller has set the tenant)."""
+    """New organizations start on the free plan (the caller has set the tenant)."""
     at = now or datetime.now(UTC)
     plan = await plan_by_code(session, code)
     start = month_start(at)
@@ -97,6 +106,7 @@ async def create_subscription(
         provider="manual",
         current_period_start=start,
         current_period_end=add_month(start),
+        free_credits=free_credits,
     )
     session.add(sub)
     await session.flush()
@@ -110,6 +120,14 @@ class PlanState:
     period_start: datetime
     period_end: datetime
 
+    @property
+    def plan_credits(self) -> int:
+        """The plan's credits a month. The free plan's only for an owner's first business."""
+        sub = self.subscription
+        if self.plan.price_inr_month == 0 and sub is not None and not sub.free_credits:
+            return 0
+        return self.plan.minutes_per_month
+
 
 async def plan_state(
     session: AsyncSession, org_id: uuid.UUID, now: datetime | None = None
@@ -120,6 +138,9 @@ async def plan_state(
         start = month_start(at)
         return PlanState(await plan_by_code(session, DEFAULT_PLAN), None, start, add_month(start))
     roll_period(sub, at)  # in memory; saved if the caller commits
+    if sub.paid_until is not None and sub.paid_until <= at:  # the bought month is over
+        sub.plan_id = (await plan_by_code(session, DEFAULT_PLAN)).id
+        sub.paid_until, sub.status = None, "trialing"
     plan = await session.get(Plan, sub.plan_id)
     assert plan is not None  # noqa: S101  (FK)
     return PlanState(plan, sub, sub.current_period_start, sub.current_period_end)
@@ -166,9 +187,7 @@ async def bought_credits(
 
 async def period_allowance(session: AsyncSession, org_id: uuid.UUID, st: PlanState) -> int:
     """This period's credits: the plan's minutes plus credits bought in the period."""
-    return st.plan.minutes_per_month + await bought_credits(
-        session, org_id, st.period_start, st.period_end
-    )
+    return st.plan_credits + await bought_credits(session, org_id, st.period_start, st.period_end)
 
 
 async def credits_left(
@@ -217,7 +236,7 @@ async def credit_value_inr(
     return Decimal(packs[0].rupees) / packs[0].credits if packs else Decimal(5)
 
 
-async def charge_test(
+async def charge_usage(
     session: AsyncSession,
     settings: ApiSettings,
     org_id: uuid.UUID,
@@ -226,10 +245,10 @@ async def charge_test(
     *,
     record_id: uuid.UUID | None = None,
 ) -> Decimal:
-    """Take the credits a console test used: what the AI vendors charge for `usage` (no phone or
-    hosting cost), turned into credits and rounded up to 0.001. The work is already done, so this
-    never refuses: `require_can_dial` before the test does. The same `record_id` is charged
-    once. Returns the credits."""
+    """Take the credits AI work used (tests, agent builder, assistant): what the AI vendors
+    charge for `usage` (no phone or hosting cost), turned into credits and rounded up to 0.001.
+    The work is already done, so this never refuses: `require_credits` before the work does.
+    The same `record_id` is charged once. Returns the credits."""
     cost = call_cost(
         settings,
         provider_cost=None,
@@ -239,7 +258,7 @@ async def charge_test(
         usage=usage,
     )
     if cost.notes:
-        log.warning("test usage without a price", extra={"notes": cost.notes, "source": source})
+        log.warning("AI usage without a price", extra={"notes": cost.notes, "source": source})
     rupees = sum((line.amount_inr for line in cost.lines), Decimal(0))
     if rupees <= 0:
         return Decimal(0)
@@ -264,6 +283,50 @@ async def charge_test(
     return credits
 
 
+async def reserved_seconds(
+    session: AsyncSession, org_id: uuid.UUID, but: uuid.UUID | None = None
+) -> int:
+    """Credit held by calls that are running now (other than `but`)."""
+    stmt = select(func.coalesce(func.sum(Call.reserved_s), 0)).where(
+        Call.organization_id == org_id, Call.status.in_(IN_FLIGHT_STATUSES)
+    )
+    if but is not None:
+        stmt = stmt.where(Call.id != but)
+    return int(await session.scalar(stmt) or 0)
+
+
+async def free_call_seconds(
+    session: AsyncSession, org_id: uuid.UUID, now: datetime, but: uuid.UUID | None = None
+) -> int:
+    """Seconds of credit not used and not held, in whole 30 s phone pulses."""
+    left = int(await credits_left(session, org_id, now) * 60)
+    return max(0, left - await reserved_seconds(session, org_id, but)) // PULSE_S * PULSE_S
+
+
+async def reserve_call(
+    session: AsyncSession, call: Call, want_s: int, now: datetime | None = None
+) -> bool:
+    """Hold credit for one call before it starts, so calls running together can't use more than
+    is left. The call may last no longer than what it holds. False = under a minute is free.
+    One at a time per business (advisory lock until the caller commits)."""
+    org_id = call.organization_id
+    await session.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"credits:{org_id}"))))
+    free = await free_call_seconds(session, org_id, now or datetime.now(UTC), call.id)
+    if free < MIN_CALL_S:
+        return False
+    call.reserved_s = min(want_s, free)
+    await session.flush()
+    return True
+
+
+def talk_limit_s(call: Call, max_s: int) -> int:
+    """How long the agent may talk: its own limit, or less when little credit was left. It ends
+    a little before the held credit does, to leave time for the goodbye."""
+    if call.reserved_s is None:
+        return max_s
+    return min(max_s, max(PULSE_S, call.reserved_s - GOODBYE_S))
+
+
 async def dial_block_reason(
     session: AsyncSession, org_id: uuid.UUID, now: datetime | None = None
 ) -> str | None:
@@ -275,6 +338,9 @@ async def dial_block_reason(
     used = await minutes_used(session, org_id, st.period_start, st.period_end)
     if used >= await period_allowance(session, org_id, st):
         return "minutes_exhausted"
+    if await free_call_seconds(session, org_id, now or datetime.now(UTC)) < MIN_CALL_S:
+        held = await reserved_seconds(session, org_id)
+        return "credits_held" if held else "minutes_exhausted"
     return None
 
 
@@ -284,6 +350,8 @@ BLOCK_MESSAGES = {
         "This month's credits are used up. Buy more credits in Billing, or calls start again "
         "next period."
     ),
+    "credits_held": "Calls running now are using the credits that are left. Try again when "
+    "they end, or buy more credits in Billing.",
 }
 
 
@@ -291,6 +359,18 @@ async def require_can_dial(session: AsyncSession, org_id: uuid.UUID) -> None:
     reason = await dial_block_reason(session, org_id)
     if reason:
         raise AppError(f"plan_{reason}", BLOCK_MESSAGES[reason], 402)
+
+
+async def require_credits(session: AsyncSession, org_id: uuid.UUID) -> None:
+    """Before AI work that costs a small part of a credit (tests, agent builder, assistant)."""
+    if await credits_left(session, org_id) <= 0:
+        raise AppError("plan_minutes_exhausted", BLOCK_MESSAGES["minutes_exhausted"], 402)
+
+
+async def agent_limit(session: AsyncSession, org_id: uuid.UUID, plan: Plan) -> int:
+    """How many agents: the platform admin's limit for this business, else the plan's."""
+    own = await session.scalar(select(Organization.max_agents).where(Organization.id == org_id))
+    return own if own is not None else plan.max_agents
 
 
 async def concurrency_limit(session: AsyncSession, org_id: uuid.UUID) -> int:
@@ -329,10 +409,11 @@ async def seats_count(session: AsyncSession, org_id: uuid.UUID, now: datetime) -
 
 async def require_agent_room(session: AsyncSession, org_id: uuid.UUID) -> None:
     plan = (await plan_state(session, org_id)).plan
-    if await agents_count(session, org_id) >= plan.max_agents:
+    limit = await agent_limit(session, org_id, plan)
+    if await agents_count(session, org_id) >= limit:
         raise AppError(
             "plan_limit_agents",
-            f"Your {plan.name} plan allows {plan.max_agents} agents. "
+            f"Your {plan.name} plan allows {limit} {'agent' if limit == 1 else 'agents'}. "
             "Delete one or choose a bigger plan.",
             402,
         )
@@ -495,6 +576,43 @@ async def last_aggregated(session: AsyncSession, org_id: uuid.UUID) -> datetime 
 # ---- monthly add-ons (migration 0018) ----
 
 ADDONS = {"inbound": "Incoming calls"}
+
+
+async def start_plan_period(session: AsyncSession, purchase: CreditPurchase, now: datetime) -> None:
+    """A month of a plan was paid. The same plan bought again adds a month at its end. Another
+    plan starts now, with a fresh month; bought credits that are not used yet move along."""
+    org_id = purchase.organization_id
+    plan = await session.scalar(select(Plan).where(Plan.code == purchase.pack))
+    if plan is None:  # plans are hidden, never deleted
+        raise AppError("plan_not_found", "There is no such plan.", 404)
+    st = await plan_state(session, org_id, now)
+    sub = st.subscription or await create_subscription(session, org_id, now)
+    if sub.plan_id == plan.id and sub.paid_until is not None:
+        purchase.starts_at = sub.paid_until
+        sub.paid_until = add_month(sub.paid_until)
+        purchase.ends_at = sub.paid_until
+        return
+    bought = await bought_credits(session, org_id, st.period_start, st.period_end)
+    used = await minutes_used(session, org_id, st.period_start, st.period_end)
+    # The plan's own credits are used first.
+    keep = int(min(Decimal(bought), max(Decimal(0), st.plan_credits + bought - used)))
+    sub.plan_id, sub.status, sub.cancel_at_period_end = plan.id, "active", False
+    sub.current_period_start, sub.current_period_end = now, add_month(now)
+    sub.paid_until = sub.current_period_end
+    purchase.starts_at, purchase.ends_at = now, sub.paid_until
+    if keep > 0:
+        session.add(
+            CreditPurchase(
+                organization_id=org_id,
+                pack="carried_over",
+                credits=keep,
+                amount_paise=0,
+                currency="INR",
+                provider_order_id=f"carry_{uuid.uuid4().hex}",
+                status="paid",
+                paid_at=now,
+            )
+        )
 
 
 def addon_kind(code: str) -> str:

@@ -66,6 +66,12 @@ class Subscription(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
     cancel_at_period_end: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )
+    # Bought with Razorpay: back to the free plan after this. NULL = no end.
+    paid_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # False = no free credits (the owner already had them with another business).
+    free_credits: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
 
 
 class UsageDaily(UUIDPrimaryKeyMixin, TenantMixin, Base):
@@ -145,7 +151,8 @@ class CreditPurchase(UUIDPrimaryKeyMixin, TenantMixin, Base):
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
     paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # "credits", or "addon_<code>" for a monthly add-on (migration 0018): 0 credits, `days`
+    # "credits", "plan" (one month of plan `pack`), or "addon_<code>" for a monthly add-on
+    # (migration 0018): 0 credits, `days`
     # long, covering starts_at..ends_at once paid.
     kind: Mapped[str] = mapped_column(String(20), nullable=False, server_default="credits")
     days: Mapped[int | None] = mapped_column(Integer)

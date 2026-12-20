@@ -3,7 +3,7 @@ name: ci
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [master]
 
 permissions:
   contents: read
@@ -77,10 +77,29 @@ jobs:
       - run: npm run build
       - run: npm audit --omit=dev --audit-level=high
 
+  web-next:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: apps/web-next
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/web-next/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npm audit --omit=dev --audit-level=high
+
   docker:
     runs-on: ubuntu-24.04
-    needs: [python, web]
+    needs: [python, web, web-next]
     steps:
       - uses: actions/checkout@v5
       - name: Build every image
-        run: docker compose build api worker voice-engine web
+        run: docker compose build api worker voice-engine web web-next

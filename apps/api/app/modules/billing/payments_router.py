@@ -7,6 +7,7 @@ POST /billing/razorpay/webhook Razorpay's `order.paid` / `payment.captured` (sig
 GET  /billing/addons           monthly add-ons (incoming calls): price, paid until
 POST /billing/addons/order     an order for one add-on period (admins and owners); paid through
                                the same /credits/verify and webhook
+POST /billing/plan/order       one month of a plan (admins and owners), paid the same way
 
 Marking paid is idempotent (one purchase per Razorpay order), so the browser and the webhook
 can both arrive.
@@ -26,8 +27,9 @@ from pydantic import BaseModel, StringConstraints
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import Admin, SessionDep, SettingsDep, Viewer
+from app.api.deps import Admin, OrgContext, SessionDep, SettingsDep, Viewer
 from app.core.errors import AppError
+from app.core.settings import ApiSettings
 from app.database.tenant import set_tenant
 from app.modules.audit import actions
 from app.modules.audit.service import record
@@ -120,7 +122,7 @@ async def create_order(
     purchase_id = uuid.uuid4()
     order_id = await razorpay.create_order(
         settings,
-        pack,
+        pack.paise,
         receipt=f"cr_{purchase_id.hex[:30]}",
         notes={"organization_id": str(ctx.organization_id), "purchase_id": str(purchase_id)},
     )
@@ -168,11 +170,19 @@ async def _mark_paid(
     purchase.status, purchase.provider_payment_id = "paid", payment_id
     purchase.paid_at = now
     addon = purchase.kind != "credits"
-    if addon:
+    if purchase.kind == "plan":
+        await billing.start_plan_period(session, purchase, now)
+    elif addon:
         await billing.start_addon_period(session, purchase, now)
     record(
         session,
-        action=actions.BILLING_ADDON_BOUGHT if addon else actions.BILLING_CREDITS_BOUGHT,
+        action=(
+            actions.BILLING_PLAN_CHANGED
+            if purchase.kind == "plan"
+            else actions.BILLING_ADDON_BOUGHT
+            if addon
+            else actions.BILLING_CREDITS_BOUGHT
+        ),
         entity_type="credit_purchase",
         entity_id=purchase.id,
         organization_id=purchase.organization_id,
@@ -180,7 +190,7 @@ async def _mark_paid(
         request=request,
         after={"credits": purchase.credits, "amount_paise": purchase.amount_paise}
         | (
-            {"addon": purchase.kind, "until": purchase.ends_at.isoformat()}
+            {"addon": purchase.kind, "code": purchase.pack, "until": purchase.ends_at.isoformat()}
             if addon and purchase.ends_at
             else {}
         ),
@@ -307,12 +317,34 @@ async def order_addon(
     if not razorpay.enabled(settings):
         raise AppError("payments_off", "Payments aren't set up yet. Add the Razorpay keys.", 409)
     price = await billing.addon_price(session, body.code)
-    name = billing.ADDONS[body.code]
-    pack = razorpay.Pack(code=body.code, credits=0, rupees=price.rupees)
+    return await _monthly_order(
+        ctx,
+        session,
+        settings,
+        code=body.code,
+        paise=price.rupees * 100,
+        days=price.days,
+        kind=billing.addon_kind(body.code),
+        name=f"{billing.ADDONS[body.code]} add-on, {price.days} days",
+    )
+
+
+async def _monthly_order(
+    ctx: OrgContext,
+    session: AsyncSession,
+    settings: ApiSettings,
+    *,
+    code: str,
+    paise: int,
+    days: int,
+    kind: str,
+    name: str,
+) -> OrderOut:
+    """An order for something that lasts a while (an add-on, a plan), not credits."""
     purchase_id = uuid.uuid4()
     order_id = await razorpay.create_order(
         settings,
-        pack,
+        paise,
         receipt=f"ad_{purchase_id.hex[:30]}",
         notes={"organization_id": str(ctx.organization_id), "purchase_id": str(purchase_id)},
     )
@@ -321,11 +353,11 @@ async def order_addon(
             id=purchase_id,
             organization_id=ctx.organization_id,
             user_id=ctx.user.id,
-            pack=body.code,
-            kind=billing.addon_kind(body.code),
+            pack=code,
+            kind=kind,
             credits=0,
-            days=price.days,
-            amount_paise=pack.paise,
+            days=days,
+            amount_paise=paise,
             currency="INR",
             provider_order_id=order_id,
             status="created",
@@ -341,8 +373,40 @@ async def order_addon(
     return OrderOut(
         order_id=order_id,
         key_id=settings.razorpay_key_id,
-        amount_paise=pack.paise,
+        amount_paise=paise,
         currency="INR",
         credits=0,
-        name=f"{name} add-on, {price.days} days",
+        name=name,
+    )
+
+
+# ---- plans, one month at a time ----
+
+
+class PlanOrderIn(BaseModel):
+    code: Annotated[str, StringConstraints(max_length=20)]
+
+
+@router.post("/plan/order", response_model=OrderOut)
+async def order_plan(
+    body: PlanOrderIn, ctx: Admin, session: SessionDep, settings: SettingsDep
+) -> OrderOut:
+    """One month of a plan. The plan changes only once the payment is checked."""
+    if not razorpay.enabled(settings):
+        raise AppError("payments_off", "Payments aren't set up yet. Add the Razorpay keys.", 409)
+    plan = await billing.plan_by_code(session, body.code)
+    if plan.price_inr_month <= 0:
+        raise AppError("plan_is_free", "The free plan doesn't need a payment.", 422)
+    st = await billing.plan_state(session, ctx.organization_id)
+    if st.plan.id == plan.id and (st.subscription is None or st.subscription.paid_until is None):
+        raise AppError("plan_already_active", "You are already on this plan.", 409)
+    return await _monthly_order(
+        ctx,
+        session,
+        settings,
+        code=plan.code,
+        paise=int(plan.price_inr_month * 100),
+        days=30,
+        kind="plan",
+        name=f"Vakta {plan.name} plan, 1 month",
     )

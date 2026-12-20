@@ -104,6 +104,8 @@ class Call(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
     error: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     # ---- Phase 5 (migration 0005) ----
     provider_request_id: Mapped[str | None] = mapped_column(String(100))  # Plivo RequestUUID
+    # Seconds of credit held while the call runs (billing.reserve_call); also its time limit.
+    reserved_s: Mapped[int | None] = mapped_column(Integer)
     billed_duration_s: Mapped[int | None] = mapped_column(Integer)
     cost_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 5))
     cost_currency: Mapped[str | None] = mapped_column(String(3))

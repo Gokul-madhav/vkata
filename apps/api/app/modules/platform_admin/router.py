@@ -75,6 +75,10 @@ class OrgRow(BaseModel):
     plan_name: str
     credits_used: float
     credits_limit: int
+    agents: int
+    agents_limit: int
+    agents_limit_own: int | None  # set for this business; None = the plan's
+    paid_until: datetime | None  # a bought plan ends then
     kyc_status: str
     a2p_declaration_status: str
     numbers: int
@@ -229,6 +233,10 @@ async def _row(session: SessionDep, org: Organization) -> OrgRow:
         plan_name=st.plan.name,
         credits_used=float(used),
         credits_limit=await billing.period_allowance(session, org.id, st),
+        agents=await billing.agents_count(session, org.id),
+        agents_limit=await billing.agent_limit(session, org.id, st.plan),
+        agents_limit_own=org.max_agents,
+        paid_until=st.subscription.paid_until if st.subscription else None,
         kyc_status=profile.kyc_status if profile else "not_started",
         a2p_declaration_status=profile.a2p_declaration_status if profile else "not_declared",
         numbers=len(numbers),
@@ -459,6 +467,38 @@ async def set_plan(
     await session.commit()
     org = await session.get(Organization, org_id)
     assert org is not None  # noqa: S101
+    return await _row(session, org)
+
+
+class AgentLimitIn(BaseModel):
+    max_agents: int | None = Field(default=None, ge=0, le=10_000)  # None = the plan's limit
+
+
+@router.put("/orgs/{org_id}/agent-limit", response_model=OrgRow)
+async def set_agent_limit(
+    org_id: uuid.UUID,
+    body: AgentLimitIn,
+    admin: PlatformAdmin,
+    session: SessionDep,
+    request: Request,
+) -> OrgRow:
+    """This business's own agent limit, above or below its plan's. Existing agents stay."""
+    await _enter(session, admin, org_id)
+    org = await session.get(Organization, org_id)
+    assert org is not None  # noqa: S101  (checked in _enter)
+    before, org.max_agents = org.max_agents, body.max_agents
+    record(
+        session,
+        action=actions.PLATFORM_AGENT_LIMIT_SET,
+        entity_type="organization",
+        entity_id=org_id,
+        organization_id=org_id,
+        actor_user_id=admin.id,
+        before={"max_agents": before},
+        after={"max_agents": body.max_agents},
+        request=request,
+    )
+    await session.commit()
     return await _row(session, org)
 
 

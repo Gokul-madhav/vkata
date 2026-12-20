@@ -18,6 +18,12 @@ export interface AdminOrg {
   plan_name: string;
   credits_used: number;
   credits_limit: number;
+  agents: number;
+  agents_limit: number;
+  /** This business's own limit (null = the plan's). */
+  agents_limit_own: number | null;
+  /** A bought plan ends then (null = no end). */
+  paid_until: string | null;
   kyc_status: KycStatus;
   a2p_declaration_status: "not_declared" | "confirmed";
   numbers: number;
@@ -101,6 +107,8 @@ export const reviewCompliance = (
   });
 export const setOrgPlan = (id: string, code: string) =>
   apiRequest<AdminOrg>("POST", `${A}/orgs/${id}/plan`, { body: { code } });
+export const setAgentLimit = (id: string, max_agents: number | null) =>
+  apiRequest<AdminOrg>("PUT", `${A}/orgs/${id}/agent-limit`, { body: { max_agents } });
 export const grantCredits = (id: string, credits: number, note: string) =>
   apiRequest<AdminOrg>("POST", `${A}/orgs/${id}/credits`, {
     body: { credits, note },

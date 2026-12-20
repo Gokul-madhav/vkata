@@ -11,7 +11,7 @@ const plan = (code: string, name: string, agents: number, price: string): Plan =
 const now = Date.now();
 const iso = (days: number) => new Date(now + days * 86_400_000).toISOString();
 const BILLING: Billing = {
-  plan: plan("growth", "Growth", 10, "4999"), status: "active", provider: "manual", self_serve: true, period_start: iso(-10), period_end: iso(20),
+  plan: plan("growth", "Growth", 10, "4999"), status: "active", provider: "manual", self_serve: false, payments_enabled: true, paid_until: null, period_start: iso(-10), period_end: iso(20),
   minutes: { used: 90, limit: 150 }, concurrent_calls: { used: 0, limit: 2 }, agents: { used: 4, limit: 10 }, seats: { used: 2, limit: 5 },
   blocked: null, blocked_message: null, usage: [], daily_minutes: [], aggregated_at: null,
 };
@@ -22,23 +22,27 @@ const DETAILS: BillingDetails = {
   by_campaign: [], other: [{ key: "instant_page", name: null, credits: 2, calls: 0 }],
 };
 const PAYMENT: Payment = {
-  id: "p1", kind: "credits", status: "paid", credits: 50, amount_paise: 24900, currency: "INR", free: false, at: iso(-2), payment_id: "pay_X",
+  id: "p1", kind: "credits", pack: "mini", status: "paid", credits: 50, amount_paise: 24900, currency: "INR", free: false, at: iso(-2), payment_id: "pay_X",
   bought_by: "Priya", starts_at: null, ends_at: null,
 };
 
-function open(path = "/billing", role: "owner" | "manager" = "owner") {
+function open(path = "/billing", role: "owner" | "manager" = "owner", change: Partial<Billing> = {}) {
   const switched: unknown[] = [];
   mockApi(
     {
-      "GET /api/v1/billing": () => json(BILLING),
+      "GET /api/v1/billing": () => json({ ...BILLING, ...change }),
       "GET /api/v1/billing/details": () => json(DETAILS),
-      "GET /api/v1/billing/plans": () => json([plan("trial", "Trial", 2, "0"), BILLING.plan]),
+      "GET /api/v1/billing/plans": () => json([plan("trial", "Free", 1, "0"), BILLING.plan, plan("scale", "Scale", 20, "9999")]),
       "GET /api/v1/billing/credits/packs": () => json({ enabled: false, key_id: "", packs: [] }),
       "GET /api/v1/billing/addons": () => json([]),
       "GET /api/v1/billing/payments": () => json({ items: [PAYMENT], total: 1, page: 1, page_size: 25 }),
       "POST /api/v1/billing/plan": ({ body }) => {
         switched.push(body);
-        return json(plan("trial", "Trial", 2, "0"));
+        return json(plan("trial", "Free", 1, "0"));
+      },
+      "POST /api/v1/billing/plan/order": ({ body }) => {
+        switched.push({ order: body });
+        return json({ error: { code: "payments_off", message: "Payments are off" } }, 409);
       },
     },
     { me: makeMe(role) },
@@ -61,12 +65,21 @@ describe("billing page", () => {
   });
 
   it("asks before switching plan, and says what will be over the limit", async () => {
-    const switched = open("/billing?tab=plans");
-    fireEvent.click(await screen.findByRole("button", { name: "Switch to Trial" }, LAZY));
-    expect(screen.getByText(/You have 4 agents and this plan allows 2/)).toBeInTheDocument();
+    const switched = open("/billing?tab=plans", "owner", { self_serve: true });
+    fireEvent.click(await screen.findByRole("button", { name: "Switch to Free" }, LAZY));
+    expect(screen.getByText(/You have 4 agents and this plan allows 1/)).toBeInTheDocument();
     expect(switched).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "Confirm", hidden: true }));
     await waitFor(() => expect(switched).toEqual([{ code: "trial" }]));
+  });
+
+  it("sells a plan for a month, and never gives one away", async () => {
+    open("/billing?tab=plans", "owner", { paid_until: iso(12) });
+    fireEvent.click(await screen.findByRole("button", { name: "Buy Scale for a month" }, LAZY));
+    expect(screen.getByText(/You pay ₹9,999 for one month/)).toBeInTheDocument();
+    expect(screen.getByText(/those days are lost/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add a month", hidden: true })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Switch to|Buy Free/, hidden: true })).not.toBeInTheDocument();
   });
 
   it("lists payments for admins only", async () => {

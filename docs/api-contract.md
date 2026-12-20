@@ -148,6 +148,8 @@ Per-campaign contact lists (`/campaigns/{id}/contacts`) are deferred to Phase 8;
 | GET · PUT · POST | /integrations/whatsapp/templates · /messages · /test | admin | approved templates · which messages are on · test to the team number |
 | GET | /billing/details | viewer | — → where this period's credits went |
 | GET | /billing/payments | admin | page → credits and add-ons bought |
+| POST | /billing/plan/order | admin | {code} → Razorpay order for one month of a plan; then `/billing/credits/verify` |
+| PUT | /admin/orgs/{id}/agent-limit | platform admin | {max_agents or null} → the business's own agent limit (null = the plan's) |
 | GET | /billing/subscription · /usage | owner, admin | — → SubscriptionOut / UsageReport |
 | GET | /audit-logs | admin | filters → Page[AuditLogOut] |
 

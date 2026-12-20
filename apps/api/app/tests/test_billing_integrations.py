@@ -63,6 +63,7 @@ async def add_call(
     duration: int | None = None,
     cost: str | None = None,
     status: str = "completed",
+    to: str = "+919800000001",
 ) -> uuid.UUID:
     version = await _version_id(engine, org.agent_id)
     cid = uuid.uuid4()
@@ -73,7 +74,7 @@ async def add_call(
                 organization_id=org.id,
                 agent_version_id=version,
                 provider="fake",
-                to_e164="+919800000001",
+                to_e164=to,
                 status=status,
                 outcome=status,
                 idempotency_key=f"fx:{cid}",
@@ -207,17 +208,22 @@ async def test_usage_totals_reconcile_with_call_records(
 
 
 async def test_billing_page_and_plan_change(
-    client: httpx.AsyncClient, factory: Factory, engine: AsyncEngine
+    app: FastAPI,
+    client: httpx.AsyncClient,
+    factory: Factory,
+    engine: AsyncEngine,
+    settings: ApiSettings,
 ) -> None:
+    app.state.settings = settings.model_copy(update={"billing_self_serve_plans": True})
     org = await ready_org(client, factory)
     await set_plan(engine, org.id, "trial")
-    await add_call(engine, org, ended=datetime.now(UTC) - timedelta(minutes=1), billed=600)
+    await add_call(engine, org, ended=datetime.now(UTC) - timedelta(minutes=1), billed=300)
     r = await client.get(f"{API}/billing", headers=org.h)
     assert r.status_code == 200, r.text
     b = r.json()
     assert b["plan"]["code"] == "trial" and b["status"] == "trialing"
-    assert b["minutes"] == {"used": 10.0, "limit": 100}
-    assert b["agents"] == {"used": 1, "limit": 2}
+    assert b["minutes"] == {"used": 5.0, "limit": 10}
+    assert b["agents"] == {"used": 1, "limit": 1}
     assert b["seats"] == {"used": 1, "limit": 3}
     assert b["blocked"] is None and b["self_serve"] is True
     r = await client.post(f"{API}/billing/usage/refresh", headers=org.h)
@@ -250,9 +256,9 @@ async def test_minutes_limit_blocks_dispatch(
     settings: ApiSettings,
 ) -> None:
     org = await org_with_contacts(client, factory, 2)
-    await set_plan(engine, org.id, "trial")  # 100 minutes
+    await set_plan(engine, org.id, "trial")  # 10 minutes
     c = await started(client, org)
-    used = await add_call(engine, org, ended=calling_hours() - timedelta(hours=1), billed=100 * 60)
+    used = await add_call(engine, org, ended=calling_hours() - timedelta(hours=1), billed=10 * 60)
     stats = await dispatch_once(deps(app_engine, settings))
     assert stats.dialled == 0 and stats.plan_blocked == 1
     assert await statuses(engine, c["id"]) == {"queued": 2}  # waiting, not failed
@@ -277,10 +283,9 @@ async def test_concurrency_agents_and_seats_limits(
         await set_plan(engine, org.id, "starter")
         assert await _org_limit(s, roomy, org.id) == 5
         assert await _org_limit(s, settings, org.id) == 2  # the deployment cap wins
-    await set_plan(engine, org.id, "trial")  # 2 agents, 3 seats
+    await set_plan(engine, org.id, "trial")  # 1 agent, 3 seats
 
     body = {"name": "Second", "config": {}}
-    assert (await client.post(f"{API}/agents", json=body, headers=org.h)).status_code == 201
     r = await client.post(f"{API}/agents", json=body, headers=org.h)
     assert r.status_code == 402 and r.json()["error"]["code"] == "plan_limit_agents"
 

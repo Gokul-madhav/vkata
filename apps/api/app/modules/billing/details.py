@@ -52,7 +52,8 @@ class DetailsOut(BaseModel):
 
 class PaymentOut(BaseModel):
     id: uuid.UUID
-    kind: str  # "credits" or "addon_<code>"
+    kind: str  # "credits", "plan" or "addon_<code>"
+    pack: str  # the credit pack, plan or add-on code
     status: str  # created (not finished), paid, failed
     credits: int
     amount_paise: int
@@ -127,7 +128,7 @@ async def billing_details(ctx: Viewer, session: SessionDep) -> DetailsOut:
     )
     previous = service.month_start(start - timedelta(days=1))
     return DetailsOut(
-        plan_credits=st.plan.minutes_per_month,
+        plan_credits=st.plan_credits,
         bought_credits=await service.bought_credits(session, org, start, end),
         used_credits=float(await service.minutes_used(session, org, start, end)),
         previous_used=float(await service.minutes_used(session, org, previous, start)),
@@ -167,6 +168,7 @@ async def payments(
             PaymentOut(
                 id=p.id,
                 kind=p.kind,
+                pack=p.pack,
                 status=p.status,
                 credits=p.credits,
                 amount_paise=p.amount_paise,

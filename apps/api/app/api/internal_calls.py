@@ -634,7 +634,7 @@ async def test_usage(
         for metric, quantity in body.usage.model_dump().items()
         if UNITS[metric][1]
     ]
-    await billing.charge_test(
+    await billing.charge_usage(
         session, settings, org_id, items, "test_voice", record_id=body.test_id
     )
     await session.commit()

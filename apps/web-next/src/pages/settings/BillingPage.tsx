@@ -68,6 +68,7 @@ function Credits({ b, d, onPlans }: { b: Billing; d: BillingDetails; onPlans: ()
             {credits(left)} <span className="text-lg font-normal text-muted">{t("billing.ofTotal", { n: num(total) })}</span>
           </p>
           <p className="mt-1 text-sm text-muted">{t("billing.includes", { plan: num(d.plan_credits), bought: num(d.bought_credits) })}</p>
+          {d.plan_credits === 0 && <p className="mt-1 text-sm text-muted">{t("billing.firstOnly")}</p>}
         </div>
         <div className="flex flex-col gap-3 sm:items-end">
           <p className="flex items-center gap-2 font-semibold">

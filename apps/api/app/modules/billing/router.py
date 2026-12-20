@@ -22,7 +22,7 @@ from app.api.deps import Admin, Owner, SessionDep, SettingsDep, Viewer
 from app.core.errors import AppError
 from app.modules.audit import actions
 from app.modules.audit.service import record
-from app.modules.billing import service
+from app.modules.billing import razorpay, service
 from app.modules.billing.models import Plan
 from app.modules.billing.provider import billing_provider
 
@@ -63,6 +63,9 @@ class BillingOut(BaseModel):
     self_serve: bool
     period_start: datetime
     period_end: datetime
+    # A bought plan ends then (None = no end); whether plans can be bought here now.
+    paid_until: datetime | None
+    payments_enabled: bool
     minutes: Meter
     concurrent_calls: Meter
     agents: Meter
@@ -99,6 +102,8 @@ async def get_billing(ctx: Viewer, session: SessionDep, settings: SettingsDep) -
     st = await service.plan_state(session, org, now)
     used = await service.minutes_used(session, org, st.period_start, st.period_end)
     blocked = await service.dial_block_reason(session, org, now)
+    if blocked == "credits_held":  # passes by itself when a call ends
+        blocked = None
     usage = await service.period_usage(session, org, st.period_start, st.period_end)
     provider = billing_provider(settings)
     return BillingOut(
@@ -108,11 +113,16 @@ async def get_billing(ctx: Viewer, session: SessionDep, settings: SettingsDep) -
         self_serve=provider.self_serve,
         period_start=st.period_start,
         period_end=st.period_end,
+        paid_until=st.subscription.paid_until if st.subscription else None,
+        payments_enabled=razorpay.enabled(settings),
         minutes=Meter(used=float(used), limit=await service.period_allowance(session, org, st)),
         concurrent_calls=Meter(
             used=await service.live_calls(session, org), limit=st.plan.max_concurrent_calls
         ),
-        agents=Meter(used=await service.agents_count(session, org), limit=st.plan.max_agents),
+        agents=Meter(
+            used=await service.agents_count(session, org),
+            limit=await service.agent_limit(session, org, st.plan),
+        ),
         seats=Meter(used=await service.seats_count(session, org, now), limit=st.plan.max_seats),
         blocked=blocked,
         blocked_message=service.BLOCK_MESSAGES.get(blocked) if blocked else None,

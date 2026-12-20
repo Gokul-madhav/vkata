@@ -59,6 +59,9 @@ class AllowlistedProvider:
             provider_call_id, callback_url=callback_url, max_seconds=max_seconds
         )
 
+    async def delete_recording(self, provider_recording_id: str) -> None:
+        await self.inner.delete_recording(provider_recording_id)
+
     async def transfer(self, provider_call_id: str, *, xml_url: str, to_e164: str) -> None:
         if self.require and not self.allowlist:
             raise ProviderError("DIAL_ALLOWLIST is empty: real dialling is disabled locally")

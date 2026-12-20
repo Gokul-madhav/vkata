@@ -169,6 +169,19 @@ class PlivoProvider:
             cost=cost,
         )
 
+    async def delete_recording(self, provider_recording_id: str) -> None:
+        try:
+            resp = await self._request("DELETE", f"/Recording/{provider_recording_id}/")
+        except httpx.HTTPError as e:
+            raise ProviderError(
+                f"plivo delete recording failed ({type(e).__name__})", retryable=True
+            ) from e
+        if resp.status_code not in (200, 202, 204, 404):
+            raise ProviderError(
+                f"plivo delete recording {resp.status_code}: {_error_text(resp)}",
+                retryable=resp.status_code == 429 or resp.status_code >= 500,
+            )
+
     async def start_recording(
         self, provider_call_id: str, *, callback_url: str, max_seconds: int
     ) -> RecordingStarted:

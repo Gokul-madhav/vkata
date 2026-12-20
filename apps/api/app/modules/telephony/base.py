@@ -85,6 +85,10 @@ class TelephonyProvider(Protocol):
         self, provider_call_id: str, *, callback_url: str, max_seconds: int
     ) -> RecordingStarted: ...
 
+    async def delete_recording(self, provider_recording_id: str) -> None:
+        """Delete the provider's own copy. Already gone is fine."""
+        ...
+
     async def transfer(self, provider_call_id: str, *, xml_url: str, to_e164: str) -> None:
         """Move the live call to new XML (a <Dial> to `to_e164`); `to_e164` is passed only so
         the local allow-list can check it."""

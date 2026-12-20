@@ -8,8 +8,10 @@ ends. This subclass keeps that exactly and adds three things:
   long first sentence starts speaking before its full stop arrives;
 - "phrase" mode: text waiting longer than `max_wait_ms` (and at least `min_chars`) is sent at
   the next word boundary, so a slow LLM stream never leaves the caller in silence.
+- "first_phrase" mode (the default): "phrase" for the first piece of each reply only, so the
+  caller hears the agent sooner; the rest goes in whole sentences.
 
-"sentence" mode (the default) never cuts mid-sentence by time: Sarvam synthesises each buffer
+"sentence" mode never cuts mid-sentence by time: Sarvam synthesises each buffer
 on its own, and half a sentence spoken alone sounds unnatural. Cuts only happen once a whole
 word has arrived (the next character is a space), so words and numbers are never split.
 Punctuation stays with its piece; the rest of the reply is flushed by Pipecat at turn end.
@@ -24,7 +26,7 @@ from typing import Literal
 from pipecat.utils.text.base_text_aggregator import Aggregation, TextType
 from pipecat.utils.text.simple_text_aggregator import SimpleTextAggregator, _LookaheadState
 
-Mode = Literal["sentence", "phrase"]
+Mode = Literal["sentence", "phrase", "first_phrase"]
 CLAUSE_END = frozenset(",;:" + chr(0x2014) + chr(0x2013))  # comma ; : em dash, en dash
 
 
@@ -48,6 +50,7 @@ class DeliveryTextAggregator(SimpleTextAggregator):
         self._clock = clock
         self._on_piece = on_piece  # timing hook, told when a piece is cut
         self._started_at: float | None = None  # when the oldest buffered character arrived
+        self._first = True  # nothing of this reply was sent yet
 
     async def aggregate(self, text: str) -> AsyncIterator[Aggregation]:
         for char in text:
@@ -71,9 +74,11 @@ class DeliveryTextAggregator(SimpleTextAggregator):
         self._started_at = None
         if rest is not None and rest.text:
             self._piece_ready()
+        self._first = True  # the reply is over
         return rest
 
     def _piece_ready(self) -> None:
+        self._first = False
         if self._on_piece is not None:
             self._on_piece()
 
@@ -86,7 +91,8 @@ class DeliveryTextAggregator(SimpleTextAggregator):
         body = self._text.strip()
         size = len(body)
         cut = size >= self.max_chars
-        if not cut and self.mode == "phrase" and size >= self.min_chars:
+        phrases = self.mode == "phrase" or (self.mode == "first_phrase" and self._first)
+        if not cut and phrases and size >= self.min_chars:
             clause = body[-1] in CLAUSE_END
             waited = (
                 self.max_wait_s > 0
@@ -103,7 +109,9 @@ class DeliveryTextAggregator(SimpleTextAggregator):
     async def handle_interruption(self) -> None:
         await super().handle_interruption()  # type: ignore[no-untyped-call]
         self._started_at = None
+        self._first = True
 
     async def reset(self) -> None:
         await super().reset()  # type: ignore[no-untyped-call]
         self._started_at = None
+        self._first = True

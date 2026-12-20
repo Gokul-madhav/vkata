@@ -54,6 +54,7 @@ class ManualBillingProvider:
         sub.plan_id = plan.id
         sub.status = "trialing" if plan.price_inr_month == 0 else "active"
         sub.cancel_at_period_end = False
+        sub.paid_until = None  # given, not bought: no end
         sub.updated_at = now
 
     async def invoices(self, sub: Subscription) -> list[Invoice]:

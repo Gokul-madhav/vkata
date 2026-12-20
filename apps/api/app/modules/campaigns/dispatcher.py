@@ -266,18 +266,24 @@ async def _process_call(  # noqa: PLR0911, PLR0912, PLR0915  (one decision chain
     return not request_refused_for_now(deps, request)
 
 
+def _max_line_s(version: AgentVersion | None, settings: ApiSettings) -> int:
+    max_s = int((version.config if version else {}).get("max_call_duration_s") or 300)
+    return max_s + settings.call_time_limit_buffer_s
+
+
 async def dial_request(s: AsyncSession, settings: ApiSettings, call: Call) -> DialRequest:
     """What the provider needs; the time limit is the agent's maximum call length plus a
     buffer, so the provider ends a call even if everything on our side is gone."""
-    version = await s.get(AgentVersion, call.agent_version_id)
-    max_s = int((version.config if version else {}).get("max_call_duration_s") or 300)
+    limit = _max_line_s(await s.get(AgentVersion, call.agent_version_id), settings)
+    if call.reserved_s is not None:  # no longer than the credit held for it
+        limit = min(limit, call.reserved_s)
     return DialRequest(
         call_id=call.id,
         organization_id=call.organization_id,
         to_e164=call.to_e164 or "",
         from_e164=call.from_e164 or "",
         idempotency_key=call.idempotency_key,
-        time_limit_s=max_s + settings.call_time_limit_buffer_s,
+        time_limit_s=limit,
         ring_timeout_s=settings.ring_timeout_s,
     )
 
@@ -387,6 +393,10 @@ async def acquire_slot(
         or org_n >= await _org_limit(s, settings, call.organization_id)
         or (c is not None and campaign_n >= c.max_concurrent)
     ):
+        return False
+    # Hold credit for it too, so calls running together can't go past what is left.
+    version = await s.get(AgentVersion, call.agent_version_id)
+    if not await billing.reserve_call(s, call, _max_line_s(version, settings), now):
         return False
     s.add(
         CallSlot(
