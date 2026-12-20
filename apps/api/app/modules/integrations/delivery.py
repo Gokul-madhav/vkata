@@ -24,7 +24,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.crypto import decrypt
 from app.core.settings import ApiSettings
-from app.modules.integrations import google_sheets
+from app.modules.integrations import google_calendar, google_sheets, hubspot, slack, whatsapp
+from app.modules.integrations.connectors import ConnectorError, Job, Skipped
 from app.modules.integrations.models import (
     DeliveryQueue,
     Integration,
@@ -37,6 +38,13 @@ from app.modules.integrations.signing import UnsafeUrl, check_resolves_public, s
 # Wait before attempt n+1 (1 min, 5 min, 30 min, 2 h, 6 h): about 9 hours in all.
 BACKOFF_S = (60, 300, 1800, 7200, 21600)
 LEASE_S = 120
+CONNECTORS = {
+    google_sheets.KIND: google_sheets.deliver,
+    google_calendar.KIND: google_calendar.deliver,
+    whatsapp.KIND: whatsapp.deliver,
+    slack.KIND: slack.deliver,
+    hubspot.KIND: hubspot.deliver,
+}
 USER_AGENT = "vkata-webhooks/1"
 
 
@@ -139,14 +147,14 @@ async def _attempt(
     if integration is None or integration.status == "disconnected":
         raise _Failed("The integration is disconnected.", retryable=False)
     try:
-        await google_sheets.deliver(http, settings, integration, event, at)
-    except google_sheets.GoogleError as e:
+        await CONNECTORS[integration.kind](Job(session, http, settings, integration, d, event, at))
+    except ConnectorError as e:
         if e.reconnect:
             integration.status = "error"
             integration.last_error = str(e)[:500]
-        raise _Failed(str(e), retryable=e.retryable) from e
+        raise _Failed(str(e), e.status, retryable=e.retryable) from e
     except httpx.HTTPError as e:
-        raise _Failed(f"Google could not be reached ({type(e).__name__}).") from e
+        raise _Failed(f"Could not be reached ({type(e).__name__}).") from e
     integration.status = "connected"
     integration.last_error = None
     integration.last_delivery_at = at
@@ -173,8 +181,13 @@ async def deliver(
         return d.status if d else "missing"
     d.attempts += 1
     started = time.monotonic()
+    skipped: str | None = None
+    status: int | None = None
     try:
-        status = await _attempt(session, settings, http, d, at)
+        try:
+            status = await _attempt(session, settings, http, d, at)
+        except Skipped as e:  # done, with nothing sent; the log shows why
+            skipped = f"Not sent: {e}"
     except _Failed as e:
         d.last_status_code = e.status
         d.last_error = str(e)[:500]
@@ -193,7 +206,7 @@ async def deliver(
     else:
         d.status = "succeeded"
         d.last_status_code = status
-        d.last_error = None
+        d.last_error = skipped
         d.delivered_at = at
         d.next_attempt_at = None
         await _dequeue(session, d.id)

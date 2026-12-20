@@ -30,7 +30,7 @@ const END_REASONS: Record<string, string> = {
   max_duration: "Ended at the maximum call duration.",
   technical: "Ended because of a technical problem.",
   vendor_credits:
-    "Ended: the voice provider (Sarvam) is out of credits. Add credits in its dashboard, then call again.",
+    "Ended because of a problem with the voice service. Please contact Vakta support.",
   shutdown: "Ended because the voice server restarted.",
   caller_hung_up: "You hung up.",
 };
@@ -38,8 +38,9 @@ const END_REASONS: Record<string, string> = {
 const TOOL_LABELS: Record<string, string> = {
   retrieve_knowledge: "Looked up the knowledge base",
   send_information: "Would create a follow-up: send information",
+  check_slots: "Looked at the free times in the calendar",
   book_slot:
-    "Would create a follow-up: confirm a slot (no calendar booking yet)",
+    "Would book this slot in the calendar (a test books nothing)",
   record_opt_out: "Would record an opt-out",
   transfer_to_human: "Asked to transfer to a person (not in a test)",
 };

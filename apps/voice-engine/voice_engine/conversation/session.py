@@ -85,7 +85,9 @@ from voice_engine.conversation.providers import (
 from voice_engine.conversation.reporting import CallReport, ReportSink, Usage, UsageObserver
 from voice_engine.conversation.tools import (
     ToolBackend,
+    booking_result,
     knowledge_result,
+    slots_result,
     tools_for,
     voice_system_prompt,
 )
@@ -346,31 +348,55 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
         await to_browser({"type": "tool", "name": "retrieve_knowledge", "found": len(items)})
         await params.result_callback(knowledge_result(items))
 
-    async def followup(params: FunctionCallParams, name: str) -> None:
-        tool_calls.append(name)
-        args = params.arguments
+    async def send_information(params: FunctionCallParams) -> None:
+        tool_calls.append("send_information")
+        details = str(params.arguments.get("details") or "")[:2000]
         try:
-            if name == "book_slot":
-                await with_timeout(
-                    io.tools.book_slot(
-                        str(args.get("requested_time") or "")[:200],
-                        str(args.get("details") or "")[:2000],
-                    )
-                )
-            else:
-                await with_timeout(io.tools.send_information(str(args.get("details") or "")[:2000]))
+            await with_timeout(io.tools.send_information(details))
             result = {"ok": True, "note": "Saved. A person from the team will follow up."}
         except Exception:
-            log.warning("follow-up tool failed", extra={"tool": name})
+            log.warning("follow-up tool failed", extra={"tool": "send_information"})
             result = {"ok": False, "note": "Could not save it. Say the team will follow up."}
-        await to_browser({"type": "tool", "name": name, "ok": result["ok"]})
+        await to_browser({"type": "tool", "name": "send_information", "ok": result["ok"]})
         await params.result_callback(result)
 
-    async def send_information(params: FunctionCallParams) -> None:
-        await followup(params, "send_information")
+    async def check_slots(params: FunctionCallParams) -> None:
+        tool_calls.append("check_slots")
+        try:
+            day = str(params.arguments.get("date") or "")[:20]
+            result = slots_result(await with_timeout(io.tools.check_slots(day)))
+        except Exception:
+            log.warning("check_slots failed or timed out")
+            result = {
+                "can_book": False,
+                "note": "The calendar can't be reached right now. Don't offer times: ask what "
+                "suits them and say a person will call to confirm.",
+            }
+        await to_browser({"type": "tool", "name": "check_slots", "ok": result["can_book"]})
+        await params.result_callback(result)
 
     async def book_slot(params: FunctionCallParams) -> None:
-        await followup(params, "book_slot")
+        tool_calls.append("book_slot")
+        args = params.arguments
+        try:
+            data = await with_timeout(
+                io.tools.book_slot(
+                    str(args.get("date") or "")[:20],
+                    str(args.get("time") or "")[:10],
+                    str(args.get("name") or "")[:120],
+                    str(args.get("details") or "")[:2000],
+                )
+            )
+            result = booking_result(data)
+        except Exception:
+            log.warning("book_slot failed or timed out")
+            result = {
+                "booked": False,
+                "note": "It is not sure the booking was saved. Say a person from the team will "
+                "call to confirm the time; don't say it is booked.",
+            }
+        await to_browser({"type": "tool", "name": "book_slot", "ok": result["booked"]})
+        await params.result_callback(result)
 
     async def record_opt_out(params: FunctionCallParams) -> None:
         nonlocal opted_out
@@ -426,6 +452,7 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
 
     llm.register_function("retrieve_knowledge", retrieve_knowledge)
     llm.register_function("send_information", send_information)
+    llm.register_function("check_slots", check_slots)
     llm.register_function("book_slot", book_slot)
     llm.register_function("record_opt_out", record_opt_out)
     llm.register_function("end_call", end_call)

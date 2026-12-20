@@ -23,6 +23,7 @@ import {
 } from "../../auth/firebase";
 import { safeNext, withNext } from "../../auth/links";
 import { Button, Field, Input, LoadingBlock, Notice, cn } from "../../components/kit";
+import { AgreeLine } from "../legal/AgreeLine";
 import { AuthShell } from "./AuthPages";
 
 const link = "font-medium text-accent hover:underline";
@@ -371,6 +372,7 @@ export function FirebaseLoginPage({ register = false }: { register?: boolean }) 
           ))}
         </div>
         {tab === "email" ? <EmailForm register={register} onUser={onUser} /> : <PhoneForm onUser={onUser} />}
+        <AgreeLine k="auth.agree" />
       </div>
     </AuthShell>
   );

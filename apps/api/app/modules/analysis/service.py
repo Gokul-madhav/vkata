@@ -41,6 +41,7 @@ from app.modules.analysis.schema import (
     CallAnalysisResult,
     check_evidence,
 )
+from app.modules.appointments.models import Appointment
 from app.modules.calls.models import Call
 from app.modules.calls.state import TERMINAL
 from app.modules.conversations.models import FollowUpTask, TranscriptSegment, UsageRecord
@@ -215,6 +216,13 @@ async def analyse_call(
         await emit(
             session, call.organization_id, "call.analyzed", {"call_id": str(call_id)}, now=at
         )
+        row = await _row(session, call)
+        if what == "llm" and (
+            row.outcome in ("interested", "meeting_scheduled") or row.buying_intent == "high"
+        ):
+            await emit(
+                session, call.organization_id, "lead.interested", {"call_id": str(call_id)}, now=at
+            )
     return what
 
 
@@ -335,7 +343,11 @@ async def _followups(session: AsyncSession, call: Call, row: CallAnalysis) -> No
     existing = (
         await session.execute(select(FollowUpTask.kind).where(FollowUpTask.call_id == call.id))
     ).scalars()
-    for task in followups_for(row, set(existing)):
+    kinds = set(existing)
+    # The agent already booked it in the calendar: nothing left for a person to book.
+    if await session.scalar(select(Appointment.id).where(Appointment.call_id == call.id).limit(1)):
+        kinds.add("book_slot")
+    for task in followups_for(row, kinds):
         row_id = uuid.uuid4()
         session.add(
             FollowUpTask(

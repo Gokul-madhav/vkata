@@ -16,10 +16,11 @@ from app.common.embeddings import EmbeddingError, EmbeddingProvider
 from app.common.llm import ChatModel, ChatTurn, LLMError
 from app.core.errors import AppError
 from app.core.settings import ApiSettings
-from app.modules.agents.catalog import DEFAULT_TTS, TEST_CHAT_PROVIDERS, default_voice
+from app.modules.agents.catalog import DEFAULT_LLM, DEFAULT_TTS, TEST_CHAT_PROVIDERS, default_voice
 from app.modules.agents.config import AgentConfig, publish_problems
 from app.modules.agents.models import Agent, AgentVersion
 from app.modules.agents.personalize import TEST_NAME, personalize
+from app.modules.agents.platform import platform_providers, with_platform_providers
 from app.modules.agents.prompt import (
     TEMPLATE_VERSION,
     KnowledgeSnippet,
@@ -186,7 +187,7 @@ async def agent_out(session: AsyncSession, agent: Agent) -> AgentOut:
 async def create_agent(
     session: AsyncSession, ctx: OrgContext, name: str, config: AgentConfig, request: Request
 ) -> Agent:
-    config = prepare_config(config.model_dump())
+    config = prepare_config(await with_platform_providers(session, config.model_dump()))
     agent = Agent(
         organization_id=ctx.organization_id,
         name=name,
@@ -227,6 +228,8 @@ async def update_draft(
             {"current_revision": agent.draft_revision},
         )
     changed: list[str] = []
+    # The models are the platform admin's choice: whatever a business sends is ignored.
+    config_patch = {k: v for k, v in (config_patch or {}).items() if k != "providers"}
     if config_patch:
         merged = {**agent.draft_config, **config_patch}
         config = prepare_config(merged)
@@ -267,7 +270,8 @@ async def publish(
             select(func.max(AgentVersion.version_no)).where(AgentVersion.agent_id == agent.id)
         )
     ).scalar_one()
-    p = config.providers
+    p = await platform_providers(session)
+    config = config.model_copy(update={"providers": p})
     version = AgentVersion(
         organization_id=agent.organization_id,
         agent_id=agent.id,
@@ -370,14 +374,9 @@ async def test_chat(
     # {{name}} -> a sample name, as a real caller would hear it (agents/personalize.py).
     system, personal = personalize(system, {"greeting": config.greeting}, TEST_NAME)
     config = config.model_copy(update={"greeting": personal["greeting"]})
-    llm = config.providers.llm
-    if llm.provider not in TEST_CHAT_PROVIDERS:
-        raise AppError(
-            "provider_not_supported",
-            f"The text console can't run {llm.provider} models yet. Switch the agent's LLM to "
-            "Claude or a GPT model to test it here; other models are tested in the voice console.",
-            422,
-        )
+    llm = (await platform_providers(session)).llm
+    # Some models only run in the voice engine; the text console then uses the default one.
+    model = llm.model if llm.provider in TEST_CHAT_PROVIDERS else DEFAULT_LLM[1]
 
     query = body.messages[-1].content
     retrieval_error: str | None = None
@@ -403,7 +402,7 @@ async def test_chat(
     started = time.perf_counter()
     try:
         reply = await chat.reply(
-            model=llm.model, system=system, turns=turns, max_tokens=TEST_REPLY_MAX_TOKENS
+            model=model, system=system, turns=turns, max_tokens=TEST_REPLY_MAX_TOKENS
         )
     except LLMError as e:
         raise AppError("llm_error", str(e), 503 if e.retryable else 502) from e

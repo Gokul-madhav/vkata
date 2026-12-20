@@ -11,6 +11,7 @@ import {
   type CallAnalysis,
   type Evidence,
 } from "../../api/analysis";
+import { useAuth } from "../../auth/AuthProvider";
 import { errorLines } from "../../api/client";
 import { Badge, Button, ErrorState, Field, Input, LoadingBlock, Notice, Select, StatusPill, Textarea, jumpToSegment } from "../../components/kit";
 import { dateTime } from "../../lib/format";
@@ -162,6 +163,7 @@ export function AnalysisPanel({
   canRerun: boolean;
 }) {
   const { t } = useTranslation();
+  const { me } = useAuth();
   const label = useValueLabel();
   const qc = useQueryClient();
   const q = useQuery({
@@ -208,7 +210,7 @@ export function AnalysisPanel({
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
         <StatusPill tone={a.source === "llm" ? "warn" : "neutral"}>{t(`analysis.source.${a.source ?? "llm"}`)}</StatusPill>
-        {a.model && <span>{t("analysis.model", { model: a.model })}</span>}
+        {me?.platform_admin && a.model && <span>{t("analysis.model", { model: a.model })}</span>}
         {a.prompt_version && <span>· {t("analysis.prompt", { version: a.prompt_version })}</span>}
         {a.dropped_evidence > 0 && <span>· {t("analysis.dropped", { count: a.dropped_evidence })}</span>}
         <span className="ml-auto">{rerunButton}</span>

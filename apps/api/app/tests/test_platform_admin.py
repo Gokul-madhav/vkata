@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import AsyncIterator
 
 import httpx
 import pytest
 from fastapi import FastAPI
+from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.core.settings import ApiSettings
+from app.modules.agents.voice_test import TEST_TICKET_PREFIX
 from app.modules.members.roles import Role
 from app.tests.conftest import Factory
-from app.tests.phase4 import API
+from app.tests.phase4 import API, READY_AGENT
 
 ADMIN_EMAIL = "boss@vakta.example"
 
@@ -26,6 +29,7 @@ async def admin_on(app: FastAPI, settings: ApiSettings, engine: AsyncEngine) -> 
     app.state.settings = settings
     async with engine.begin() as conn:  # global tables the tests changed
         await conn.execute(text("DELETE FROM credit_packs"))
+        await conn.execute(text("DELETE FROM platform_settings"))
         await conn.execute(
             text(
                 "DELETE FROM subscriptions WHERE plan_id IN "
@@ -52,6 +56,47 @@ async def test_admin_area_is_hidden_from_others(
     unconfirmed = await factory.user(ADMIN_EMAIL, verified=False)
     r = await client.get(f"{API}/admin/orgs", headers=factory.headers(unconfirmed))
     assert r.status_code == 404
+
+
+async def test_admin_picks_the_models_for_everyone(
+    client: httpx.AsyncClient,
+    factory: Factory,
+    app: FastAPI,
+    admin_on: None,
+) -> None:
+    owner = await factory.user()
+    h = factory.headers(owner, await factory.org(owner))
+    # An agent published before the change.
+    r = await client.post(f"{API}/agents", json={"name": "Asha", "config": READY_AGENT}, headers=h)
+    agent = f"{API}/agents/{r.json()['id']}"
+    version = (await client.post(f"{agent}/publish", json={}, headers=h)).json()
+    url = f"{API}/admin/providers"
+    assert (await client.get(url, headers=h)).status_code == 404
+    assert (await client.put(url, json={}, headers=h)).status_code == 404
+    admin = await _admin(factory)
+    r = await client.get(url, headers=admin)
+    assert r.status_code == 200 and len(r.json()["options"]["llm"]) > 1
+    choice = r.json()["chosen"] | {"llm": {"provider": "openai", "model": "gpt-5.4-mini"}}
+
+    app.state.settings = app.state.settings.model_copy(update={"openai_api_key": SecretStr("")})
+    r = await client.put(url, json=choice, headers=admin)
+    assert r.status_code == 422 and r.json()["error"]["code"] == "provider_key_missing"
+    app.state.settings = app.state.settings.model_copy(update={"openai_api_key": SecretStr("k")})
+    assert (await client.put(url, json=choice, headers=admin)).status_code == 200
+    unknown = choice | {"llm": {"provider": "openai", "model": "gpt-x"}}
+    assert (await client.put(url, json=unknown, headers=admin)).status_code == 422
+
+    # The old agent runs on it at once; the business sees no list to choose from.
+    r = await client.post(
+        f"{agent}/test/voice-session",
+        json={"version_id": version["id"]},
+        headers=h,
+    )
+    assert r.status_code == 200, r.text
+    ticket = json.loads(await app.state.redis.get(TEST_TICKET_PREFIX + r.json()["ticket"]))
+    assert ticket["config"]["providers"]["llm"]["model"] == "gpt-5.4-mini"
+    catalog = (await client.get(f"{API}/agents/catalog", headers=h)).json()
+    assert [o["label"] for o in catalog["llm"]] == ["Standard"]
 
 
 async def test_admin_reviews_compliance_and_numbers(

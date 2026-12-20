@@ -128,6 +128,9 @@ export const INSIDE = [
     items: [
       ["Roles", "Owner, admin, manager, agent and viewer."],
       ["Google Sheets", "Finished calls can be added to your spreadsheet as new rows."],
+      ["WhatsApp", "Details, booking confirmations and missed-call messages from your own WhatsApp Business number."],
+      ["Google Calendar", "Bookings made by your agent appear in your calendar."],
+      ["Slack and HubSpot", "Interested leads in your Slack channel, and call notes on the person in HubSpot."],
       ["Webhooks", "Signed messages to your own software, retried if they fail."],
       ["Audit log", "A record of who changed what, which the app can't edit."],
       ["Private by design", "Every business sees only its own data, enforced in the database."],

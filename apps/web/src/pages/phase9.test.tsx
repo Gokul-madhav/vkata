@@ -39,8 +39,6 @@ const sheets: IntegrationState = {
   kind: "google_sheets",
   title: "Google Sheets",
   description: "Adds a row to a Google Sheet for every analysed call.",
-  available: false,
-  unavailable_reason: "Not set up on this server: add GOOGLE_OAUTH_CLIENT_ID.",
   status: "disconnected",
   account_email: null,
   spreadsheet_url: null,
@@ -133,8 +131,10 @@ describe("Phase 9 integrations", () => {
       },
     });
     renderApp("/integrations");
-    expect(await screen.findByText("Not set up on this server: add GOOGLE_OAUTH_CLIENT_ID.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Connect Google Sheets" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Connect Google Sheets" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Google client ID"), { target: { value: "1-a.apps.googleusercontent.com" } });
+    fireEvent.change(screen.getByLabelText("Google client secret"), { target: { value: "shh" } });
+    expect(screen.getByRole("button", { name: "Connect Google Sheets" })).toBeEnabled();
     fireEvent.change(screen.getByLabelText("URL"), { target: { value: "https://hooks.example.com/vkata" } });
     fireEvent.click(screen.getByRole("button", { name: "Add endpoint" }));
     expect(await screen.findByText("whsec_supersecretvalue")).toBeInTheDocument();

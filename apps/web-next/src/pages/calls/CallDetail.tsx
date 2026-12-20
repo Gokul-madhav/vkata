@@ -35,6 +35,7 @@ import {
   type Tone,
 } from "../../components/kit";
 import { dateTime } from "../../lib/format";
+import { formatDay, formatTime } from "../../lib/days";
 import { callStatusTone, useValueLabel } from "../../lib/labels";
 import { outcomeTone } from "../../lib/status";
 import { AnalysisPanel } from "./AnalysisPanel";
@@ -52,6 +53,8 @@ const BASIS_TONE: Record<CostLine["basis"], Tone> = { billed: "ok", estimate: "n
 
 function CostBreakdown({ cost }: { cost: CallCost }) {
   const { t } = useTranslation();
+  // Which vendors and models run the calls is for the platform admin only.
+  const vendors = Boolean(useAuth().me?.platform_admin);
   return (
     <div className="flex flex-col gap-3">
       <table className="w-full text-sm">
@@ -59,7 +62,7 @@ function CostBreakdown({ cost }: { cost: CallCost }) {
         <thead className="text-left text-xs text-muted">
           <tr>
             <th className="pb-2 font-medium">{t("call.costItem")}</th>
-            <th className="hidden pb-2 font-medium md:table-cell">{t("call.costHow")}</th>
+            {vendors && <th className="hidden pb-2 font-medium md:table-cell">{t("call.costHow")}</th>}
             <th className="pb-2 font-medium">{t("call.costType")}</th>
             <th className="pb-2 text-right font-medium">{t("call.costAmount")}</th>
           </tr>
@@ -68,10 +71,10 @@ function CostBreakdown({ cost }: { cost: CallCost }) {
           {cost.lines.map((l) => (
             <tr key={l.key} className="border-t border-line align-top">
               <td className="py-2 pr-3 font-medium">
-                {l.label}
-                <p className="text-xs font-normal text-muted md:hidden">{l.detail}</p>
+                {vendors ? l.label : t(`call.costLine.${l.key}`, { defaultValue: t("call.costItem") })}
+                {vendors && <p className="text-xs font-normal text-muted md:hidden">{l.detail}</p>}
               </td>
-              <td className="hidden py-2 pr-3 text-muted md:table-cell">{l.detail}</td>
+              {vendors && <td className="hidden py-2 pr-3 text-muted md:table-cell">{l.detail}</td>}
               <td className="py-2 pr-3">
                 <StatusPill tone={BASIS_TONE[l.basis]}>{t(`call.basis.${l.basis}`)}</StatusPill>
               </td>
@@ -82,7 +85,7 @@ function CostBreakdown({ cost }: { cost: CallCost }) {
         <tfoot>
           <tr className="border-t-2 border-line font-semibold">
             <td className="py-2">{t("call.costTotal")}</td>
-            <td className="hidden md:table-cell" />
+            {vendors && <td className="hidden md:table-cell" />}
             <td />
             <td className="py-2 text-right tabular-nums">
               {formatInr(cost.total_inr)}
@@ -95,7 +98,7 @@ function CostBreakdown({ cost }: { cost: CallCost }) {
         {cost.per_minute_inr && <>{t("call.perMinute", { amount: formatInr(cost.per_minute_inr) })} </>}
         {t("call.costNote", { rate: cost.usd_inr })}
       </p>
-      <Notice tone="warn" title={cost.notes.length ? t("call.notCounted") : undefined} lines={cost.notes} />
+      <Notice tone="warn" title={cost.notes.length ? t("call.notCounted") : undefined} lines={vendors ? cost.notes : []} />
     </div>
   );
 }
@@ -153,7 +156,7 @@ function Empty({ children }: { children: ReactNode }) {
 export function CallDetailView({ callId, compact = false }: { callId: string; compact?: boolean }) {
   const { t } = useTranslation();
   const label = useValueLabel();
-  const { org } = useAuth();
+  const { org, me } = useAuth();
   const canListen = org ? atLeast(org.role, "manager") : false;
   const canCorrect = org ? atLeast(org.role, "agent") : false;
   const player = useRef<AudioHandle>(null);
@@ -215,7 +218,7 @@ export function CallDetailView({ callId, compact = false }: { callId: string; co
     },
     { label: t("call.hangup"), value: [c.hangup_cause, c.hangup_source].filter(Boolean).join(" · ") || "—" },
     { label: t("call.endReason"), value: label(c.end_reason) },
-    { label: t("call.provider"), value: c.provider },
+    ...(me?.platform_admin ? [{ label: t("call.provider"), value: c.provider }] : []),
     { label: t("call.providerId"), value: <span className="break-all">{c.provider_call_id ?? "—"}</span> },
   ];
 
@@ -311,6 +314,21 @@ export function CallDetailView({ callId, compact = false }: { callId: string; co
           />
         )}
       </Card>
+      {(c.appointments ?? []).length > 0 && (
+        <Card title={t("nav.calendar")}>
+          <ul className="flex flex-col gap-2 text-sm">
+            {c.appointments?.map((a) => (
+              <li key={a.id} className="flex flex-wrap items-center gap-2 rounded-card border border-line px-3 py-2">
+                <Link to="/calendar" className="font-medium text-accent hover:underline">
+                  {formatDay(a.date, { weekday: "short", day: "numeric", month: "short" })}, {formatTime(a.time)}
+                </Link>
+                <span>{[a.name, a.details].filter(Boolean).join(" · ")}</span>
+                <span className="text-xs text-muted">· {label(a.status)}</span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
       <Card title={t("call.followups")}>
         {c.followups.length === 0 ? (
           <Empty>{t("call.noFollowups")}</Empty>

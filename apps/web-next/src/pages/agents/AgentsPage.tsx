@@ -22,7 +22,7 @@ import {
   Stepper,
   type Column,
 } from "../../components/kit";
-import { newAgentConfig, withVoices } from "../../lib/agentDraft";
+import { newAgentConfig, withoutBlankLines, withVoices } from "../../lib/agentDraft";
 import { dateTime } from "../../lib/format";
 import { BasicsSection, ComplianceSection, PersonaSection, RulesSection, useLanguageName, VoiceSection } from "./sections";
 
@@ -120,7 +120,7 @@ function Wizard({ catalog }: { catalog: Catalog }) {
   const [config, setConfig] = useState<AgentConfig>(() => newAgentConfig(catalog));
   const set = (patch: Partial<AgentConfig>) => setConfig((c) => withVoices({ ...c, ...patch }, catalog));
   const create = useMutation({
-    mutationFn: () => createAgent(name.trim(), config),
+    mutationFn: () => createAgent(name.trim(), withoutBlankLines(config)),
     onSuccess: async (agent) => {
       await qc.invalidateQueries({ queryKey: ["agents"] });
       navigate(`/agents/${agent.id}?tab=knowledge&created=1`);

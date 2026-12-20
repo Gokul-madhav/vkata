@@ -12,6 +12,7 @@ import {
   editOrgNumber,
   getAdminOrg,
   getAdminPacks,
+  getAdminProviders,
   getAdminSummary,
   grantCredits,
   listAdminNumbers,
@@ -21,12 +22,15 @@ import {
   grantAddon,
   removeOrgNumber,
   saveAdminAddon,
+  saveAdminProviders,
   reviewCompliance,
   saveAdminPacks,
   setOrgPlan,
   updateAdminPlan,
   type AdminPack,
   type AdminPlan,
+  type AdminProviders,
+  type ProviderRole,
   type NumberChange,
   type PlanInput,
 } from "../../api/admin";
@@ -57,7 +61,7 @@ import {
 } from "../../components/kit";
 import { dateOnly } from "../../lib/format";
 
-type Tab = "businesses" | "numbers" | "plans" | "packs" | "rules";
+type Tab = "businesses" | "numbers" | "plans" | "packs" | "providers" | "rules";
 
 const KYC_TONE: Record<KycStatus, Tone> = {
   approved: "ok",
@@ -1168,6 +1172,75 @@ function AddonPrices() {
   );
 }
 
+// ---------------------------------------------------------------- providers
+
+const ROLES: { key: ProviderRole; label: string; hint: string }[] = [
+  { key: "stt", label: "Listens (speech to text)", hint: "Turns the caller's speech into text." },
+  { key: "llm", label: "Thinks (AI model)", hint: "Decides what the agent says." },
+  { key: "tts", label: "Speaks (text to speech)", hint: "Turns the reply into a voice." },
+];
+
+function ProvidersEditor({ initial }: { initial: AdminProviders }) {
+  const qc = useQueryClient();
+  const [chosen, setChosen] = useState(initial.chosen);
+  const save = useMutation({
+    mutationFn: () => saveAdminProviders(chosen),
+    onSuccess: (r) => qc.setQueryData(["admin", "providers"], r),
+  });
+  return (
+    <Card title="Providers for every business">
+      <form
+        className="flex flex-col gap-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save.mutate();
+        }}
+      >
+        <p className="text-sm text-muted">
+          What you pick here runs every agent of every business, from their next call. Businesses can't see or change it.
+        </p>
+        <div className="grid gap-4 md:grid-cols-3">
+          {ROLES.map(({ key, label, hint }) => (
+            <Field key={key} label={label} hint={hint}>
+              {(props) => (
+                <Select
+                  {...props}
+                  value={`${chosen[key].provider}/${chosen[key].model}`}
+                  onChange={(e) => {
+                    const [provider = "", ...rest] = e.target.value.split("/");
+                    save.reset();
+                    setChosen({ ...chosen, [key]: { provider, model: rest.join("/") } });
+                  }}
+                >
+                  {initial.options[key].map((o) => (
+                    <option key={`${o.provider}/${o.model}`} value={`${o.provider}/${o.model}`}>
+                      {o.label}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+          ))}
+        </div>
+        <Errors error={save.error} />
+        <div className="flex items-center gap-3">
+          <Button type="submit" disabled={save.isPending}>
+            Save for everyone
+          </Button>
+          {save.isSuccess && <p className="text-xs text-ok">Saved. New calls use this now.</p>}
+        </div>
+      </form>
+    </Card>
+  );
+}
+
+function ProvidersTab() {
+  const q = useQuery({ queryKey: ["admin", "providers"], queryFn: getAdminProviders });
+  if (q.isPending) return <LoadingBlock rows={3} />;
+  if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+  return <ProvidersEditor initial={q.data} />;
+}
+
 // ---------------------------------------------------------------- platform rules
 
 const RULE_WORDS: Record<string, string> = {
@@ -1254,6 +1327,7 @@ export function AdminPage() {
           { value: "numbers", label: "Numbers" },
           { value: "plans", label: "Plans & prices" },
           { value: "packs", label: "Credit packs" },
+          { value: "providers", label: "Providers" },
           { value: "rules", label: "Platform rules" },
         ]}
       >
@@ -1262,6 +1336,7 @@ export function AdminPage() {
           {tab === "numbers" && <Numbers onOpen={setOpenOrg} />}
           {tab === "plans" && <Plans />}
           {tab === "packs" && <Packs />}
+          {tab === "providers" && <ProvidersTab />}
           {tab === "rules" &&
             (s ? <Rules platform={s.platform} /> : <LoadingBlock rows={4} />)}
         </div>

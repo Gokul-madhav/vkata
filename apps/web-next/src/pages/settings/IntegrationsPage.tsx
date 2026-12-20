@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, ExternalLink } from "lucide-react";
+import { Copy } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router";
@@ -7,11 +7,8 @@ import { useSearchParams } from "react-router";
 import { atLeast } from "../../api/auth";
 import { errorLines } from "../../api/client";
 import {
-  EVENT_TYPES,
-  connectSheets,
   createEndpoint,
   deleteEndpoint,
-  disconnectSheets,
   listDeliveries,
   listEndpoints,
   listIntegrations,
@@ -19,16 +16,13 @@ import {
   rotateSecret,
   sendTestEvent,
   updateEndpoint,
-  updateSheets,
   type Endpoint,
   type EventType,
-  type IntegrationState,
 } from "../../api/integrations";
 import { useAuth } from "../../auth/AuthProvider";
 import {
   Button,
   Card,
-  Checkbox,
   ConfirmDialog,
   DataTable,
   EmptyState,
@@ -40,86 +34,13 @@ import {
   Notice,
   PageHeader,
   StatusPill,
-  Switch,
   type Column,
 } from "../../components/kit";
 import { dateTime } from "../../lib/format";
+import { AppCard, EventPicker } from "./IntegrationApps";
 
 const STATUS_TONE = { succeeded: "ok", failed: "bad", retrying: "warn", pending: "neutral" } as const;
-const CALLBACK_TONE: Record<string, "ok" | "bad"> = { connected: "ok", expired: "bad", denied: "bad", forbidden: "bad", google: "bad" };
-
-function EventPicker({ value, onChange }: { value: EventType[]; onChange: (v: EventType[]) => void }) {
-  const { t } = useTranslation();
-  return (
-    <fieldset className="flex flex-col gap-1.5">
-      <legend className="mb-1 text-[13px] font-medium">{t("integrations.events")}</legend>
-      {EVENT_TYPES.map((e) => (
-        <Checkbox
-          key={e}
-          label={`${e} — ${t(`integrations.event.${e}`, { defaultValue: e })}`}
-          checked={value.includes(e)}
-          onChange={(ev) => onChange(ev.target.checked ? [...value, e] : value.filter((x) => x !== e))}
-        />
-      ))}
-    </fieldset>
-  );
-}
-
-function SheetsCard({ it }: { it: IntegrationState }) {
-  const { t } = useTranslation();
-  const qc = useQueryClient();
-  const refresh = () => void qc.invalidateQueries({ queryKey: ["integrations"] });
-  const connect = useMutation({ mutationFn: connectSheets, onSuccess: ({ authorize_url }) => window.location.assign(authorize_url) });
-  const patch = useMutation({ mutationFn: updateSheets, onSuccess: refresh });
-  const disconnect = useMutation({ mutationFn: disconnectSheets, onSuccess: refresh });
-  const connected = it.status !== "disconnected";
-  return (
-    <Card
-      title={it.title}
-      action={
-        connected ? (
-          <Button variant="danger" size="sm" onClick={() => disconnect.mutate()} disabled={disconnect.isPending}>
-            {t("integrations.disconnect")}
-          </Button>
-        ) : (
-          <Button size="sm" onClick={() => connect.mutate()} disabled={!it.available || connect.isPending}>
-            {t("integrations.connectSheets")}
-          </Button>
-        )
-      }
-    >
-      <div className="flex flex-col gap-3 text-sm">
-        <div className="flex flex-wrap items-center gap-2">
-          <StatusPill tone={it.status === "connected" ? "ok" : it.status === "error" ? "bad" : "neutral"}>{t(`integrations.status.${it.status}`)}</StatusPill>
-          <span className="text-muted">{it.description}</span>
-        </div>
-        {!it.available && !connected && <Notice tone="info" lines={[it.unavailable_reason ?? ""]} />}
-        <Notice tone="bad" lines={it.last_error ? [it.last_error] : []} />
-        {connected && (
-          <>
-            <p>
-              {t("integrations.signedInAs", { email: it.account_email ?? "?" })}
-              {it.spreadsheet_url && (
-                <>
-                  {" · "}
-                  <a href={it.spreadsheet_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-accent hover:underline">
-                    {t("integrations.openSheet")}
-                    <ExternalLink className="size-3.5" aria-hidden />
-                  </a>
-                </>
-              )}
-              {it.last_delivery_at && <span className="text-muted"> · {t("integrations.lastRow", { at: dateTime(it.last_delivery_at) })}</span>}
-            </p>
-            <EventPicker value={it.events} onChange={(events) => events.length && patch.mutate({ events })} />
-            <Switch label={t("integrations.fullPhone")} checked={it.include_phone} onChange={(include_phone) => patch.mutate({ include_phone })} />
-          </>
-        )}
-        <Notice tone="bad" lines={[connect, patch, disconnect].flatMap((m) => (m.isError ? errorLines(m.error) : []))} />
-        {!connected && it.available && !it.last_error && <p className="text-muted">{t("integrations.notConnected")}</p>}
-      </div>
-    </Card>
-  );
-}
+const CALLBACK_TONE: Record<string, "ok" | "bad"> = { connected: "ok", calendar: "ok", expired: "bad", denied: "bad", forbidden: "bad", google: "bad", keys: "bad", api: "bad" };
 
 function EndpointRow({ e, onSecret }: { e: Endpoint; onSecret: (s: string) => void }) {
   const { t } = useTranslation();
@@ -308,7 +229,7 @@ function DeliveryLog() {
         <span className="text-xs">
           {d.last_status_code && `HTTP ${d.last_status_code}`}
           {d.response_ms !== null && ` · ${d.response_ms} ms`}
-          {d.last_error && <span className="block text-bad">{d.last_error}</span>}
+          {d.last_error && <span className={d.status === "succeeded" ? "block text-muted" : "block text-bad"}>{d.last_error}</span>}
         </span>
       ),
       csv: (d) => d.last_status_code ?? "",
@@ -363,7 +284,8 @@ export function IntegrationsPage() {
   const isAdmin = org ? atLeast(org.role, "admin") : false;
   const [params] = useSearchParams();
   const integrations = useQuery({ queryKey: ["integrations"], queryFn: listIntegrations, enabled: isAdmin });
-  const resultKey = params.get("connected") ? "connected" : params.get("error");
+  const done = params.get("connected");
+  const resultKey = done ? (done === "google_calendar" ? "calendar" : "connected") : params.get("error");
   const tone = resultKey ? CALLBACK_TONE[resultKey] : undefined;
   return (
     <>
@@ -378,7 +300,7 @@ export function IntegrationsPage() {
           ) : integrations.isError ? (
             <ErrorState error={integrations.error} onRetry={() => void integrations.refetch()} />
           ) : (
-            integrations.data.map((it) => <SheetsCard key={it.kind} it={it} />)
+            integrations.data.map((it) => <AppCard key={it.kind} it={it} />)
           )}
           <Webhooks />
           <DeliveryLog />

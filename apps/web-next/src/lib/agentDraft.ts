@@ -53,3 +53,14 @@ export function withVoices(config: AgentConfig, catalog: Catalog): AgentConfig {
   for (const lang of config.languages) voices[lang] = config.voices[lang] ?? available[lang]?.[0];
   return { ...config, voices };
 }
+
+/** A line that was added but left empty is not saved. */
+export function withoutBlankLines(c: AgentConfig): AgentConfig {
+  const filled = (x: string) => Boolean(x.trim());
+  return {
+    ...c,
+    conversation_rules: c.conversation_rules.filter(filled),
+    end_call_conditions: c.end_call_conditions.filter(filled),
+    objection_handling: c.objection_handling.filter((o) => filled(o.objection) || filled(o.response)),
+  };
+}

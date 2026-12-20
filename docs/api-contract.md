@@ -141,6 +141,10 @@ Per-campaign contact lists (`/campaigns/{id}/contacts`) are deferred to Phase 8;
 | GET/POST/PATCH/DELETE | /integrations/webhooks[/{id}] | admin | WebhookEndpointIn → WebhookEndpointOut (secret shown once) |
 | GET | /integrations/webhooks/{id}/deliveries | admin | — → Page[DeliveryOut] |
 | POST | /integrations/webhooks/{id}/deliveries/{did}/replay | admin | — → DeliveryOut |
+| GET | /integrations | admin | — → IntegrationOut[] (Sheets, Calendar, WhatsApp, Slack, HubSpot) |
+| POST | /integrations/{kind}/connect | admin | Google: client_id, client_secret (empty = the saved ones) → authorize_url; others: the pasted key → IntegrationOut |
+| PATCH/DELETE | /integrations/{kind} | admin | events, include_phone (Sheets, Slack) / disconnect |
+| GET · PUT · POST | /integrations/whatsapp/templates · /messages · /test | admin | approved templates · which messages are on · test to the team number |
 | GET | /billing/subscription · /usage | owner, admin | — → SubscriptionOut / UsageReport |
 | GET | /audit-logs | admin | filters → Page[AuditLogOut] |
 
@@ -179,7 +183,8 @@ Prefix `/internal/v1`. Auth is a service JWT (`aud=internal`, short-lived, signe
 | POST | /internal/v1/calls/{call_id}/completed | Final flush: usage (STT s, tokens, TTS chars), end reason |
 | POST | /internal/v1/calls/{call_id}/tools/retrieve-knowledge | `{query, k}` → chunks (org + agent scoped) |
 | POST | /internal/v1/calls/{call_id}/tools/send-information | Creates a follow-up task |
-| POST | /internal/v1/calls/{call_id}/tools/book-slot | **Stub**: creates a follow-up task until a calendar integration exists |
+| POST | /internal/v1/calls/{call_id}/tools/check-slots | `{date?}` → free times in the live calendar |
+| POST | /internal/v1/calls/{call_id}/tools/book-slot | `{date, time, name?, details?}` → books it, or the nearest free times; a follow-up when agent booking is off |
 | POST | /internal/v1/calls/{call_id}/tools/record-opt-out | Immediate suppression + revocation of consent |
 | POST | /internal/v1/calls/{call_id}/tools/transfer-to-human | Plivo transfer (method to be verified, Phase 6) |
 | POST | /internal/v1/calls/{call_id}/tools/end-call | Ends the call via the provider |

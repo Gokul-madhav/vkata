@@ -134,6 +134,8 @@ export interface CallDetail extends CallSummary {
   turn_metrics: TurnMetric[];
   usage: Usage[];
   followups: FollowUp[];
+  /** Booked in the calendar by the agent on this call (organization time). */
+  appointments?: { id: string; date: string; time: string; status: string; name: string; details: string }[];
   contact: { id: string; name: string } | null;
   campaign: { id: string; name: string } | null;
   agent: { id: string; name: string; version_no: number } | null;

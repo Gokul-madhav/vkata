@@ -3,6 +3,7 @@ import {
   Blocks,
   BookOpen,
   Building2,
+  CalendarDays,
   CreditCard,
   Hash,
   House,
@@ -53,6 +54,7 @@ export const NAV: NavGroup[] = [
     items: [
       { to: "/calls", label: "nav.calls", icon: Phone },
       { to: "/followups", label: "nav.followups", icon: Inbox },
+      { to: "/calendar", label: "nav.calendar", icon: CalendarDays },
       { to: "/analytics", label: "nav.analytics", icon: BarChart3 },
     ],
   },

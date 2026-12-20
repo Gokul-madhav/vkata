@@ -23,7 +23,16 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.database.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 from app.database.tenant import TenantMixin
 
-EVENT_TYPES = ("call.completed", "call.analyzed", "followup.created")
+EVENT_TYPES = (
+    "call.completed",
+    "call.analyzed",
+    "call.missed",
+    "lead.interested",
+    "followup.created",
+    "information.requested",
+    "appointment.booked",
+    "appointment.updated",
+)
 DELIVERY_STATUSES = ("pending", "retrying", "succeeded", "failed")
 
 

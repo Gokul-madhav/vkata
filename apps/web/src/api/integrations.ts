@@ -60,8 +60,6 @@ export interface IntegrationState {
   kind: string;
   title: string;
   description: string;
-  available: boolean;
-  unavailable_reason: string | null;
   status: "connected" | "error" | "disconnected";
   account_email: string | null;
   spreadsheet_url: string | null;
@@ -70,6 +68,8 @@ export interface IntegrationState {
   last_error: string | null;
   last_delivery_at: string | null;
   connected_at: string | null;
+  redirect_url?: string | null;
+  has_client?: boolean;
 }
 
 export const listEndpoints = () => apiRequest<Endpoint[]>("GET", "/api/v1/webhooks/endpoints");
@@ -85,7 +85,9 @@ export const listDeliveries = (q: { status?: string; page?: number } = {}) =>
 export const replayDelivery = (id: string) => apiRequest<Delivery>("POST", `/api/v1/webhooks/deliveries/${id}/replay`);
 
 export const listIntegrations = () => apiRequest<IntegrationState[]>("GET", "/api/v1/integrations");
-export const connectSheets = () => apiRequest<{ authorize_url: string }>("POST", "/api/v1/integrations/google-sheets/connect");
+/** The business's own Google OAuth client; no keys = the ones it saved before. */
+export const connectSheets = (keys: { client_id?: string; client_secret?: string }) =>
+  apiRequest<{ authorize_url: string }>("POST", "/api/v1/integrations/google-sheets/connect", { body: keys });
 export const updateSheets = (body: { events?: EventType[]; include_phone?: boolean }) =>
   apiRequest<IntegrationState>("PATCH", "/api/v1/integrations/google-sheets", { body });
 export const disconnectSheets = () => apiRequest<IntegrationState>("DELETE", "/api/v1/integrations/google-sheets");

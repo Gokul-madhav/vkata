@@ -3,6 +3,7 @@
 from app.common.idempotency import IdempotencyKey
 from app.modules.agents.models import Agent, AgentVersion
 from app.modules.analysis.models import AnalysisCorrection, AnalysisQueue, CallAnalysis
+from app.modules.appointments.models import Appointment
 from app.modules.audit.models import AuditLog
 from app.modules.auth.models import RefreshToken, User
 from app.modules.billing.models import Plan, Subscription, UsageDaily
@@ -33,12 +34,14 @@ from app.modules.integrations.models import (
 from app.modules.knowledge.models import KnowledgeChunk, KnowledgeDocument
 from app.modules.members.models import Invitation, OrganizationMember
 from app.modules.organizations.models import Organization
+from app.modules.platform_admin.models import PlatformSetting
 
 __all__ = [
     "Agent",
     "AgentVersion",
     "AnalysisCorrection",
     "AnalysisQueue",
+    "Appointment",
     "AuditLog",
     "Call",
     "CallAnalysis",
@@ -69,6 +72,7 @@ __all__ = [
     "OutboundDelivery",
     "PhoneNumber",
     "Plan",
+    "PlatformSetting",
     "Recording",
     "RefreshToken",
     "Subscription",

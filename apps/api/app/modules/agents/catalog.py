@@ -107,24 +107,24 @@ def default_voice(tts_model: str, language: str) -> str | None:
     return voices[0] if voices else None
 
 
-def catalog() -> dict[str, object]:
-    """Served to the web app so its dropdowns match what the api accepts."""
+def catalog(chosen: dict[str, dict[str, str]]) -> dict[str, object]:
+    """Served to the web app so its dropdowns match what the api accepts. Models: only the ones
+    the platform admin chose (agents/platform.py), so businesses have nothing to pick."""
     return {
         "languages": [{"code": c, "label": n} for c, n in LANGUAGES.items()],
         "audio_formats": [{"code": c, "label": n} for c, n in AUDIO_FORMATS.items()],
         "ambient_sounds": [{"code": c, "label": n} for c, n in AMBIENT_SOUNDS.items()],
-        "stt": _models(STT_MODELS),
-        "llm": _models(LLM_MODELS),
-        "tts": _models(TTS_MODELS),
+        **{role: [{**choice, "label": "Standard"}] for role, choice in chosen.items()},
         "voices": TTS_VOICES,
         "voice_details": TTS_VOICE_DETAILS,
-        "defaults": {
-            "stt": {"provider": DEFAULT_STT[0], "model": DEFAULT_STT[1]},
-            "llm": {"provider": DEFAULT_LLM[0], "model": DEFAULT_LLM[1]},
-            "tts": {"provider": DEFAULT_TTS[0], "model": DEFAULT_TTS[1]},
-        },
+        "defaults": chosen,
         "test_chat_providers": sorted(TEST_CHAT_PROVIDERS),
     }
+
+
+def model_options() -> dict[str, list[dict[str, str]]]:
+    """Every model on offer, for the platform admin only."""
+    return {"stt": _models(STT_MODELS), "llm": _models(LLM_MODELS), "tts": _models(TTS_MODELS)}
 
 
 def _models(table: dict[str, dict[str, str]]) -> list[dict[str, str]]:

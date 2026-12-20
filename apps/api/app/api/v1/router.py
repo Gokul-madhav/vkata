@@ -7,6 +7,7 @@ from app.modules.agent_builder.router import router as agent_builder_router
 from app.modules.agents.router import router as agents_router
 from app.modules.analysis.router import router as analysis_router
 from app.modules.analytics.router import router as analytics_router
+from app.modules.appointments.router import router as calendar_router
 from app.modules.assistant.router import router as assistant_router
 from app.modules.audit.router import router as audit_router
 from app.modules.auth.router import router as auth_router
@@ -47,6 +48,7 @@ api_v1.include_router(telephony_router)
 api_v1.include_router(analysis_router)
 api_v1.include_router(analytics_router)
 api_v1.include_router(followups_router)
+api_v1.include_router(calendar_router)
 api_v1.include_router(billing_router)
 api_v1.include_router(integrations_router)
 api_v1.include_router(instant_router)

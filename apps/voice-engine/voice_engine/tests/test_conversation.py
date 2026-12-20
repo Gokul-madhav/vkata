@@ -28,7 +28,9 @@ from voice_engine.conversation.providers import (
 from voice_engine.conversation.reporting import CallReport, UsageObserver, turn_from_breakdown
 from voice_engine.conversation.tools import (
     DryRunBackend,
+    booking_result,
     knowledge_result,
+    slots_result,
     tools_for,
     voice_system_prompt,
 )
@@ -129,11 +131,33 @@ async def test_dry_run_backend_changes_nothing() -> None:
     async def retrieve(q: str) -> list[dict[str, Any]]:
         return [{"document_title": "t", "content": q}]
 
-    b = DryRunBackend(retrieve)
+    async def slots(date: str) -> dict[str, Any]:
+        day = {"date": "2026-12-21", "label": "Monday 21 December", "times": ["10:00"]}
+        return {"agent_booking": True, "now": "Saturday", "days": [day]}
+
+    b = DryRunBackend(retrieve, slots)
     assert await b.retrieve("pool?") == [{"document_title": "t", "content": "pool?"}]
     await b.record_opt_out()
+    taken = booking_result(await b.book_slot("2026-12-21", "11:00", "", ""))
+    assert not taken["booked"] and taken["free"][0]["free_times"] == ["10:00"]
+    assert b.actions == ["record_opt_out"]
     res = await b.transfer("wants a person")
     assert not res.transferred and b.actions == ["record_opt_out", "transfer_to_human"]
+
+
+def test_the_agent_only_says_booked_when_it_is() -> None:
+    day = {"date": "2026-12-21", "label": "Monday 21 December", "times": ["10:00", "10:30"]}
+    seen = slots_result({"agent_booking": True, "now": "x", "days": [day]})
+    assert seen["can_book"] and seen["days"][0]["free_times"] == ["10:00", "10:30"]
+    assert not slots_result({"agent_booking": True, "days": []})["can_book"]
+    assert not slots_result({"agent_booking": False, "days": []})["can_book"]
+    ok = booking_result({"booked": True, "when": "Monday 21 December, 10:00 AM"})
+    assert ok["booked"] and ok["when"].startswith("Monday")
+    request = booking_result({"booked": False, "followup_id": "f"})
+    assert not request["booked"] and "confirm" in request["note"]
+    names = [t.name for t in tools_for(True).standard_tools]
+    assert "check_slots" in names and names[-1] == "end_call"
+    assert "check_slots" in voice_system_prompt("base", False)
 
 
 def test_service_token_pins_the_call() -> None:

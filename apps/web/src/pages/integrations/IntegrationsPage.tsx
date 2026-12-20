@@ -41,6 +41,8 @@ const CALLBACK_MESSAGES: Record<string, { tone: "ok" | "bad"; text: string }> = 
   denied: { tone: "bad", text: "Google access was not granted." },
   forbidden: { tone: "bad", text: "Only an admin of this organization can connect Google Sheets." },
   google: { tone: "bad", text: "Google refused the connection. Check the OAuth client settings and try again." },
+  keys: { tone: "bad", text: "Google did not accept the client ID or client secret. Copy both again." },
+  api: { tone: "bad", text: "The Google Sheets API is not switched on in your Google Cloud project." },
 };
 
 const STATUS_TONE = { succeeded: "ok", failed: "bad", retrying: "warn", pending: "neutral" } as const;
@@ -67,8 +69,10 @@ function EventPicker({ value, onChange, name }: { value: EventType[]; onChange: 
 function SheetsCard({ it }: { it: IntegrationState }) {
   const qc = useQueryClient();
   const refresh = () => void qc.invalidateQueries({ queryKey: ["integrations"] });
+  const [id, setId] = useState("");
+  const [secret, setSecret] = useState("");
   const connect = useMutation({
-    mutationFn: connectSheets,
+    mutationFn: () => connectSheets(id || secret ? { client_id: id, client_secret: secret } : {}),
     onSuccess: ({ authorize_url }) => window.location.assign(authorize_url),
   });
   const patch = useMutation({ mutationFn: updateSheets, onSuccess: refresh });
@@ -91,13 +95,28 @@ function SheetsCard({ it }: { it: IntegrationState }) {
             Disconnect
           </Button>
         ) : (
-          <Button variant="primary" onClick={() => connect.mutate()} disabled={!it.available || connect.isPending}>
+          <Button variant="primary" onClick={() => connect.mutate()} disabled={connect.isPending || !((id && secret) || (it.has_client && !id && !secret))}>
             Connect Google Sheets
           </Button>
         )
       }
     >
-      {!it.available && !connected && <Alert tone="info">{it.unavailable_reason}</Alert>}
+      {!connected && (
+        <div className="flex flex-col gap-3 text-sm">
+          <p className="text-muted">
+            {it.has_client ? "Your Google keys are saved. Connect, or paste different ones." : "Paste the client ID and secret of your own Google OAuth client."} Redirect URI:{" "}
+            <code className="text-xs break-all">{it.redirect_url}</code>
+          </p>
+          <label className="flex flex-col gap-1">
+            Google client ID
+            <input className={controlClass} autoComplete="off" value={id} onChange={(e) => setId(e.target.value.trim())} />
+          </label>
+          <label className="flex flex-col gap-1">
+            Google client secret
+            <input className={controlClass} type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value.trim())} />
+          </label>
+        </div>
+      )}
       {it.last_error && <Alert tone="bad">{it.last_error}</Alert>}
       {connected && (
         <div className="flex flex-col gap-3 text-sm">
@@ -123,9 +142,6 @@ function SheetsCard({ it }: { it: IntegrationState }) {
       <ErrorAlert
         lines={[connect, patch, disconnect].flatMap((m) => (m.isError ? errorLines(m.error) : []))}
       />
-      {!connected && it.available && !it.last_error && (
-        <p className="text-sm text-muted">Not connected. Connect to start sending rows.</p>
-      )}
     </Panel>
   );
 }
@@ -407,7 +423,9 @@ export function IntegrationsPage() {
           ) : integrations.isError ? (
             <ErrorAlert lines={errorLines(integrations.error)} />
           ) : (
-            integrations.data.map((it) => <SheetsCard key={it.kind} it={it} />)
+            integrations.data
+              .filter((it) => it.kind === "google_sheets") // the other apps are in web-next only
+              .map((it) => <SheetsCard key={it.kind} it={it} />)
           )}
           <Webhooks />
           <DeliveryLog />

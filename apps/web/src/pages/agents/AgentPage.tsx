@@ -35,7 +35,6 @@ import {
   BasicsSection,
   ComplianceSection,
   PersonaSection,
-  ProvidersSection,
   RulesSection,
   VoiceSection,
 } from "./sections";
@@ -47,12 +46,11 @@ const TABS = [
   { key: "voice", label: "Language & voice" },
   { key: "rules", label: "Rules" },
   { key: "compliance", label: "Disclosures" },
-  { key: "providers", label: "Providers" },
   { key: "knowledge", label: "Knowledge" },
   { key: "versions", label: "Versions" },
 ] as const;
 type TabKey = (typeof TABS)[number]["key"];
-const EDIT_TABS: TabKey[] = ["overview", "persona", "voice", "rules", "compliance", "providers"];
+const EDIT_TABS: TabKey[] = ["overview", "persona", "voice", "rules", "compliance"];
 
 
 function PublishPanel({ agent, onDone }: { agent: Agent; onDone: () => void }) {
@@ -109,8 +107,6 @@ function Overview({ agent, canEdit }: { agent: Agent; canEdit: boolean }) {
         </dd>
         <dt className="text-muted">Languages</dt>
         <dd>{agent.config.languages.map((l) => LANGUAGE_LABELS[l]).join(", ")}</dd>
-        <dt className="text-muted">Conversation model</dt>
-        <dd>{agent.config.providers.llm.model}</dd>
       </dl>
       {agent.publish_problems.length > 0 && canEdit && (
         <Alert tone="warn" title="Before you can publish">
@@ -269,7 +265,6 @@ function Editor({ agent, catalog }: { agent: Agent; catalog: Catalog }) {
             {tab === "voice" && <VoiceSection {...props} />}
             {tab === "rules" && <RulesSection {...props} />}
             {tab === "compliance" && <ComplianceSection {...props} />}
-            {tab === "providers" && <ProvidersSection {...props} />}
           </Panel>
         ) : tab === "knowledge" ? (
           <KnowledgePanel agentId={agent.id} canEdit={canEdit} />

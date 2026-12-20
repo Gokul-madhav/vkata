@@ -137,7 +137,7 @@ export const PHASES: Phase[] = [
       { text: "Billing & usage: plan, minutes/agents/seats meters, usage per metric, minutes per day.", to: "/billing" },
       { text: "Integrations: add a webhook endpoint (e.g. webhook.site), copy the secret, send a test event.", to: "/integrations" },
       { text: "Place a test call: the delivery log shows call.completed and call.analyzed; replay one.", to: "/integrations" },
-      { text: "Google Sheets: add GOOGLE_OAUTH_* to .env, connect, then check a row per analysed call.", to: "/integrations" },
+      { text: "Google Sheets: paste your Google client ID and secret, connect, then check a row per analysed call.", to: "/integrations" },
     ],
   },
   {

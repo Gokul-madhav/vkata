@@ -4,7 +4,6 @@ import {
   AudioLines,
   BookOpen,
   CheckCircle2,
-  Cpu,
   FileText,
   FlaskConical,
   Gauge,
@@ -59,18 +58,18 @@ import {
   cn,
 } from "../../components/kit";
 import { usePageTour, type TourStep } from "../../app/tour";
-import { withVoices } from "../../lib/agentDraft";
+import { withoutBlankLines, withVoices } from "../../lib/agentDraft";
 import { dateTime } from "../../lib/format";
 import { InboundPanel } from "./InboundPanel";
 import { InstantPanel } from "./InstantPanel";
 import { KnowledgePanel } from "./KnowledgePanel";
 import { AssistantPanel } from "./AssistantPanel";
 import { Section, TabIntro } from "./layout";
-import { BasicsSection, ComplianceSection, FlowSection, PersonaSection, ProvidersSection, RulesSection, useLanguageName, VoiceSection } from "./sections";
+import { BasicsSection, ComplianceSection, FlowSection, PersonaSection, RulesSection, useLanguageName, VoiceSection } from "./sections";
 
-const TABS = ["overview", "flow", "persona", "voice", "rules", "compliance", "providers", "knowledge", "instant", "incoming", "versions"] as const;
+const TABS = ["overview", "flow", "persona", "voice", "rules", "compliance", "knowledge", "instant", "incoming", "versions"] as const;
 type TabKey = (typeof TABS)[number];
-const EDIT_TABS: TabKey[] = ["overview", "flow", "persona", "voice", "rules", "compliance", "providers"];
+const EDIT_TABS: TabKey[] = ["overview", "flow", "persona", "voice", "rules", "compliance"];
 const TAB_ICONS: Record<TabKey, ReactNode> = {
   overview: <Target className="size-4" aria-hidden />,
   flow: <Route className="size-4" aria-hidden />,
@@ -78,7 +77,6 @@ const TAB_ICONS: Record<TabKey, ReactNode> = {
   voice: <AudioLines className="size-4" aria-hidden />,
   rules: <ListChecks className="size-4" aria-hidden />,
   compliance: <ShieldCheck className="size-4" aria-hidden />,
-  providers: <Cpu className="size-4" aria-hidden />,
   knowledge: <BookOpen className="size-4" aria-hidden />,
   instant: <PhoneOutgoing className="size-4" aria-hidden />,
   incoming: <PhoneIncoming className="size-4" aria-hidden />,
@@ -155,7 +153,6 @@ function OverviewFacts({ agent, canEdit }: { agent: Agent; canEdit: boolean }) {
                 : t("agent.notPublished"),
             },
             { label: t("agents.languages"), value: agent.config.languages.map(lang).join(", ") },
-            { label: t("agent.f.provider_llm"), value: agent.config.providers.llm.model },
             { label: t("agent.flow.steps"), value: String(agent.config.call_flow.length) },
             { label: t("agent.flow.fields"), value: String(agent.config.capture_fields.length) },
           ]}
@@ -285,7 +282,7 @@ function Editor({
   useEffect(() => onDirty(dirty), [dirty, onDirty]);
 
   const save = useMutation({
-    mutationFn: () => updateAgent(agent.id, { name: name.trim(), config, expected_revision: agent.draft_revision }),
+    mutationFn: () => updateAgent(agent.id, { name: name.trim(), config: withoutBlankLines(config), expected_revision: agent.draft_revision }),
     onSuccess: async (updated) => {
       qc.setQueryData(["agent", agent.id], updated);
       await qc.invalidateQueries({ queryKey: ["agents"] });
@@ -422,8 +419,6 @@ function Editor({
           <RulesSection {...props} />
         ) : tab === "compliance" ? (
           <ComplianceSection {...props} />
-        ) : tab === "providers" ? (
-          <ProvidersSection {...props} />
         ) : tab === "knowledge" ? (
           <>
             <TabIntro icon={<BookOpen />} title={t("agent.ui.knowledge")} text={t("agent.ui.knowledgeIntro")} />

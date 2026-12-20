@@ -30,6 +30,7 @@ from app.modules.agents.catalog import catalog
 from app.modules.agents.config import publish_problems
 from app.modules.agents.models import Agent, AgentVersion
 from app.modules.agents.personalize import TEST_NAME, personalize
+from app.modules.agents.platform import platform_providers, with_platform_providers
 from app.modules.agents.prompt import TEMPLATE_VERSION, build_system_prompt
 from app.modules.agents.schemas import (
     AgentCreate,
@@ -44,6 +45,7 @@ from app.modules.agents.schemas import (
     VersionSummary,
 )
 from app.modules.agents.voice_test import TEST_TICKET_PREFIX, new_test_ticket
+from app.modules.appointments.service import load_org, today_note
 from app.modules.audit import actions
 from app.modules.audit.service import record
 from app.modules.billing import service as billing
@@ -54,9 +56,9 @@ router = APIRouter(prefix="/agents", tags=["agents"])
 
 
 @router.get("/catalog")
-async def get_catalog(_: Viewer) -> dict[str, Any]:
-    """Languages, voices and provider models an agent may use."""
-    return catalog()
+async def get_catalog(_: Viewer, session: SessionDep) -> dict[str, Any]:
+    """Languages and voices an agent may use. The models are the platform's choice, not listed."""
+    return catalog((await platform_providers(session)).model_dump())
 
 
 @router.get("", response_model=Page[AgentSummary])
@@ -249,6 +251,8 @@ async def voice_test_session(
             raise AppError("not_ready", " ".join(problems), 422)
     # A test has no contact: {{name}} becomes a sample name, as a real caller would hear it.
     system, config = personalize(system, config, TEST_NAME)
+    system += today_note(await load_org(session, ctx.organization_id))
+    config = await with_platform_providers(session, config)
     ticket = new_test_ticket()
     payload = {
         "organization_id": str(ctx.organization_id),

@@ -263,7 +263,10 @@ async def _serve_browser_test(
         async def retrieve(query: str) -> list[dict[str, Any]]:
             return await api.test_retrieve(agent.organization_id, agent.agent_id, query)
 
-        tools = DryRunBackend(retrieve)
+        async def slots(date: str) -> dict[str, Any]:
+            return await api.test_slots(agent.organization_id, date)
+
+        tools = DryRunBackend(retrieve, slots)
 
         async def no_event(_kind: str, _detail: str = "") -> None:
             return None

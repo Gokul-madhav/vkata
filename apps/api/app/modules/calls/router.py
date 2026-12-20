@@ -11,6 +11,7 @@ import asyncio
 import dataclasses
 import uuid
 from typing import Annotated
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import ColumnElement, exists, func, or_, select
@@ -32,12 +33,15 @@ from app.core.settings import ApiSettings
 from app.modules.agents.models import AgentVersion
 from app.modules.analysis.models import CallAnalysis
 from app.modules.analytics.filters import CallFilters, call_filters
+from app.modules.appointments.models import Appointment
+from app.modules.appointments.service import load_org
 from app.modules.audit import actions
 from app.modules.audit.service import record
 from app.modules.calls.costs import UsageItem, call_cost
 from app.modules.calls.models import Call, CallEvent, CallWebhookEvent, Recording, TestNumber
 from app.modules.calls.schemas import (
     AgentRef,
+    CallAppointmentOut,
     CallCostOut,
     CallDetail,
     CallEventOut,
@@ -264,6 +268,14 @@ async def get_call(
             .order_by(FollowUpTask.created_at)
         )
     ).scalars()
+    zone = ZoneInfo((await load_org(session, call.organization_id)).timezone)
+    booked = (
+        await session.scalars(
+            select(Appointment)
+            .where(Appointment.call_id == call.id)
+            .order_by(Appointment.starts_at)
+        )
+    ).all()
     contact = await session.get(Contact, call.contact_id) if call.contact_id else None
     campaign = await session.get(Campaign, call.campaign_id) if call.campaign_id else None
     version = await session.get(AgentVersion, call.agent_version_id)
@@ -325,6 +337,17 @@ async def get_call(
         turn_metrics=[TurnMetricOut.model_validate(t, from_attributes=True) for t in turns],
         usage=[UsageOut.model_validate(u, from_attributes=True) for u in usage],
         followups=[FollowUpOut.model_validate(f, from_attributes=True) for f in followups],
+        appointments=[
+            CallAppointmentOut(
+                id=a.id,
+                date=f"{a.starts_at.astimezone(zone):%Y-%m-%d}",
+                time=f"{a.starts_at.astimezone(zone):%H:%M}",
+                status=a.status,
+                name=a.name,
+                details=a.details,
+            )
+            for a in booked
+        ],
         cost=_cost(settings, call, [UsageItem(u.metric, u.quantity, u.source) for u in usage]),
     )
 

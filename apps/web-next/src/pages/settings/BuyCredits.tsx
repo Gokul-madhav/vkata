@@ -10,6 +10,7 @@ import { errorLines } from "../../api/client";
 import { useAuth } from "../../auth/AuthProvider";
 import { Button, Card, Notice, cn } from "../../components/kit";
 import { loadCheckout, openCheckout } from "../../lib/razorpay";
+import { AgreeLine } from "../legal/AgreeLine";
 
 const inr = (n: number) => n.toLocaleString("en-IN");
 
@@ -104,6 +105,9 @@ export function BuyCredits({ canBuy }: { canBuy: boolean }) {
             </div>
           );
         })}
+      </div>
+      <div className="mt-4">
+        <AgreeLine k="buy.agree" />
       </div>
       {!canBuy && <p className="mt-3 text-xs text-muted">{t("buy.adminsOnly")}</p>}
       {verify.isPending && <p className="mt-3 text-sm text-muted">{t("buy.verifying")}</p>}

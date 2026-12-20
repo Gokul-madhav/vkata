@@ -18,6 +18,7 @@ every change is written to that business's audit log with the admin as the actor
 - GET   /admin/credit-packs  PUT /admin/credit-packs
 - GET   /admin/addons  PUT /admin/addons/{code}    add-on price and length
 - POST  /admin/orgs/{id}/addons                give a business add-on days for free
+- GET   /admin/providers  PUT /admin/providers     the models that run every business's calls
 """
 
 from __future__ import annotations
@@ -34,6 +35,9 @@ from sqlalchemy import delete, func, select
 from app.api.deps import OrgContext, PlatformAdmin, SessionDep, SettingsDep
 from app.core.errors import AppError
 from app.database.tenant import set_tenant
+from app.modules.agents.catalog import model_options
+from app.modules.agents.config import Providers
+from app.modules.agents.platform import platform_providers, save_platform_providers
 from app.modules.audit import actions
 from app.modules.audit.service import record
 from app.modules.auth.models import User
@@ -609,6 +613,52 @@ async def save_packs(
     )
     await session.commit()
     return await get_packs(admin, session, settings)
+
+
+# ---- providers ----
+
+
+class ProvidersOut(BaseModel):
+    chosen: Providers
+    options: dict[str, list[dict[str, str]]]
+
+
+@router.get("/providers", response_model=ProvidersOut)
+async def get_providers(_: PlatformAdmin, session: SessionDep) -> ProvidersOut:
+    return ProvidersOut(chosen=await platform_providers(session), options=model_options())
+
+
+@router.put("/providers", response_model=ProvidersOut)
+async def put_providers(
+    body: Providers,
+    admin: PlatformAdmin,
+    session: SessionDep,
+    settings: SettingsDep,
+    request: Request,
+) -> ProvidersOut:
+    """For every agent of every business, from the next call on."""
+    keys = {"anthropic": settings.anthropic_api_key, "openai": settings.openai_api_key}
+    key = keys.get(body.llm.provider)
+    if key is not None and not key.get_secret_value():
+        raise AppError(
+            "provider_key_missing",
+            f"Add {body.llm.provider.upper()}_API_KEY to the server's .env first. "
+            "Without it every call would fail.",
+            422,
+        )
+    before = await platform_providers(session)
+    await save_platform_providers(session, body)
+    record(
+        session,
+        action=actions.PLATFORM_PROVIDERS_SAVED,
+        entity_type="platform_setting",
+        actor_user_id=admin.id,
+        before=before.model_dump(mode="json"),
+        after=body.model_dump(mode="json"),
+        request=request,
+    )
+    await session.commit()
+    return ProvidersOut(chosen=body, options=model_options())
 
 
 # ---- monthly add-ons ----

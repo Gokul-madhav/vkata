@@ -168,6 +168,12 @@ class InternalApiClient:
         items: list[dict[str, Any]] = data.get("items", [])
         return items
 
+    async def test_slots(self, organization_id: uuid.UUID, date: str) -> dict[str, Any]:
+        """Free times in the live calendar, for a browser test (nothing is booked)."""
+        return await self._call(
+            "POST", "/internal/v1/calendar/test-slots", organization_id, {"date": date}
+        )
+
 
 class CallApi:
     """The call-scoped endpoints (`/internal/v1/calls/{id}/...`) for one live call. Tokens

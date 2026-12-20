@@ -31,6 +31,8 @@ from app.core.settings import ApiSettings
 from app.database.tenant import set_tenant
 from app.modules.agents.models import AgentVersion
 from app.modules.agents.personalize import for_incoming, personalize
+from app.modules.agents.platform import with_platform_providers
+from app.modules.appointments.service import load_org, today_note
 from app.modules.calls.models import Call
 from app.modules.calls.state import apply_transition
 from app.modules.contacts.models import Contact
@@ -275,6 +277,8 @@ async def open_voice_session(
     if call.direction == "inbound":  # the caller rang us: incoming greeting, not outgoing
         system, config = for_incoming(system, config)
     system, config = personalize(system, config, contact.name if contact else None)
+    system += today_note(await load_org(session, call.organization_id))
+    config = await with_platform_providers(session, config)
     agent = agent.model_copy(update={"system_prompt": system, "config": config})
     version = await session.get(AgentVersion, call.agent_version_id)
     out = VoiceSessionOut(

@@ -142,6 +142,17 @@ class FollowUpOut(BaseModel):
     created_at: datetime
 
 
+class CallAppointmentOut(BaseModel):
+    """A booking the agent made on this call (organization time)."""
+
+    id: uuid.UUID
+    date: str
+    time: str
+    status: str
+    name: str
+    details: str
+
+
 class CallDetail(CallSummary):
     agent_version_id: uuid.UUID
     from_e164: str | None
@@ -163,6 +174,7 @@ class CallDetail(CallSummary):
     turn_metrics: list[TurnMetricOut] = []
     usage: list[UsageOut] = []
     followups: list[FollowUpOut] = []
+    appointments: list[CallAppointmentOut] = []
     # Phase 8
     contact: NamedRef | None = None
     campaign: NamedRef | None = None

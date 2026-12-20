@@ -2,9 +2,10 @@
 is the api's call-scoped internal endpoints (tenant-scoped by the call's token); in a browser
 test it is a dry run that changes nothing.
 
-`book_slot` is a STUB until a calendar integration exists: it creates a follow-up task and the
-agent says a person will confirm. `end_call` and `transfer_to_human` are handled by the session
-because they end the pipeline.
+`check_slots` and `book_slot` work on the business's live calendar in vkata. The api decides what
+is free and what was booked; if the business switched agent booking off, `book_slot` leaves a
+follow-up and the agent says a person will confirm. `end_call` and `transfer_to_human` are
+handled by the session because they end the pipeline.
 """
 
 from __future__ import annotations
@@ -43,21 +44,44 @@ SEND_INFORMATION = FunctionSchema(
     },
     required=["details"],
 )
+CHECK_SLOTS = FunctionSchema(
+    name="check_slots",
+    description=(
+        "Look up the free appointment times in the business's live calendar. Use it as soon as "
+        "the caller wants an appointment, visit, demo or meeting, before you offer or accept "
+        "any time."
+    ),
+    properties={
+        "date": {
+            "type": "string",
+            "description": (
+                "The day the caller wants, as YYYY-MM-DD, worked out from today's date. Leave "
+                "it out if they have no day in mind: you get the next days with free times."
+            ),
+        },
+    },
+    required=[],
+)
 BOOK_SLOT = FunctionSchema(
     name="book_slot",
     description=(
-        "The caller wants an appointment, visit or callback at a time. Nothing is booked "
-        "automatically: this creates a request and a person confirms it. Tell the caller "
-        "someone will confirm the time."
+        "Book an appointment in the calendar, once the caller has agreed to a day and time that "
+        "check_slots showed as free. It is booked only if the result says booked. Calling it "
+        "again on the same call moves the booking to the new time."
     ),
     properties={
-        "requested_time": {
+        "date": {"type": "string", "description": "The agreed day, as YYYY-MM-DD."},
+        "time": {
             "type": "string",
-            "description": "The day and time the caller asked for, as they said it.",
+            "description": "The agreed start time, 24-hour HH:MM, exactly as in the free times.",
+        },
+        "name": {
+            "type": "string",
+            "description": "The caller's name, if they told you. Never guess it.",
         },
         "details": {"type": "string", "description": "What the appointment is for."},
     },
-    required=["requested_time"],
+    required=["date", "time"],
 )
 RECORD_OPT_OUT = FunctionSchema(
     name="record_opt_out",
@@ -95,8 +119,14 @@ TOOL_GUIDE = """\
 
 ## Tools (voice call)
 - retrieve_knowledge: look up business facts before answering a factual question.
-- send_information / book_slot: record what the caller wants; a person follows up. Never say \
-something is booked or sent already.
+- send_information: record what the caller wants; a person follows up. Never say it is sent \
+already. Use it too if the caller wants to cancel or change a booking from an earlier call.
+- Appointments: use check_slots first, then offer two or three of the free times that suit the \
+caller; never read out the whole list. If the time they want is not free, say so kindly and offer \
+the nearest free ones. When they agree, ask their name if you don't know it, use book_slot, and \
+only after it says booked repeat the day and time back once. Never promise a time you have not \
+checked. Say days and times the way people speak ("tomorrow at 11 in the morning"), never as \
+YYYY-MM-DD or 14:30.
 - record_opt_out: the moment the caller asks not to be called again.
 - end_call: after your goodbye. Never leave the caller waiting in silence."""
 
@@ -157,9 +187,9 @@ this, or have someone call you."). Never say or hint that you are human."""
 
 
 def tools_for(handoff_enabled: bool) -> ToolsSchema:
-    tools = [RETRIEVE_KNOWLEDGE, SEND_INFORMATION, BOOK_SLOT, RECORD_OPT_OUT, END_CALL]
+    tools = [RETRIEVE_KNOWLEDGE, SEND_INFORMATION, CHECK_SLOTS, BOOK_SLOT, RECORD_OPT_OUT, END_CALL]
     if handoff_enabled:
-        tools.insert(4, TRANSFER_TO_HUMAN)
+        tools.insert(-1, TRANSFER_TO_HUMAN)
     return ToolsSchema(standard_tools=tools)
 
 
@@ -186,7 +216,9 @@ class ToolBackend(Protocol):
 
     async def send_information(self, details: str) -> None: ...
 
-    async def book_slot(self, requested_time: str, details: str) -> None: ...
+    async def check_slots(self, date: str) -> dict[str, Any]: ...
+
+    async def book_slot(self, date: str, time: str, name: str, details: str) -> dict[str, Any]: ...
 
     async def record_opt_out(self) -> None: ...
 
@@ -207,11 +239,56 @@ def knowledge_result(items: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-class DryRunBackend:
-    """Browser test: knowledge is real (read-only), everything else is acknowledged only."""
+def _free(days: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {"date": d.get("date"), "day": d.get("label"), "free_times": d.get("times")} for d in days
+    ]
 
-    def __init__(self, retrieve: Any) -> None:
+
+def slots_result(data: dict[str, Any]) -> dict[str, Any]:
+    """What the LLM sees after check_slots (the api's SlotsOut)."""
+    if not data.get("agent_booking"):
+        return {
+            "can_book": False,
+            "note": "You can't see the calendar. Ask which day and time suits them and use "
+            "book_slot: it saves a request and a person from the team confirms it.",
+        }
+    days = _free(data.get("days") or [])
+    note = "Offer two or three times that suit the caller. If the day they asked for is not here, "
+    note += "it has no free time: say so and offer these."
+    if not days:
+        note = "Nothing is free. Say a person will call to fix a time, and use send_information."
+    return {"can_book": bool(days), "now": data.get("now"), "days": days, "note": note}
+
+
+def booking_result(data: dict[str, Any]) -> dict[str, Any]:
+    """What the LLM sees after book_slot (the api's BookSlotOut)."""
+    if data.get("booked"):
+        return {
+            "booked": True,
+            "when": data.get("when"),
+            "note": "It is in the calendar. Confirm the day and time once.",
+        }
+    if data.get("followup_id"):
+        return {
+            "booked": False,
+            "note": "The request is saved. Say a person from the team will call to confirm the "
+            "time; don't say it is booked.",
+        }
+    return {
+        "booked": False,
+        "free": _free(data.get("free") or []),
+        "note": "That time is not free, nothing was booked. Say so and offer the nearest of these.",
+    }
+
+
+class DryRunBackend:
+    """Browser test: knowledge and free times are real (read-only), everything else is
+    acknowledged only."""
+
+    def __init__(self, retrieve: Any, slots: Any) -> None:
         self._retrieve = retrieve
+        self._slots = slots
         self.actions: list[str] = []
 
     async def retrieve(self, query: str) -> list[dict[str, Any]]:
@@ -221,8 +298,21 @@ class DryRunBackend:
     async def send_information(self, details: str) -> None:
         self.actions.append("send_information")
 
-    async def book_slot(self, requested_time: str, details: str) -> None:
+    async def check_slots(self, date: str) -> dict[str, Any]:
+        data: dict[str, Any] = await self._slots(date)
+        return data
+
+    async def book_slot(self, date: str, time: str, name: str, details: str) -> dict[str, Any]:
+        data = await self.check_slots(date)
+        if not data.get("agent_booking"):
+            self.actions.append("book_slot")
+            return {"booked": False, "followup_id": "test"}
+        days = data.get("days") or []
+        day = next((d for d in days if d.get("date") == date), None)
+        if day is None or time not in day["times"]:
+            return {"booked": False, "free": days}
         self.actions.append("book_slot")
+        return {"booked": True, "when": f"{day['label']}, {time}"}
 
     async def record_opt_out(self) -> None:
         self.actions.append("record_opt_out")

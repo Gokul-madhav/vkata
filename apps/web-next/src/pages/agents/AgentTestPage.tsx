@@ -43,7 +43,7 @@ function Retrieved({ result }: { result: TestChatResponse | null }) {
   return (
     <div className="flex flex-col gap-3">
       <p className="text-xs text-muted">
-        {t("test.stats", { model: result.model, ms: result.latency_ms, input: result.usage.input_tokens, output: result.usage.output_tokens })}
+        {t("test.stats", { ms: result.latency_ms, input: result.usage.input_tokens, output: result.usage.output_tokens })}
         {result.usage.cache_read_tokens > 0 && ` · ${t("test.cached", { count: result.usage.cache_read_tokens })}`}
       </p>
       <Notice tone="warn" title={result.retrieval_error ? t("test.searchFailed") : undefined} lines={result.retrieval_error ? [result.retrieval_error] : []} />

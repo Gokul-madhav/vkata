@@ -10,6 +10,7 @@ import { useAuth } from "../../auth/AuthProvider";
 import { clearInviteToken, PASSWORD_MIN, safeNext, stashedInviteToken, stashInviteToken, tokenFromHash, withNext } from "../../auth/links";
 import { Button, Field, Input, LoadingBlock, Notice, Select, Wordmark } from "../../components/kit";
 import { TIME_ZONES } from "../../lib/timezones";
+import { AgreeLine } from "../legal/AgreeLine";
 
 const link = "font-medium text-accent hover:underline";
 
@@ -142,6 +143,7 @@ export function RegisterPage() {
         <Button type="submit" disabled={busy || !complete}>
           {busy ? t("auth.creating") : t("auth.createAccount")}
         </Button>
+        <AgreeLine k="auth.agree" />
       </form>
     </AuthShell>
   );

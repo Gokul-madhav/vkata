@@ -129,5 +129,9 @@ async def apply_transition(
             await emit(
                 session, row.organization_id, "call.completed", {"call_id": str(row.id)}, now=when
             )
+            if row.direction == "outbound" and to_status in ("no_answer", "busy"):
+                await emit(
+                    session, row.organization_id, "call.missed", {"call_id": str(row.id)}, now=when
+                )
     mark_changed(session, row.campaign_id)  # Phase 8 live view, published after commit
     return Outcome(applied=True, previous=previous, current=to_status)

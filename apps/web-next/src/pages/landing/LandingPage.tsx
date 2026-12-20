@@ -25,6 +25,7 @@ import { Link } from "react-router";
 
 import { useAuth } from "../../auth/AuthProvider";
 import { Wordmark, cn } from "../../components/kit";
+import { PublicFooter } from "../legal/PublicFooter";
 import { FAQ, FEATURES, PACKS, STEPS } from "./copy";
 import { CallDemo, EverythingInside, PlanFinder, RulesCheck } from "./Interactive";
 import { VoiceGlobe } from "./VoiceGlobe";
@@ -708,16 +709,7 @@ export function LandingPage() {
         <Faq />
         <FinalCta cta={cta} />
       </main>
-      <footer className="border-t border-[var(--lp-line)] px-5 py-10">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 text-sm text-[var(--lp-muted)]">
-          <Wordmark className="text-base text-white" />
-          <p>Made in India for Indian businesses.</p>
-          <div className="flex gap-5">
-            <Link to="/login" className="hover:text-white">Sign in</Link>
-            <a href="#pricing" className="hover:text-white">Pricing</a>
-          </div>
-        </div>
-      </footer>
+      <PublicFooter />
     </div>
   );
 }

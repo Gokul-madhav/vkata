@@ -19,6 +19,7 @@ from app.common.phones import mask
 from app.core.errors import AppError
 from app.core.settings import ApiSettings
 from app.modules.analysis.service import erase_for_calls as erase_analysis
+from app.modules.appointments.models import Appointment
 from app.modules.audit import actions
 from app.modules.audit.models import AuditLog
 from app.modules.audit.service import record
@@ -38,6 +39,7 @@ from app.modules.contacts.schemas import (
 )
 from app.modules.conversations.models import FollowUpTask, TranscriptSegment
 from app.modules.instant.models import InstantLead
+from app.modules.integrations.events import emit
 
 PURPOSES: tuple[Purpose, ...] = ("promotional", "service", "transactional")
 
@@ -366,6 +368,28 @@ async def erase_contact(
             details="[erased]", requested_time=None, notes="", status="cancelled", updated_at=now
         )
     )
+    # Calendar bookings, also ones typed in by hand with this number.
+    theirs = (Appointment.contact_id == contact.id) | Appointment.call_id.in_(call_ids)
+    if phone:
+        theirs |= Appointment.phone_e164 == phone
+    theirs &= Appointment.organization_id == ctx.organization_id
+    await session.execute(
+        update(Appointment)
+        .where(theirs, Appointment.status == "booked", Appointment.starts_at > now)
+        .values(status="cancelled")
+    )
+    booking_ids = (
+        await session.scalars(
+            update(Appointment)
+            .where(theirs)
+            .values(name="[erased]", phone_e164=None, details="", notes="", updated_at=now)
+            .returning(Appointment.id)
+        )
+    ).all()
+    for bid in booking_ids:  # takes the copy out of Google Calendar
+        await emit(
+            session, ctx.organization_id, "appointment.updated", {"appointment_id": str(bid)}
+        )
     await erase_analysis(session, call_ids)  # Phase 7: summaries and correction notes
     # Instant leads: what the person typed into a lead form.
     await session.execute(

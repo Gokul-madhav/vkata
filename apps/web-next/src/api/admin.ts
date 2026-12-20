@@ -145,6 +145,19 @@ export const saveAdminPacks = (packs: AdminPack[]) =>
     `${A}/credit-packs`,
     { body: { packs } },
   );
+export interface ModelChoice {
+  provider: string;
+  model: string;
+}
+export type ProviderRole = "stt" | "llm" | "tts";
+export interface AdminProviders {
+  chosen: Record<ProviderRole, ModelChoice>;
+  options: Record<ProviderRole, (ModelChoice & { label: string })[]>;
+}
+/** The models that run every business's calls. */
+export const getAdminProviders = () => apiRequest<AdminProviders>("GET", `${A}/providers`);
+export const saveAdminProviders = (body: AdminProviders["chosen"]) =>
+  apiRequest<AdminProviders>("PUT", `${A}/providers`, { body });
 export const listAdminAddons = () => apiRequest<AdminAddonPrice[]>("GET", `${A}/addons`);
 export const saveAdminAddon = (code: string, rupees: number, days: number) =>
   apiRequest<AdminAddonPrice>("PUT", `${A}/addons/${code}`, { body: { rupees, days } });

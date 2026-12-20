@@ -30,10 +30,13 @@ class CallToolBackend:
             "tools/send-information", {"details": details}, timeout_s=self._timeout
         )
 
-    async def book_slot(self, requested_time: str, details: str) -> None:
-        await self._api.post(
+    async def check_slots(self, date: str) -> dict[str, Any]:
+        return await self._api.post("tools/check-slots", {"date": date}, timeout_s=self._timeout)
+
+    async def book_slot(self, date: str, time: str, name: str, details: str) -> dict[str, Any]:
+        return await self._api.post(
             "tools/book-slot",
-            {"requested_time": requested_time, "details": details},
+            {"date": date, "time": time, "name": name, "details": details},
             timeout_s=self._timeout,
         )
 

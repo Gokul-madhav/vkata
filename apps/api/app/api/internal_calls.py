@@ -14,10 +14,12 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal
+from zoneinfo import ZoneInfo
 
 import jwt
 from fastapi import APIRouter, Depends
@@ -42,6 +44,7 @@ from app.core.errors import AppError
 from app.database.tenant import set_tenant
 from app.modules.agents.models import Agent, AgentVersion
 from app.modules.agents.voice_test import TEST_TICKET_PREFIX
+from app.modules.appointments import service as calendar
 from app.modules.calls.models import Call
 from app.modules.contacts.models import Suppression
 from app.modules.contacts.service import record_opt_out
@@ -61,6 +64,7 @@ log = logging.getLogger(__name__)
 router = APIRouter(prefix="/internal/v1", tags=["internal"], include_in_schema=False)
 _bearer = HTTPBearer(auto_error=False)
 LIVE = ("answered", "in_progress")
+TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
 EndReason = Literal[
     "completed",
@@ -383,19 +387,83 @@ async def tool_send_information(
     task = _followup(call, "send_information", body.details)
     session.add(task)
     await emit(session, call.organization_id, "followup.created", {"followup_id": str(task.id)})
+    await emit(
+        session,
+        call.organization_id,
+        "information.requested",
+        {"followup_id": str(task.id), "call_id": str(call.id)},
+    )
     await session.commit()
     return FollowUpOut(followup_id=task.id, kind=task.kind)
 
 
-@router.post("/calls/{call_id}/tools/book-slot", response_model=FollowUpOut)
-async def tool_book_slot(body: FollowUpIn, call: CallScope, session: SessionDep) -> FollowUpOut:
-    """STUB until a calendar integration exists: nothing is booked, a person confirms the slot
-    from the follow-up task. The agent is told to say so."""
-    task = _followup(call, "book_slot", body.details, body.requested_time)
+class SlotsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    date: Annotated[str, StringConstraints(strip_whitespace=True, max_length=20)] = ""
+
+
+class SlotsOut(BaseModel):
+    agent_booking: bool  # False: the agent may only take a request
+    slot_minutes: int
+    now: str
+    days: list[calendar.DaySlots]
+
+
+def _day(raw: str) -> date | None:
+    try:
+        return date.fromisoformat(raw)
+    except ValueError:
+        return None
+
+
+async def _slots(session: SessionDep, org_id: uuid.UUID, body: SlotsIn) -> SlotsOut:
+    org = await calendar.load_org(session, org_id)
+    cfg = calendar.settings_of(org)
+    days = await calendar.openings(session, org, _day(body.date)) if cfg.agent_booking else []
+    return SlotsOut(
+        agent_booking=cfg.agent_booking,
+        slot_minutes=cfg.slot_minutes,
+        now=calendar.spoken(datetime.now(ZoneInfo(org.timezone))),
+        days=days,
+    )
+
+
+@router.post("/calls/{call_id}/tools/check-slots", response_model=SlotsOut)
+async def tool_check_slots(body: SlotsIn, call: CallScope, session: SessionDep) -> SlotsOut:
+    """Free times in the business's calendar, as it is right now."""
+    return await _slots(session, call.organization_id, body)
+
+
+class BookSlotIn(FollowUpIn):
+    date: Annotated[str, StringConstraints(strip_whitespace=True, max_length=20)] = ""
+    time: Annotated[str, StringConstraints(strip_whitespace=True, max_length=10)] = ""
+    name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = ""
+
+
+class BookSlotOut(calendar.Booked):
+    kind: str = "book_slot"
+    followup_id: uuid.UUID | None = None
+
+
+@router.post("/calls/{call_id}/tools/book-slot", response_model=BookSlotOut)
+async def tool_book_slot(body: BookSlotIn, call: CallScope, session: SessionDep) -> BookSlotOut:
+    """Book a free slot in the calendar for the person on the call. When the business switched
+    agent booking off, or there is no usable date and time, it becomes a follow-up instead and
+    a person confirms."""
+    org = await calendar.load_org(session, call.organization_id)
+    day = _day(body.date)
+    if calendar.settings_of(org).agent_booking and day and TIME.fullmatch(body.time):
+        done = await calendar.book_for_call(
+            session, org, call, day, body.time, name=body.name, details=body.details
+        )
+        await session.commit()
+        return BookSlotOut(**done.model_dump())
+    asked = body.requested_time or f"{body.date} {body.time}".strip()
+    task = _followup(call, "book_slot", body.details, asked)
     session.add(task)
     await emit(session, call.organization_id, "followup.created", {"followup_id": str(task.id)})
     await session.commit()
-    return FollowUpOut(followup_id=task.id, kind=task.kind)
+    return BookSlotOut(booked=False, followup_id=task.id)
 
 
 class OptOutOut(BaseModel):
@@ -538,3 +606,18 @@ async def test_retrieve(  # noqa: PLR0917  (FastAPI dependencies)
     if agent is None:
         raise AppError("agent_not_found", "Agent not found", 404)
     return await _retrieve(session, embedder, settings, org_id=org_id, agent_id=agent_id, body=body)
+
+
+@router.post("/calendar/test-slots", response_model=SlotsOut)
+async def test_slots(
+    body: SlotsIn,
+    session: SessionDep,
+    settings: SettingsDep,
+    creds: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+) -> SlotsOut:
+    """Real free times for a browser test session (read-only: a test never books)."""
+    if creds is None:
+        raise _unauthorized()
+    org_id = verify_service_token(settings, creds.credentials)
+    await set_tenant(session, org_id=org_id)
+    return await _slots(session, org_id, body)

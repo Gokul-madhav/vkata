@@ -208,28 +208,3 @@ export function ComplianceSection({ config, set, disabled }: SectionProps) {
     </div>
   );
 }
-
-export function ProvidersSection({ config, set, catalog, disabled }: SectionProps) {
-  const roles = [
-    { key: "stt", label: "Speech to text", options: catalog.stt },
-    { key: "llm", label: "Conversation model", options: catalog.llm },
-    { key: "tts", label: "Text to speech", options: catalog.tts },
-  ] as const;
-  return (
-    <div className="flex flex-col gap-4">
-      <p className="text-sm text-muted">Only providers measured for Indian-language calls are offered.</p>
-      {roles.map(({ key, label, options }) => (
-        <SelectField key={key} label={label} disabled={disabled}
-          value={`${config.providers[key].provider}/${config.providers[key].model}`}
-          onChange={(e) => {
-            const [provider = "", ...rest] = e.target.value.split("/");
-            set({ providers: { ...config.providers, [key]: { provider, model: rest.join("/") } } });
-          }}>
-          {options.map((o) => (
-            <option key={`${o.provider}/${o.model}`} value={`${o.provider}/${o.model}`}>{o.label}</option>
-          ))}
-        </SelectField>
-      ))}
-    </div>
-  );
-}

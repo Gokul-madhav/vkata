@@ -2,12 +2,10 @@ import {
   ArrowDown,
   ArrowUp,
   Calendar,
-  Check,
   ChevronRight,
   CornerDownRight,
   Hash,
   ListChecks,
-  MessageSquareQuote,
   PhoneCall,
   PhoneOff,
   Plus,
@@ -16,13 +14,14 @@ import {
   Type,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
 import type { CallStep, CaptureField, CaptureKind } from "../../api/agents";
-import { Button, cn, IconButton, StatusPill, Switch } from "../../components/kit";
+import { cn, IconButton, StatusPill, Switch } from "../../components/kit";
 import { condition, joinStep, splitStep } from "../../lib/callStep";
+import { AddButton, Opened, PlainText, Row, Says } from "./plain";
 import type { SectionProps } from "./sections";
 
 const MAX_STEPS = 12;
@@ -44,70 +43,6 @@ function captureKey(label: string, taken: string[]): string {
   return key;
 }
 
-/** Text you can click and type in, with no box around it: it grows with the words, and a line
- * appears under it while you write. */
-function PlainText({
-  label,
-  showLabel = true,
-  value,
-  onChange,
-  placeholder,
-  max,
-  readOnly,
-  oneLine,
-  autoFocus,
-  className,
-}: {
-  label: string;
-  showLabel?: boolean;
-  value: string;
-  onChange: (v: string) => void;
-  placeholder?: string;
-  max: number;
-  readOnly?: boolean;
-  oneLine?: boolean;
-  autoFocus?: boolean;
-  className?: string;
-}) {
-  const id = useId();
-  const ref = useRef<HTMLTextAreaElement>(null);
-  // Browsers without CSS `field-sizing`: set the height by hand.
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || (typeof CSS !== "undefined" && CSS.supports?.("field-sizing", "content"))) return;
-    el.style.height = "auto";
-    if (el.scrollHeight) el.style.height = `${el.scrollHeight}px`;
-  }, [value]);
-  useEffect(() => {
-    if (autoFocus) ref.current?.focus();
-  }, [autoFocus]);
-  return (
-    <div>
-      <label htmlFor={id} className={showLabel ? "block text-[13px] text-muted" : "sr-only"}>
-        {label}
-      </label>
-      <textarea
-        ref={ref}
-        id={id}
-        rows={1}
-        value={value}
-        maxLength={max}
-        readOnly={readOnly}
-        placeholder={placeholder}
-        onChange={(e) => onChange(oneLine ? e.target.value.replace(/\n/g, " ") : e.target.value)}
-        onKeyDown={(e) => {
-          if (oneLine && e.key === "Enter") e.preventDefault();
-        }}
-        className={cn(
-          "block w-full resize-none border-b border-transparent bg-transparent py-1 leading-relaxed text-ink outline-none [field-sizing:content] placeholder:text-muted/70",
-          !readOnly && "hover:border-line focus:border-accent",
-          className,
-        )}
-      />
-    </div>
-  );
-}
-
 /** One point on the call's timeline: a marker, the line down to the next point, and its content. */
 function Point({ marker, tone = "soft", last, children }: { marker: ReactNode; tone?: "soft" | "strong"; last?: boolean; children: ReactNode }) {
   return (
@@ -124,55 +59,6 @@ function Point({ marker, tone = "soft", last, children }: { marker: ReactNode; t
       </span>
       <div className="min-w-0 flex-1 pt-1">{children}</div>
     </li>
-  );
-}
-
-/** A line the agent says, shown as speech. */
-function Says({ text, clamp }: { text: string; clamp?: boolean }) {
-  return (
-    <span className="mt-2 flex w-fit max-w-full items-start gap-2 rounded-2xl rounded-tl-md bg-surface-2 px-3.5 py-2 text-sm text-ink">
-      <MessageSquareQuote className="mt-0.5 size-4 shrink-0 text-muted" aria-hidden />
-      <span className={cn("min-w-0", clamp && "line-clamp-2")}>{text}</span>
-    </span>
-  );
-}
-
-const closeOnEscape = (close: () => void) => (e: KeyboardEvent) => {
-  if (e.key !== "Escape") return;
-  e.stopPropagation();
-  close();
-};
-
-/** An opened item: its text with nothing around each part, and its few actions at the bottom. */
-function Opened({ children, actions, onClose, readOnly }: { children: ReactNode; actions?: ReactNode; onClose: () => void; readOnly?: boolean }) {
-  const { t } = useTranslation();
-  return (
-    <div onKeyDown={closeOnEscape(onClose)} className="vk-rise -mx-3 space-y-4 rounded-card bg-accent-soft/50 px-3 pt-2 pb-3 ring-1 ring-accent/20 sm:-mx-4 sm:px-4">
-      {children}
-      <div className="flex flex-wrap items-center gap-1 border-t border-line pt-3">
-        {!readOnly && actions}
-        <Button autoFocus={readOnly} size="sm" variant="secondary" className="ml-auto" icon={<Check className="size-4" aria-hidden />} onClick={onClose}>
-          {t("agent.flow.done")}
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-const ROW =
-  "group -mx-3 block w-[calc(100%+1.5rem)] cursor-pointer rounded-card px-3 text-left transition-colors hover:bg-surface-2/70 focus-visible:-outline-offset-2";
-
-function AddButton({ children, onClick, disabled }: { children: ReactNode; onClick: () => void; disabled?: boolean }) {
-  return (
-    <button
-      type="button"
-      disabled={disabled}
-      onClick={onClick}
-      className="inline-flex h-9 items-center gap-1.5 rounded-control text-sm font-medium text-accent hover:underline disabled:cursor-not-allowed disabled:opacity-50"
-    >
-      <Plus className="size-4" aria-hidden />
-      {children}
-    </button>
   );
 }
 
@@ -269,7 +155,7 @@ function StepItem({
   }
 
   return (
-    <button type="button" id={rowId} aria-expanded={false} onClick={onOpen} className={cn(ROW, "-my-1 py-1")}>
+    <Row id={rowId} onClick={onOpen} className="-my-1 py-1">
       <span className="flex items-center gap-2">
         <span className="min-w-0 text-[17px] leading-snug font-semibold">{step.label || t("agent.flow.newStep")}</span>
         {unfinished && <StatusPill tone="warn">{t("agent.flow.needsText")}</StatusPill>}
@@ -283,7 +169,7 @@ function StepItem({
           <span className="line-clamp-2">{t("agent.flow.nextWhen", { when: next })}</span>
         </span>
       )}
-    </button>
+    </Row>
   );
 }
 
@@ -396,7 +282,7 @@ function DetailItem({
 
   const more = f.kind === "choice" && f.choices.length ? f.choices.join(", ") : f.hint;
   return (
-    <button type="button" id={rowId} aria-expanded={false} onClick={onOpen} className={cn(ROW, "py-2.5")}>
+    <Row id={rowId} onClick={onOpen} className="py-2.5">
       <span className="flex items-start gap-3">
         <Icon className="mt-0.5 size-4 shrink-0 text-muted" aria-hidden />
         <span className="min-w-0 flex-1">
@@ -409,7 +295,7 @@ function DetailItem({
           !f.required && <span className="mt-0.5 shrink-0 text-xs text-muted">{t("agent.flow.optional")}</span>
         )}
       </span>
-    </button>
+    </Row>
   );
 }
 
@@ -508,8 +394,8 @@ export function FlowSection({ config, set, disabled }: SectionProps) {
             </div>
             {ends.length > 0 ? (
               <ul className="mt-1.5 space-y-1 text-sm">
-                {ends.slice(0, 4).map((x) => (
-                  <li key={x}>{x}</li>
+                {ends.slice(0, 4).map((x, i) => (
+                  <li key={i}>{x}</li>
                 ))}
                 {ends.length > 4 && <li className="text-muted">{t("agent.flow.moreEnds", { count: ends.length - 4 })}</li>}
               </ul>

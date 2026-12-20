@@ -23,7 +23,7 @@
     - no answer / busy / failed / cancelled → the outcome is a **fact from the phone network**, no AI is used;
     - answered but the person never spoke → outcome "other" **by rule**, no AI;
     - otherwise the **AI reads the transcript** and returns outcome, intent, sentiment, satisfaction, engagement, qualification, next action, objections and a summary. Every value has a confidence and quotes; quotes that are not really in the transcript are thrown away. If the AI's answer has the wrong shape it is asked once more; rate limits are retried later (up to 3 tries).
-    - **Follow-up rules** in code (not the AI) then add tasks: callback requested → `callback`; send information → `send_information`; meeting → `book_slot`; transfer to a human → `human_callback` (never a duplicate of one the agent already made).
+    - **Follow-up rules** in code (not the AI) then add tasks: callback requested → `callback`; send information → `send_information`; meeting → `book_slot` (not when the agent already booked it in the calendar); transfer to a human → `human_callback` (never a duplicate of one the agent already made).
     - The AI's tokens are saved as usage (`analysis_input_tokens`, `analysis_output_tokens`).
 16. **Live view** (Phase 8). Every status change of a campaign call is published on Redis channel `campaign-live:<id>` **after the database commit** (ids only, no personal data). The campaign page holds a WebSocket (`/api/v1/ws/campaigns/<id>`, opened with a 60-second single-use ticket from `POST /campaigns/<id>/live-ticket`, origin checked) and receives a fresh snapshot: queued / ringing / in progress / completed / not connected, calls on the phone now, and calls just finished. Another org's campaign is refused (close code 4403).
 17. **Callbacks** (Phase 8). A manager can schedule a callback on a follow-up. It becomes a new `queued` call on the same campaign contact, due at that time, and goes through the **campaign dispatcher** like any attempt, so the compliance gate (consent, DND, suppression, KYC) and the calling window are checked again when it is dialled. A finished campaign is reopened for it. Test calls can't be called back automatically.
@@ -113,9 +113,20 @@ Caller audio ─► VAD ─► STT ─► LLM (+ tools) ─► TTS ─► audio 
 | **VAD** (Silero) | Voice Activity Detection: notices when the person starts and stops talking |
 | **STT** | Speech-to-text: turns their words into text (English/Hindi/Telugu/Tamil/Kannada/Malayalam/mixed) |
 | **LLM** | Reads the system prompt (persona, goal, rules) + conversation so far and writes the reply |
-| **Tools** | The LLM can call: `retrieve_knowledge` (search the knowledge base), `book_slot` (creates a follow-up), `send_information`, `transfer_to_human`, `record_opt_out`, `end_call` |
+| **Tools** | The LLM can call: `retrieve_knowledge` (search the knowledge base), `check_slots` (free times in the calendar), `book_slot` (books one), `send_information`, `transfer_to_human`, `record_opt_out`, `end_call` |
 | **Speech preparation** | Just before the TTS, each sentence is tidied for the voice: markdown and emoji removed, numbers, money, dates and times written out the way people say them (English), numbers said in English even inside Telugu or Hindi ("five thousand రూపాయలు", switch `SPEECH_NUMBERS_IN_ENGLISH`), ₹ and % given their word in the call's language (Hindi, Telugu, Tamil, Kannada, Malayalam), phone numbers and OTPs read digit by digit, acronyms from the pronunciation dictionary. Indian-language words are never changed. Only the voice gets this version: the transcript and the AI's memory keep the original. Under 0.2 ms a sentence, no extra AI or network call |
 | **TTS** | Text-to-speech: turns the reply into a natural voice. The reply streams: each sentence goes to Sarvam as soon as Claude finishes writing it, and Sarvam starts speaking once about 30 characters are ready (`TTS_*` settings, `docs/speech-delivery.md`) |
+
+**Booking a slot during a call:**
+
+1. The caller asks for an appointment. The agent knows today's date, so "tomorrow" becomes a real date.
+2. The agent calls `check_slots`. The api works out the free times right then: booking hours, minus bookings and blocked time. It offers two or three.
+3. The caller agrees. The agent calls `book_slot`. The api locks the business's calendar, checks again and saves. If someone took that time a second ago, nothing is booked and the agent offers the nearest free ones.
+4. The agent says "booked" only after the api says so. Booking again on the same call **moves** the booking, so there is never a double.
+   Connected apps hear about it too: Google Calendar gets the event and, if switched on, the caller gets a WhatsApp confirmation.
+5. If "Agents can book during calls" is off, the agent only takes the request: it becomes a `book_slot` follow-up and a person confirms.
+
+In the browser voice test the free times are real, but nothing is booked.
 
 **Conversation rules:**
 - **Sound like a person, not an IVR:** at call time the voice-engine adds natural phone-conversation rules to the agent's prompt (short replies that match the caller, one question at a time, greet once, no "umm" fillers, answer an interruption instead of restarting, reply in the caller's language and mirror Hindi/Telugu-English mixing, never invent facts).

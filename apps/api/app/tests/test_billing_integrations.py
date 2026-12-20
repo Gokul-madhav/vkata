@@ -14,7 +14,6 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 from fastapi import FastAPI
-from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -550,29 +549,27 @@ async def test_google_sheets_connect_deliver_disconnect(  # noqa: PLR0915  (one 
     settings: ApiSettings,
 ) -> None:
     org = await ready_org(client, factory)
-    r = await client.get(f"{API}/integrations", headers=org.h)
-    assert r.json()[0]["available"] is False
-    assert (
-        await client.post(f"{API}/integrations/google-sheets/connect", headers=org.h)
-    ).status_code == 409
-
-    gs = settings.model_copy(
-        update={
-            "google_oauth_client_id": "client-1",
-            "google_oauth_client_secret": SecretStr("shh-client-secret"),
-        }
-    )
-    app.state.settings = gs
+    connect = f"{API}/integrations/google-sheets/connect"
+    it = (await client.get(f"{API}/integrations", headers=org.h)).json()[0]
+    assert it["has_client"] is False and it["redirect_url"] == settings.google_oauth_redirect_url
+    # Nothing saved yet, so the business must give its own client.
+    assert (await client.post(connect, json={}, headers=org.h)).status_code == 422
+    bad = {"client_id": "not-a-client", "client_secret": "x"}
+    assert (await client.post(connect, json=bad, headers=org.h)).status_code == 422
+    keys = {
+        "client_id": "1-org.apps.googleusercontent.com",
+        "client_secret": "shh-client-secret",
+    }
     google = FakeGoogle()
     app.state.outbound_http = httpx.AsyncClient(transport=httpx.MockTransport(google))
     try:
         manager = await as_role(factory, org, Role.MANAGER)
-        assert (
-            await client.post(f"{API}/integrations/google-sheets/connect", headers=manager)
-        ).status_code == 403
-        r = await client.post(f"{API}/integrations/google-sheets/connect", headers=org.h)
+        assert (await client.post(connect, json=keys, headers=manager)).status_code == 403
+        r = await client.post(connect, json=keys, headers=org.h)
         assert r.status_code == 200
+        _no_secrets(r.text, "shh-client-secret")
         q = parse_qs(urlsplit(r.json()["authorize_url"]).query)
+        assert q["client_id"] == [keys["client_id"]]
         assert q["scope"] == [google_sheets.SCOPES] and q["code_challenge_method"] == ["S256"]
         state = q["state"][0]
 
@@ -599,8 +596,16 @@ async def test_google_sheets_connect_deliver_disconnect(  # noqa: PLR0915  (one 
             stored = (
                 await conn.execute(text("SELECT credentials_encrypted FROM integrations"))
             ).scalar_one()
-        assert "refresh-secret" not in stored
-        assert "refresh-secret" in decrypt(gs, stored)
+        assert it["has_client"] is True
+        # Saved for this business: its other Google app needs no keys. Another business does.
+        again = await client.post(
+            f"{API}/integrations/google-calendar/connect", json={}, headers=org.h
+        )
+        assert "1-org.apps" in again.json()["authorize_url"]
+        stranger = await ready_org(client, factory)
+        assert (await client.post(connect, json={}, headers=stranger.h)).status_code == 422
+        assert "refresh-secret" not in stored and "shh-client-secret" not in stored
+        assert "refresh-secret" in decrypt(settings, stored)
 
         # call.analyzed -> one row, phone masked by default; an expired token is refreshed.
         async with engine.begin() as conn:
@@ -614,13 +619,16 @@ async def test_google_sheets_connect_deliver_disconnect(  # noqa: PLR0915  (one 
             await s.commit()
         later = datetime.now(UTC) + timedelta(hours=2)  # the access token has expired
         async with httpx.AsyncClient(transport=httpx.MockTransport(google)) as http:
-            assert await _deliver_due(app_engine, gs, http, later) == ["succeeded"]
+            assert await _deliver_due(app_engine, settings, http, later) == ["succeeded"]
         appended = [c for c in google.calls if ":append" in c[1]]
         assert len(appended) == 2
         row = json.loads(appended[1][2])["values"][0]
         assert row[0] == "call.analyzed" and row[3] == "+91******0001" and row[-1] == str(call_id)
         assert any(
-            c[1] == google_sheets.TOKEN_URL and "refresh_token" in c[2] for c in google.calls
+            c[1] == google_sheets.TOKEN_URL
+            and "grant_type=refresh_token" in c[2]
+            and "shh-client-secret" in c[2]
+            for c in google.calls
         )
 
         r = await client.patch(
@@ -643,4 +651,3 @@ async def test_google_sheets_connect_deliver_disconnect(  # noqa: PLR0915  (one 
     finally:
         await app.state.outbound_http.aclose()
         app.state.outbound_http = None
-        app.state.settings = settings

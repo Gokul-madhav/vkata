@@ -60,7 +60,7 @@ The app (left menu and pages):
   list (campaigns), Instant leads (call people ~5 minutes after they leave their number) and
   Incoming calls (answer calls to your number). Home also shows a "Next step" card.
 - Agents (/agents) and an agent's page (/agents/{id}) with tabs: overview, flow, persona,
-  voice, rules, compliance, providers, knowledge, instant, incoming, versions.
+  voice, rules, compliance, knowledge, instant, incoming, versions.
   Test console (/agents/{id}/test): talk to the agent in the browser. "Ring my phone" on the
   agent page places a real test call to one of your test numbers (published agents only).
   Publish freezes a version; campaigns, leads and incoming calls always use the published one.
@@ -71,6 +71,8 @@ The app (left menu and pages):
 - Calls (/calls, one call: /calls/{id}): every call with recording, transcript and outcome.
   Test numbers are added on the Calls page.
 - Follow-ups (/followups): call-backs and tasks from calls.
+- Calendar (/calendar): bookings. Agents check free times and book during a call; people can
+  also book or block time by hand. Booking hours and slot length are set there.
 - Analytics (/analytics): answer rate, outcomes, talk time.
 - Settings: Numbers & compliance (/settings/compliance: add and verify calling numbers, DND,
   calling hours), Team (/settings/team), Organisation (/settings/org), Integrations
@@ -102,6 +104,7 @@ PAGES = {
     "new_campaign": "/campaigns/new",
     "calls": "/calls",
     "followups": "/followups",
+    "calendar": "/calendar",
     "analytics": "/analytics",
     "numbers_compliance": "/settings/compliance",
     "team": "/settings/team",
@@ -114,7 +117,7 @@ PAGES = {
     "call": "/calls/{call_id}",
 }
 AGENT_TABS = (
-    "overview", "flow", "persona", "voice", "rules", "compliance", "providers",
+    "overview", "flow", "persona", "voice", "rules", "compliance",
     "knowledge", "instant", "incoming", "versions",
 )  # fmt: skip
 ACTIONS = ("publish_agent", "take_leads_on", "take_leads_off", "pause_campaign", "resume_campaign")

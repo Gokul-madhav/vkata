@@ -118,13 +118,16 @@ async def test_chat_errors(client: httpx.AsyncClient, factory: Factory, chat: Fa
     assert r.status_code == 503 and r.json()["error"]["code"] == "llm_error"
     chat.error = None
 
-    await client.patch(
+    # A business can't pick the model: what it sends is ignored.
+    r = await client.patch(
         f"/api/v1/agents/{agent}",
-        json={"config": {"providers": {"llm": {"provider": "sarvam", "model": "sarvam-105b"}}}},
+        json={"config": {"providers": {"llm": {"provider": "openai", "model": "gpt-5.4-mini"}}}},
         headers=h,
     )
-    r = await client.post(url, json=say("hi"), headers=h)
-    assert r.status_code == 422 and r.json()["error"]["code"] == "provider_not_supported"
+    assert r.status_code == 200
+    assert r.json()["config"]["providers"]["llm"]["provider"] == "anthropic"
+    assert (await client.post(url, json=say("hi"), headers=h)).status_code == 200
+    assert chat.requests[-1]["model"] == "claude-haiku-5-5"
 
 
 async def test_chat_is_rate_limited_per_user(

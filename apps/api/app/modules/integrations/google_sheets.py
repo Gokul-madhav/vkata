@@ -7,6 +7,7 @@ connect we create a spreadsheet "vkata calls" with a header row. Each subscribed
 (call.analyzed by default) appends one row with valueInputOption=RAW, so a value that starts
 with "=" is stored as text and never runs as a formula.
 
+Each business uses its own Google OAuth client. Its id and secret are stored with the tokens.
 The refresh token is stored encrypted (app/core/crypto.py) and never leaves the server.
 Disconnect revokes it at Google and deletes it.
 """
@@ -18,7 +19,7 @@ import contextlib
 import hashlib
 import json
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import urlencode
@@ -27,6 +28,7 @@ import httpx
 
 from app.core.crypto import decrypt, encrypt
 from app.core.settings import ApiSettings
+from app.modules.integrations.connectors import ConnectorError, Job, mask
 from app.modules.integrations.models import Integration
 
 KIND = "google_sheets"
@@ -61,17 +63,26 @@ HEADER = [
 ]
 
 
-class GoogleError(Exception):
-    def __init__(self, message: str, *, retryable: bool = True, reconnect: bool = False) -> None:
-        super().__init__(message)
-        self.retryable = retryable
-        self.reconnect = reconnect
+class GoogleError(ConnectorError):
+    """`reason` is the word the Integrations page shows its text for (?error=...)."""
+
+    reason = "google"
 
 
-def configured(settings: ApiSettings) -> bool:
-    return bool(
-        settings.google_oauth_client_id and settings.google_oauth_client_secret.get_secret_value()
-    )
+class BadClient(GoogleError):
+    reason = "keys"
+
+
+class ApiOff(GoogleError):
+    reason = "api"
+
+
+@dataclass(frozen=True)
+class Client:
+    """The business's own OAuth client."""
+
+    id: str
+    secret: str = field(repr=False)
 
 
 def pkce_pair() -> tuple[str, str]:
@@ -82,16 +93,18 @@ def pkce_pair() -> tuple[str, str]:
     return verifier, challenge
 
 
-def authorize_url(settings: ApiSettings, state: str, challenge: str) -> str:
+def authorize_url(
+    settings: ApiSettings, client_id: str, state: str, challenge: str, scopes: str = SCOPES
+) -> str:
     return (
         AUTH_URL
         + "?"
         + urlencode(
             {
-                "client_id": settings.google_oauth_client_id,
+                "client_id": client_id,
                 "redirect_uri": settings.google_oauth_redirect_url,
                 "response_type": "code",
-                "scope": SCOPES,
+                "scope": scopes,
                 "access_type": "offline",
                 "prompt": "consent",
                 "include_granted_scopes": "true",
@@ -103,15 +116,25 @@ def authorize_url(settings: ApiSettings, state: str, challenge: str) -> str:
     )
 
 
-def _raise_for(r: httpx.Response, what: str) -> None:
+def raise_for(r: httpx.Response, what: str) -> None:
     if r.is_success:
         return
     error = ""
     with contextlib.suppress(ValueError):
         error = str(r.json().get("error", ""))
+    if error in {"invalid_client", "deleted_client", "unauthorized_client"}:
+        raise BadClient(
+            "Google did not accept the client ID or client secret. Connect again.",
+            retryable=False,
+            reconnect=True,
+        )
+    if r.status_code == 403 and ("SERVICE_DISABLED" in r.text or "accessNotConfigured" in r.text):
+        raise ApiOff(
+            "The Google API is not switched on in your Google Cloud project.", retryable=False
+        )
     if error == "invalid_grant" or r.status_code == 401:
         raise GoogleError(
-            f"Google refused access ({what}). Reconnect Google Sheets.",
+            f"Google refused access ({what}). Connect it again.",
             retryable=False,
             reconnect=True,
         )
@@ -126,6 +149,7 @@ class Tokens:
     access_token: str
     refresh_token: str
     expires_at: datetime
+    client: Client
 
     def dump(self) -> str:
         return json.dumps(
@@ -133,37 +157,53 @@ class Tokens:
                 "access_token": self.access_token,
                 "refresh_token": self.refresh_token,
                 "expires_at": self.expires_at.isoformat(),
+                "client_id": self.client.id,
+                "client_secret": self.client.secret,
             }
         )
 
     @classmethod
     def load(cls, raw: str) -> Tokens:
         d = json.loads(raw)
-        return cls(d["access_token"], d["refresh_token"], datetime.fromisoformat(d["expires_at"]))
+        return cls(
+            d["access_token"],
+            d["refresh_token"],
+            datetime.fromisoformat(d["expires_at"]),
+            Client(d.get("client_id", ""), d.get("client_secret", "")),
+        )
 
 
-async def exchange_code(
-    http: httpx.AsyncClient, settings: ApiSettings, code: str, verifier: str, now: datetime
+async def exchange_code(  # noqa: PLR0917
+    http: httpx.AsyncClient,
+    settings: ApiSettings,
+    client: Client,
+    code: str,
+    verifier: str,
+    now: datetime,
+    need_scope: str = "",
 ) -> Tokens:
     r = await http.post(
         TOKEN_URL,
         data={
             "code": code,
-            "client_id": settings.google_oauth_client_id,
-            "client_secret": settings.google_oauth_client_secret.get_secret_value(),
+            "client_id": client.id,
+            "client_secret": client.secret,
             "redirect_uri": settings.google_oauth_redirect_url,
             "grant_type": "authorization_code",
             "code_verifier": verifier,
         },
     )
-    _raise_for(r, "sign-in")
+    raise_for(r, "sign-in")
     body = r.json()
+    if need_scope and need_scope not in str(body.get("scope") or "").split():
+        raise GoogleError("The permission was not ticked on Google's page.", retryable=False)
     if not body.get("refresh_token"):
         raise GoogleError("Google sent no refresh token. Try connecting again.", retryable=False)
     return Tokens(
         body["access_token"],
         body["refresh_token"],
         now + timedelta(seconds=int(body.get("expires_in", 3600))),
+        client,
     )
 
 
@@ -185,7 +225,7 @@ async def create_spreadsheet(http: httpx.AsyncClient, access_token: str) -> dict
             "sheets": [{"properties": {"title": SHEET_TITLE}}],
         },
     )
-    _raise_for(r, "create spreadsheet")
+    raise_for(r, "create spreadsheet")
     body = r.json()
     sheet = {"spreadsheet_id": body["spreadsheetId"], "spreadsheet_url": body["spreadsheetUrl"]}
     await append_rows(http, access_token, sheet["spreadsheet_id"], [HEADER])
@@ -207,7 +247,7 @@ async def append_rows(
             retryable=False,
             reconnect=True,
         )
-    _raise_for(r, "append row")
+    raise_for(r, "append row")
 
 
 async def revoke(http: httpx.AsyncClient, token: str) -> None:
@@ -220,31 +260,25 @@ async def fresh_access_token(
 ) -> str:
     """The stored access token, refreshed (and re-stored encrypted) when it is about to expire."""
     if not integration.credentials_encrypted:
-        raise GoogleError("Google Sheets is not connected.", retryable=False, reconnect=True)
+        raise GoogleError("Google is not connected.", retryable=False, reconnect=True)
     tokens = Tokens.load(decrypt(settings, integration.credentials_encrypted))
     if tokens.expires_at - now > timedelta(seconds=60):
         return tokens.access_token
     r = await http.post(
         TOKEN_URL,
         data={
-            "client_id": settings.google_oauth_client_id,
-            "client_secret": settings.google_oauth_client_secret.get_secret_value(),
+            "client_id": tokens.client.id,
+            "client_secret": tokens.client.secret,
             "refresh_token": tokens.refresh_token,
             "grant_type": "refresh_token",
         },
     )
-    _raise_for(r, "token refresh")
+    raise_for(r, "token refresh")
     body = r.json()
     tokens.access_token = body["access_token"]
     tokens.expires_at = now + timedelta(seconds=int(body.get("expires_in", 3600)))
     integration.credentials_encrypted = encrypt(settings, tokens.dump())
     return tokens.access_token
-
-
-def _mask(phone: str | None) -> str:
-    if not phone:
-        return ""
-    return phone[:3] + "*" * max(0, len(phone) - 7) + phone[-4:]
 
 
 def row_for(event: dict[str, Any], *, include_phone: bool) -> list[Any]:
@@ -255,7 +289,7 @@ def row_for(event: dict[str, Any], *, include_phone: bool) -> list[Any]:
         phone = contact.get("phone")
         return [
             event["type"], "", contact.get("name") or "",
-            (phone or "") if include_phone else _mask(phone), "", "", "", "", "", "", "", "", "",
+            (phone or "") if include_phone else mask(phone), "", "", "", "", "", "", "", "", "",
             data.get("details") or "", data.get("kind") or "", data.get("call_id") or "",
         ]  # fmt: skip
     contact = data.get("contact") or {}
@@ -265,7 +299,7 @@ def row_for(event: dict[str, Any], *, include_phone: bool) -> list[Any]:
         event["type"],
         (data.get("ended_at") or "")[:19].replace("T", " "),
         contact.get("name") or "",
-        (phone or "") if include_phone else _mask(phone),
+        (phone or "") if include_phone else mask(phone),
         (data.get("campaign") or {}).get("name") or ("Test call" if data.get("test_call") else ""),
         (data.get("agent") or {}).get("name") or "",
         data.get("status") or "",
@@ -283,16 +317,11 @@ def row_for(event: dict[str, Any], *, include_phone: bool) -> list[Any]:
     ]
 
 
-async def deliver(
-    http: httpx.AsyncClient,
-    settings: ApiSettings,
-    integration: Integration,
-    event: dict[str, Any],
-    now: datetime,
-) -> None:
-    token = await fresh_access_token(http, settings, integration, now)
-    sheet_id = str((integration.config or {}).get("spreadsheet_id") or "")
+async def deliver(job: Job) -> None:
+    token = await fresh_access_token(job.http, job.settings, job.integration, job.now)
+    sheet_id = str(job.config.get("spreadsheet_id") or "")
     if not sheet_id:
         raise GoogleError("No spreadsheet yet. Reconnect Google Sheets.", retryable=False)
-    include_phone = bool((integration.config or {}).get("include_phone", False))
-    await append_rows(http, token, sheet_id, [row_for(event, include_phone=include_phone)])
+    include_phone = bool(job.config.get("include_phone", False))
+    row = row_for(job.event, include_phone=include_phone)
+    await append_rows(job.http, token, sheet_id, [row])

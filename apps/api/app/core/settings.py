@@ -239,9 +239,8 @@ class ApiSettings(BaseServiceSettings):
     webhook_max_attempts: int = 6
     # Local receivers (http://, localhost, private IPs). Never in staging/production.
     webhook_allow_private_urls: bool = False
-    # Google Sheets (OAuth web client from Google Cloud console; empty = not offered).
-    google_oauth_client_id: str = ""
-    google_oauth_client_secret: SecretStr = SecretStr("")
+    # Where Google sends people back after sign-in (Sheets, Calendar). The client id and secret are
+    # not here: each business adds its own on the Integrations page.
     google_oauth_redirect_url: str = (
         "http://localhost:8000/api/v1/integrations/google-sheets/callback"
     )
