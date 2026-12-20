@@ -71,7 +71,7 @@ function Plans({ b, d, isOwner, isAdmin }: { b: Billing; d: BillingDetails; isOw
           const current = p.code === b.plan.code;
           const free = Number(p.price_inr_month) === 0;
           const lines = [
-            t("billing.planMinutes", { n: num(p.minutes_per_month) }),
+            t(free ? "billing.planOnce" : "billing.planMinutes", { n: num(p.minutes_per_month) }),
             t("billing.planConcurrent", { n: p.max_concurrent_calls }),
             t("billing.planAgents", { n: p.max_agents }),
             t("billing.planSeats", { n: p.max_seats }),
@@ -154,7 +154,7 @@ export function PaymentsTab() {
   const { t } = useTranslation();
   const [page, setPage] = useState(1);
   const q = useQuery({ queryKey: ["payments", page], queryFn: () => listPayments(page), placeholderData: keepPreviousData });
-  const item = (p: Payment) => (p.kind === "plan" ? t("billing.pay.plan", { name: p.pack.charAt(0).toUpperCase() + p.pack.slice(1) }) : p.pack === "carried_over" ? t("billing.pay.carried", { n: num(p.credits) }) : p.kind === "credits" ? t("billing.pay.credits", { n: num(p.credits) }) : t(`billing.pay.${p.kind}`, { defaultValue: p.kind }));
+  const item = (p: Payment) => (p.kind === "plan" ? t("billing.pay.plan", { name: p.pack.charAt(0).toUpperCase() + p.pack.slice(1) }) : p.pack === "carried_over" ? t("billing.pay.carried", { n: num(p.credits) }) : p.pack === "admin_set" ? t("billing.pay.adjusted", { n: `${p.credits > 0 ? "+" : ""}${num(p.credits)}` }) : p.kind === "credits" ? t("billing.pay.credits", { n: num(p.credits) }) : t(`billing.pay.${p.kind}`, { defaultValue: p.kind }));
   const amount = (p: Payment) => (p.free ? t("billing.pay.free") : `₹${num(p.amount_paise / 100, 2)}`);
   const by = (p: Payment) => (p.free ? t("billing.pay.given") : (p.bought_by ?? "—"));
   const status = (p: Payment) => t(`billing.pay.st.${p.status}`);

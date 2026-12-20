@@ -125,13 +125,16 @@ class AddonPrice(Base):
 
 class CreditPurchase(UUIDPrimaryKeyMixin, TenantMixin, Base):
     """Credits bought with Razorpay. Paid credits add to the billing period they were paid in.
-    A free grant by the platform admin is a paid purchase of 0 paise (pack "admin_grant")."""
+    A free grant by the platform admin is a paid purchase of 0 paise (pack "admin_grant").
+    When that admin sets the credits left, the difference is a row too (pack "admin_set"): below 0
+    when credits were taken away."""
 
     __tablename__ = "credit_purchases"
     __table_args__ = (
         CheckConstraint("status IN ('created','paid','failed')", name="status"),
         CheckConstraint(
-            "amount_paise >= 0 AND ((kind = 'credits' AND credits > 0) "
+            "amount_paise >= 0 AND ((kind = 'credits' AND (credits > 0 "
+            "OR (pack = 'admin_set' AND credits < 0 AND amount_paise = 0))) "
             "OR (kind <> 'credits' AND credits = 0 AND days > 0))",
             name="positive",
         ),

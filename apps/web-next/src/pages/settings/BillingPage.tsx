@@ -37,6 +37,7 @@ function Credits({ b, d, onPlans }: { b: Billing; d: BillingDetails; onPlans: ()
   const label = useValueLabel();
   const [now] = useState(() => Date.now());
   const total = d.plan_credits + d.bought_credits;
+  const free = Number(b.plan.price_inr_month) === 0; // its credits come once, not every month
   const other = d.other.reduce((a, x) => a + x.credits, 0);
   const calls = Math.max(0, d.used_credits - other);
   const left = Math.max(0, total - d.used_credits);
@@ -63,12 +64,12 @@ function Credits({ b, d, onPlans }: { b: Billing; d: BillingDetails; onPlans: ()
     <Card>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <p className="text-sm text-muted">{t("billing.creditsLeft")}</p>
+          <p className="text-sm text-muted">{t(free ? "billing.creditsLeftFree" : "billing.creditsLeft")}</p>
           <p className="mt-1 text-4xl font-semibold tracking-tight tabular-nums">
             {credits(left)} <span className="text-lg font-normal text-muted">{t("billing.ofTotal", { n: num(total) })}</span>
           </p>
           <p className="mt-1 text-sm text-muted">{t("billing.includes", { plan: num(d.plan_credits), bought: num(d.bought_credits) })}</p>
-          {d.plan_credits === 0 && <p className="mt-1 text-sm text-muted">{t("billing.firstOnly")}</p>}
+          {free && d.plan_credits === 0 && <p className="mt-1 text-sm text-muted">{t("billing.firstOnly")}</p>}
         </div>
         <div className="flex flex-col gap-3 sm:items-end">
           <p className="flex items-center gap-2 font-semibold">
@@ -81,7 +82,7 @@ function Credits({ b, d, onPlans }: { b: Billing; d: BillingDetails; onPlans: ()
       <div
         className="mt-5 flex h-3 gap-0.5 overflow-hidden rounded-full bg-surface-2"
         role="meter"
-        aria-label={t("billing.creditsLeft")}
+        aria-label={t(free ? "billing.creditsLeftFree" : "billing.creditsLeft")}
         aria-valuemin={0}
         aria-valuemax={total}
         aria-valuenow={left}
@@ -105,7 +106,7 @@ function Credits({ b, d, onPlans }: { b: Billing; d: BillingDetails; onPlans: ()
           icon={<CalendarClock aria-hidden />}
           label={t("billing.thisMonth")}
           value={`${dateOnly(b.period_start)} – ${dateOnly(new Date(end - DAY).toISOString())}`}
-          note={t("billing.resets", { date: dateOnly(b.period_end) })}
+          note={t(free ? "billing.freeOnce" : "billing.resets", { date: dateOnly(b.period_end) })}
         />
       </div>
     </Card>

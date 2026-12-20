@@ -393,7 +393,7 @@ export function PlanFinder({ cta }: { cta: string }) {
             <p className="mt-3 text-4xl font-bold">{p.rupees ? inr(p.rupees) : "Free"}</p>
             <p className="mt-1 text-sm text-[var(--lp-muted)]">{p.rupees ? "a month" : "to get started"}</p>
             <ul className="mt-6 mb-7 space-y-2 text-sm">
-              {[`${p.minutes.toLocaleString("en-IN")} minutes a month`, `${p.calls} calls at the same time`, `${p.agents} ${p.agents === 1 ? "agent" : "agents"}`, `${p.seats} team members`].map((s) => (
+              {[p.rupees ? `${p.minutes.toLocaleString("en-IN")} minutes a month` : `${p.minutes} free credits, one time`, `${p.calls} calls at the same time`, `${p.agents} ${p.agents === 1 ? "agent" : "agents"}`, `${p.seats} team members`].map((s) => (
                 <li key={s} className="flex items-center gap-2">
                   <Check className="size-4 text-[var(--lp-warm)]" aria-hidden /> {s}
                 </li>

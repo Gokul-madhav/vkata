@@ -23,6 +23,7 @@ every change is written to that business's audit log with the admin as the actor
 
 from __future__ import annotations
 
+import math
 import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -121,6 +122,12 @@ class PlanSet(BaseModel):
 class CreditGrant(BaseModel):
     model_config = ConfigDict(extra="forbid")
     credits: int = Field(gt=0, le=1_000_000)
+    note: str = Field(default="", max_length=120)
+
+
+class CreditsSet(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    credits_left: int = Field(ge=0, le=1_000_000)
     note: str = Field(default="", max_length=120)
 
 
@@ -538,6 +545,53 @@ async def grant_credits(
     await session.commit()
     org = await session.get(Organization, org_id)
     assert org is not None  # noqa: S101
+    return await _row(session, org)
+
+
+@router.put("/orgs/{org_id}/credits", response_model=OrgRow)
+async def set_credits(
+    org_id: uuid.UUID,
+    body: CreditsSet,
+    admin: PlatformAdmin,
+    session: SessionDep,
+    request: Request,
+) -> OrgRow:
+    """Set what one business has left now, up or down. Saved as the difference, in whole credits:
+    a part of a credit may stay on top, but 0 always leaves nothing."""
+    await _enter(session, admin, org_id)
+    # One change at a time, so two clicks don't add the difference twice.
+    org = await session.get(Organization, org_id, with_for_update=True)
+    assert org is not None  # noqa: S101  (checked in _enter)
+    now = datetime.now(UTC)
+    before = await billing.credits_left(session, org_id, now)
+    gap = body.credits_left - before
+    change = math.floor(gap) if body.credits_left == 0 else math.ceil(gap)
+    if change:
+        row = CreditPurchase(
+            organization_id=org_id,
+            user_id=admin.id,
+            pack=billing.ADMIN_SET,
+            credits=change,
+            amount_paise=0,
+            currency="INR",
+            provider_order_id=f"set_{uuid.uuid4().hex}",
+            status="paid",
+            paid_at=now,
+        )
+        session.add(row)
+        await session.flush()
+        record(
+            session,
+            action=actions.PLATFORM_CREDITS_SET,
+            entity_type="credit_purchase",
+            entity_id=row.id,
+            organization_id=org_id,
+            actor_user_id=admin.id,
+            before={"credits_left": float(before)},
+            after={"credits_left": float(before + change), "note": body.note.strip()},
+            request=request,
+        )
+        await session.commit()
     return await _row(session, org)
 
 

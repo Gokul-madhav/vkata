@@ -113,6 +113,11 @@ export const grantCredits = (id: string, credits: number, note: string) =>
   apiRequest<AdminOrg>("POST", `${A}/orgs/${id}/credits`, {
     body: { credits, note },
   });
+/** Set what this business has left now (up or down). */
+export const setCreditsLeft = (id: string, credits_left: number, note: string) =>
+  apiRequest<AdminOrg>("PUT", `${A}/orgs/${id}/credits`, {
+    body: { credits_left, note },
+  });
 export const addOrgNumber = (
   id: string,
   body: {

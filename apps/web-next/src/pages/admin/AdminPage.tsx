@@ -25,6 +25,7 @@ import {
   saveAdminProviders,
   reviewCompliance,
   saveAdminPacks,
+  setCreditsLeft,
   setOrgPlan,
   updateAdminPlan,
   type AdminPack,
@@ -347,6 +348,15 @@ function OrgDrawer({
       done();
     },
   });
+  const [left, setLeft] = useState("");
+  const setTo = useMutation({
+    mutationFn: () => setCreditsLeft(orgId ?? "", Number(left), note),
+    onSuccess: () => {
+      setLeft("");
+      setNote("");
+      done();
+    },
+  });
   const [addonDays, setAddonDays] = useState("30");
   const addon = useMutation({
     mutationFn: () => grantAddon(orgId ?? "", "inbound", Number(addonDays), ""),
@@ -464,7 +474,9 @@ function OrgDrawer({
 
           <Card title="Plan and credits">
             <p className="mb-3 text-sm">
-              On <b>{d.org.plan_name}</b>. Used {creditText(d.org.credits_used)} of{" "}
+              On <b>{d.org.plan_name}</b>, with{" "}
+              <b>{creditText(Math.max(0, d.org.credits_limit - d.org.credits_used))}</b> credits
+              left. Used {creditText(d.org.credits_used)} of{" "}
               {num(d.org.credits_limit)} credits this month.
               {d.org.paid_until && ` The plan is paid until ${dateOnly(d.org.paid_until)}.`}
             </p>
@@ -503,7 +515,7 @@ function OrgDrawer({
                   grant.mutate();
                 }}
               >
-                <Field label="Give free credits">
+                <Field label="Add free credits">
                   {(props) => (
                     <Input
                       {...props}
@@ -522,10 +534,39 @@ function OrgDrawer({
                   variant="secondary"
                   disabled={grant.isPending || !credits}
                 >
-                  Give
+                  Add
+                </Button>
+              </form>
+              <form
+                className="flex items-end gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setTo.mutate();
+                }}
+              >
+                <Field label="Or set credits left to">
+                  {(props) => (
+                    <Input
+                      {...props}
+                      type="number"
+                      min={0}
+                      max={1000000}
+                      required
+                      value={left}
+                      onChange={(e) => setLeft(e.target.value)}
+                      placeholder="e.g. 50, or 0 for none"
+                    />
+                  )}
+                </Field>
+                <Button type="submit" variant="secondary" disabled={setTo.isPending || !left}>
+                  Set
                 </Button>
               </form>
             </div>
+            <p className="mt-3 text-xs text-muted">
+              This changes only this business. If you change both, change the plan first, then the
+              credits. Extra credits last until this billing month ends.
+            </p>
             <div className="mt-3">
               <Input
                 aria-label="Note for the credits"
@@ -538,6 +579,7 @@ function OrgDrawer({
             <div className="mt-3 flex flex-col gap-2">
               <Errors error={plan.error} />
               <Errors error={grant.error} />
+              <Errors error={setTo.error} />
             </div>
           </Card>
 
@@ -745,7 +787,7 @@ const PLAN_FIELDS: {
   label: string;
 }[] = [
   { key: "price_inr_month", label: "Price (₹ / month)" },
-  { key: "minutes_per_month", label: "Credits (minutes) / month" },
+  { key: "minutes_per_month", label: "Credits / month (free plan: one time)" },
   { key: "max_concurrent_calls", label: "Calls at once" },
   { key: "max_agents", label: "Agents" },
   { key: "max_seats", label: "Team seats" },

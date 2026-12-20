@@ -17,6 +17,7 @@ for rows made outside the app) gets the trial plan's limits.
 from __future__ import annotations
 
 import logging
+import math
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -52,6 +53,7 @@ TELEPHONY_COST = "telephony_cost"
 # lead web page: 2) are a usage_records row with this metric and no call; they count against
 # the same monthly minutes as calls do.
 CREDITS_SPENT = "credits_spent"
+ADMIN_SET = "admin_set"  # the platform admin set the credits left
 
 log = logging.getLogger(__name__)
 
@@ -119,14 +121,34 @@ class PlanState:
     subscription: Subscription | None
     period_start: datetime
     period_end: datetime
+    plan_credits: int  # what the plan gives in this period
 
-    @property
-    def plan_credits(self) -> int:
-        """The plan's credits a month. The free plan's only for an owner's first business."""
-        sub = self.subscription
-        if self.plan.price_inr_month == 0 and sub is not None and not sub.free_credits:
-            return 0
-        return self.plan.minutes_per_month
+
+async def _plan_credits(
+    session: AsyncSession, org_id: uuid.UUID, plan: Plan, sub: Subscription | None, start: datetime
+) -> int:
+    """A paid plan gives its credits every month. The free plan gives them once, and only to an
+    owner's first business: this period gets what was not used before it (plan credits are used
+    before bought ones). Part of a credit counts as a whole one."""
+    if plan.price_inr_month > 0:
+        return plan.minutes_per_month
+    if sub is not None and not sub.free_credits:
+        return 0
+    before = await minutes_used(session, org_id, datetime(2000, 1, 1, tzinfo=UTC), start)
+    # Credits the platform admin took away don't come back with a new month.
+    month = func.date_trunc("month", func.timezone("UTC", CreditPurchase.paid_at))
+    changes = await session.scalars(
+        select(func.sum(CreditPurchase.credits))
+        .where(
+            CreditPurchase.organization_id == org_id,
+            CreditPurchase.status == "paid",
+            CreditPurchase.pack.in_(("admin_grant", ADMIN_SET)),
+            CreditPurchase.paid_at < start,
+        )
+        .group_by(month)
+    )
+    taken = sum(-int(c) for c in changes if c < 0)
+    return max(0, math.ceil(plan.minutes_per_month - before - taken))
 
 
 async def plan_state(
@@ -136,14 +158,18 @@ async def plan_state(
     sub = await session.scalar(select(Subscription).where(Subscription.organization_id == org_id))
     if sub is None:
         start = month_start(at)
-        return PlanState(await plan_by_code(session, DEFAULT_PLAN), None, start, add_month(start))
+        plan = await plan_by_code(session, DEFAULT_PLAN)
+        free = await _plan_credits(session, org_id, plan, None, start)
+        return PlanState(plan, None, start, add_month(start), free)
     roll_period(sub, at)  # in memory; saved if the caller commits
     if sub.paid_until is not None and sub.paid_until <= at:  # the bought month is over
         sub.plan_id = (await plan_by_code(session, DEFAULT_PLAN)).id
         sub.paid_until, sub.status = None, "trialing"
-    plan = await session.get(Plan, sub.plan_id)
-    assert plan is not None  # noqa: S101  (FK)
-    return PlanState(plan, sub, sub.current_period_start, sub.current_period_end)
+    current = await session.get(Plan, sub.plan_id)
+    assert current is not None  # noqa: S101  (FK)
+    start = sub.current_period_start
+    given = await _plan_credits(session, org_id, current, sub, start)
+    return PlanState(current, sub, start, sub.current_period_end, given)
 
 
 def billed_seconds() -> ColumnElement[int]:
@@ -347,8 +373,8 @@ async def dial_block_reason(
 BLOCK_MESSAGES = {
     "subscription_inactive": "The subscription is cancelled. Choose a plan in Billing & usage.",
     "minutes_exhausted": (
-        "This month's credits are used up. Buy more credits in Billing, or calls start again "
-        "next period."
+        "Your credits are used up. Buy credits or a plan in Billing. A paid plan gives new "
+        "credits every month."
     ),
     "credits_held": "Calls running now are using the credits that are left. Try again when "
     "they end, or buy more credits in Billing.",

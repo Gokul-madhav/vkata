@@ -28,7 +28,7 @@ from app.modules.telephony.base import ProviderError
 from app.modules.telephony.fake import FakeProvider
 from app.modules.telephony.retention import delete_old
 from app.tests.conftest import Factory
-from app.tests.phase4 import API, Org, ready_org
+from app.tests.phase4 import API, READY_AGENT, Org, ready_org
 from app.tests.test_billing_integrations import add_call, set_plan
 from app.tests.test_payments import SECRET, _sig, paid_settings  # noqa: F401  (fixture)
 from app.tests.test_platform_admin import _admin, admin_on  # noqa: F401  (fixture)
@@ -57,6 +57,73 @@ async def test_free_credits_come_once_per_user(client: httpx.AsyncClient, factor
         assert b["plan"]["name"] == "Free" and b["agents"]["limit"] == 1
         seen.append((b["minutes"]["limit"], b["blocked"]))
     assert seen == [(10, None), (0, "minutes_exhausted")]
+
+
+async def test_free_credits_do_not_renew(
+    client: httpx.AsyncClient, factory: Factory, engine: AsyncEngine
+) -> None:
+    org = await ready_org(client, factory)
+    await set_plan(engine, org.id, "trial")
+    await add_call(engine, org, ended=datetime.now(UTC) - timedelta(minutes=1), billed=240)
+    later = datetime.now(UTC)
+    async with create_sessionmaker(engine)() as s:
+        await set_tenant(s, org_id=org.id)
+        assert (await billing.plan_state(s, org.id)).plan_credits == 10
+        for months in (1, 2, 5):  # the 6 that are left stay, and no new ones come
+            st = await billing.plan_state(s, org.id, later + timedelta(days=31 * months))
+            assert st.plan_credits == 6
+            assert await billing.credits_left(s, org.id, later + timedelta(days=31 * months)) == 6
+        await s.rollback()
+    await add_call(engine, org, ended=datetime.now(UTC) - timedelta(minutes=1), billed=360)
+    async with create_sessionmaker(engine)() as s:
+        await set_tenant(s, org_id=org.id)
+        st = await billing.plan_state(s, org.id, later + timedelta(days=31))
+        assert st.plan_credits == 0
+        assert await billing.dial_block_reason(s, org.id, later + timedelta(days=31))
+
+
+async def test_admin_sets_credits_left(
+    client: httpx.AsyncClient,
+    factory: Factory,
+    engine: AsyncEngine,
+    admin_on: None,  # noqa: F811
+) -> None:
+    owner = await factory.user()
+    org_id = await factory.org(owner, plan="trial")
+    h = factory.headers(owner, org_id)
+    r = await client.post(f"{API}/agents", json={"name": "Asha", "config": READY_AGENT}, headers=h)
+    agent_id = r.json()["id"]
+    r = await client.post(f"{API}/agents/{agent_id}/publish", json={}, headers=h)
+    assert r.status_code in (200, 201), r.text
+    org = Org(org_id, h, agent_id, "")
+    await add_call(engine, org, ended=datetime.now(UTC) - timedelta(seconds=1), billed=90)
+    url = f"{API}/admin/orgs/{org.id}/credits"
+    r = await client.put(url, json={"credits_left": 5}, headers=org.h)
+    assert r.status_code in (403, 404)
+    admin = await _admin(factory)
+
+    async def left(n: int) -> float:
+        r = await client.put(url, json={"credits_left": n, "note": "fix"}, headers=admin)
+        assert r.status_code == 200, r.text
+        return float(r.json()["credits_limit"] - r.json()["credits_used"])
+
+    async def next_month() -> int:
+        async with create_sessionmaker(engine)() as s:
+            await set_tenant(s, org_id=org.id)
+            st = await billing.plan_state(s, org.id, datetime.now(UTC) + timedelta(days=31))
+            await s.rollback()
+            return st.plan_credits
+
+    assert await left(100) == 100.5  # 8.5 before: whole credits are added
+    assert await left(100) == 100.5  # saving the same number again changes nothing
+    assert await next_month() == 9  # the free ones that are left
+    assert await left(3) == 3.5
+    assert await left(0) == -0.5
+    assert (await get_billing(client, org.h))["blocked"] == "minutes_exhausted"
+    assert await next_month() == 0  # taken away for good
+    assert (await client.put(url, json={"credits_left": -1}, headers=admin)).status_code == 422
+    pays = (await client.get(f"{API}/billing/payments", headers=org.h)).json()
+    assert [p["credits"] for p in pays["items"]] == [-4, -97, 92]
 
 
 async def test_agent_limit_of_one_business(
@@ -148,7 +215,7 @@ async def test_buy_a_plan_renew_it_and_fall_back(
         await set_tenant(s, org_id=org.id)
         st = await billing.plan_state(s, org.id, until + timedelta(minutes=1))
         assert st.plan.code == "trial" and st.subscription is not None
-        assert st.subscription.paid_until is None and st.plan_credits == 10
+        assert st.subscription.paid_until is None and st.plan_credits == 0  # used once already
 
 
 async def price(engine: AsyncEngine, code: str) -> list[str]:

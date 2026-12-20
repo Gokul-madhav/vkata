@@ -166,8 +166,8 @@ export const TERMS: Doc = {
       body: [
         [
           "1 credit is 1 minute of calls. Some other things also use credits, such as 2 credits to build a lead page. Testing an agent by text or web call, the agent builder and the in-app assistant use a small part of a credit, based on the AI and voice they use. A test on a real phone is charged like any call.",
-          "Your plan's credits renew once a month. The Billing page shows the date. Unused plan credits do not carry over.",
-          "The Free plan has 1 agent and 10 credits a month. Its credits come only with the first business you create.",
+          "A paid plan's credits renew once a month. The Billing page shows the date. Unused plan credits do not carry over.",
+          "The Free plan has 1 agent and 10 credits. The credits are given one time per account, with the first business you create. They do not renew.",
           "Credits you buy are added to your current billing month. Any left at the end of that month expire.",
           "Credits can be used only inside Vakta. They are not money, earn no interest, and cannot be moved to another account or exchanged for cash. Refunds follow the [[/refunds|refund policy]].",
         ],
@@ -423,7 +423,7 @@ export const PRICING: Doc = {
           "The amount shown at checkout is the full amount you pay.",
           "Pay by UPI, card or net banking through Razorpay.",
           "Credit packs, monthly plans and add-ons are one-time payments. Nothing is charged automatically.",
-          "Plan credits renew once a month and do not carry over.",
+          "A paid plan's credits renew once a month and do not carry over. The Free plan's 10 credits are given one time.",
           "Bought credits are added to your current billing month and expire when it ends.",
           "Building a lead page uses 2 credits.",
         ],

@@ -182,7 +182,7 @@ export function BillingPage() {
                     <p className="font-semibold">{p.name}</p>
                     <p className="text-sm text-muted">{Number(p.price_inr_month) === 0 ? "Free" : `₹${fmt(p.price_inr_month)} / month`}</p>
                     <ul className="mt-3 flex flex-1 flex-col gap-1 text-sm">
-                      <li>{fmt(p.minutes_per_month)} call minutes / month</li>
+                      <li>{fmt(p.minutes_per_month)} call minutes {Number(p.price_inr_month) === 0 ? "(one time)" : "/ month"}</li>
                       <li>{p.max_concurrent_calls} calls at the same time</li>
                       <li>{p.max_agents} agents</li>
                       <li>{p.max_seats} seats</li>

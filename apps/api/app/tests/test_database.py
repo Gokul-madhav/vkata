@@ -59,4 +59,4 @@ async def test_migrations_installed_extensions(db_session: AsyncSession) -> None
     rows = await db_session.scalars(select(text("extname")).select_from(text("pg_extension")))
     assert {"vector", "pgcrypto"} <= set(rows)
     version = await db_session.scalar(text("SELECT version_num FROM alembic_version"))
-    assert version == "0021"
+    assert version == "0022"
