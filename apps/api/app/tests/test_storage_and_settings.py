@@ -74,3 +74,24 @@ def test_settings_load_from_environment(monkeypatch: pytest.MonkeyPatch) -> None
     assert s.database_url.endswith("@db:5432/x")
     assert s.cors_origin_list == ["http://a.test", "https://b.test"]
     assert "shh" not in repr(s)  # secrets are masked in reprs and logs
+
+
+def test_links_use_the_public_address() -> None:
+    """A browser can't open Docker's private "minio" name; the app itself still uses it."""
+    settings = ApiSettings(
+        _env_file=None,
+        s3_endpoint_url="http://minio:9000",
+        s3_public_endpoint_url="http://localhost:9000",
+        s3_access_key_id="k",
+        s3_secret_access_key=SecretStr("s"),
+    )
+    store = ObjectStorage.from_settings(settings)
+    assert store.presigned_get_url("a.mp3").startswith("http://localhost:9000/")
+    assert store.client.meta.endpoint_url == "http://minio:9000"
+
+
+def test_staging_refuses_localhost_links() -> None:
+    with pytest.raises(ValueError, match="S3_PUBLIC_ENDPOINT_URL points at localhost"):
+        ApiSettings(
+            _env_file=None, environment="staging", s3_public_endpoint_url="http://localhost:9000"
+        )

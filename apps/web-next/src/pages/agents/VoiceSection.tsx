@@ -244,9 +244,9 @@ export function VoiceSection({ config, set, catalog, disabled }: Props) {
             disabled={disabled}
             display={`${config.speaking_speed.toFixed(2)}×`}
             marks={[
-              t("agent.f.slower"),
-              t("agent.f.natural"),
-              t("agent.f.faster"),
+              { label: t("agent.f.slower"), at: 0.5 },
+              { label: t("agent.f.natural"), at: 1 },
+              { label: t("agent.f.faster"), at: 2 },
             ]}
             onChange={(speaking_speed) => set({ speaking_speed })}
             reset={
@@ -359,7 +359,8 @@ function Slider({
   step: number;
   value: number;
   display: string;
-  marks?: string[];
+  /** Labels pinned under the value they name (e.g. "Natural" under 1.0). */
+  marks?: { label: string; at: number }[];
   disabled?: boolean;
   onChange: (v: number) => void;
   reset?: () => void;
@@ -399,13 +400,20 @@ function Slider({
         className="h-2 w-full cursor-pointer accent-[var(--vk-accent)] disabled:cursor-not-allowed disabled:opacity-50"
       />
       {marks && (
-        <div
-          aria-hidden
-          className="mt-1 flex justify-between text-[11px] text-muted"
-        >
-          {marks.map((m) => (
-            <span key={m}>{m}</span>
-          ))}
+        <div aria-hidden className="relative mt-1 h-4 text-[11px] text-muted">
+          {marks.map((m) => {
+            const pct = ((m.at - min) / (max - min)) * 100;
+            const shift = pct <= 0 ? "0%" : pct >= 100 ? "-100%" : "-50%";
+            return (
+              <span
+                key={m.label}
+                className="absolute whitespace-nowrap"
+                style={{ left: `${pct}%`, transform: `translateX(${shift})` }}
+              >
+                {m.label}
+              </span>
+            );
+          })}
         </div>
       )}
     </div>

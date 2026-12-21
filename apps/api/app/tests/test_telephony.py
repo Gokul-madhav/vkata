@@ -776,6 +776,38 @@ async def test_test_call_only_to_allowlisted_numbers(
     assert call.provider_call_id == f"fake-{call.id}"
 
 
+async def test_test_call_twice_or_without_tunnel(
+    pclient: httpx.AsyncClient, papp: FastAPI, factory: Factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    org = await ready_org(pclient, factory)
+    body = {"agent_id": org.agent_id, "to": TEST_PHONE}
+    provider: FakeProvider = papp.state.telephony
+    monkeypatch.setattr(provider, "name", "plivo")
+
+    class Daytime(datetime):  # inside the calling window, whenever the test runs
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:  # type: ignore[override]
+            return calling_hours()
+
+    monkeypatch.setattr("app.modules.calls.test_call.datetime", Daytime)
+
+    def down(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(404)
+
+    up = papp.state.http
+    papp.state.http = httpx.AsyncClient(transport=httpx.MockTransport(down))
+    r = await pclient.post(f"{API}/calls/test", json=body, headers=org.h)
+    papp.state.http = up
+    assert r.status_code == 503 and r.json()["error"]["code"] == "tunnel_down"
+    assert provider.dialled == []
+
+    r = await pclient.post(f"{API}/calls/test", json=body, headers=org.h)
+    assert r.status_code == 202, r.text
+    r = await pclient.post(f"{API}/calls/test", json=body, headers=org.h)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "already_calling"
+    assert len(provider.dialled) == 1
+
+
 async def test_test_call_to_any_number_with_consent(
     pclient: httpx.AsyncClient,
     papp: FastAPI,

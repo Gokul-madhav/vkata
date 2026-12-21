@@ -34,6 +34,7 @@ Status: Phase 0 draft · 2026-11-25. "You" means the platform owner. Secrets liv
 | `REDIS_URL` | api, worker, voice-engine | 1 | `redis://redis:6379/0` |
 | `CELERY_BROKER_URL` / `CELERY_RESULT_BACKEND` | api, worker | 1 | Redis |
 | `S3_ENDPOINT_URL` | api, worker | 1 | `http://minio:9000` locally; empty on AWS |
+| `S3_PUBLIC_ENDPOINT_URL` | api | 1 | Address a browser uses to open recording links: `http://localhost:<MINIO_PORT>` locally (Docker sets this); empty on AWS. Staging and production refuse to start if it points at localhost |
 | `S3_REGION` | api, worker | 1 | `ap-south-1` |
 | `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | api, worker | 1 | MinIO creds locally; IAM task role on AWS (empty) |
 | `S3_BUCKET_RECORDINGS` / `S3_BUCKET_UPLOADS` / `S3_BUCKET_REPORTS` | api, worker | 1 | |

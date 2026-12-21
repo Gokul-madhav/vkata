@@ -36,6 +36,9 @@ class ApiSettings(BaseServiceSettings):
 
     # S3-compatible object storage: MinIO locally, AWS S3 later (configuration only).
     s3_endpoint_url: str = ""  # empty = AWS default endpoint for s3_region
+    # The same storage as a browser reaches it, for the links people open (recordings). Needed when
+    # s3_endpoint_url is a private name (Docker's "minio"). Empty = use s3_endpoint_url.
+    s3_public_endpoint_url: str = ""
     s3_region: str = "ap-south-1"
     s3_bucket: str = "vkata-local"
     s3_access_key_id: str = ""
@@ -312,6 +315,11 @@ class ApiSettings(BaseServiceSettings):
             )
         if self.telephony_provider == "plivo" and not self.public_api_url.startswith("https://"):
             problems.append("PUBLIC_API_URL must be an https:// URL for Plivo callbacks")
+        if any(h in self.s3_public_endpoint_url for h in ("//localhost", "//127.0.0.1")):
+            problems.append(
+                "S3_PUBLIC_ENDPOINT_URL points at localhost: recording links would open on the "
+                "listener's own computer. Set the storage's real address, or leave it empty on AWS"
+            )
         if self.embedding_provider == "fake":
             problems.append("EMBEDDING_PROVIDER=fake is for tests only")
         if self.email_backend == "console":

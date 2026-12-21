@@ -40,6 +40,12 @@ ANTHROPIC_THINKING = {"claude-haiku-5-5": "disabled", "claude-sonnet-5-5": "betw
 # OpenAI: reasoning off where the model allows it (measured 2026-12-01: gpt-5.4-mini first token
 # ~0.75 s with "none"); gpt-6.2-sol rejects "none"/"minimal", so it runs on its default.
 OPENAI_REASONING = {"gpt-5.4-mini": "none"}
+# Telugu, Tamil, Kannada and Malayalam pack many syllables into one long word. Sarvam's pace
+# speeds every syllable up evenly, so at 1.25x these words come out rushed while English and
+# Hindi still sound fine. For these languages only part of a speed-up is passed on
+# (1.25 -> 1.15, 1.5 -> 1.3, 2.0 -> 1.6). Slowing down is passed on unchanged.
+LONG_WORD_LANGUAGES = frozenset({"te-IN", "ta-IN", "kn-IN", "ml-IN"})
+LONG_WORD_SPEEDUP_SHARE = 0.6
 LLM_MAX_TOKENS = 400  # a spoken reply is one or two sentences; tool calls need some room
 
 
@@ -74,6 +80,16 @@ def build_stt(agent: AgentRuntime, settings: VoiceSettings, sample_rate: int) ->
     raise ProviderConfigError(f"unknown STT provider {choice.label}")
 
 
+def tts_pace(agent: AgentRuntime) -> float:
+    """The pace sent to Sarvam for the agent's chosen speaking speed (see LONG_WORD_LANGUAGES).
+    One pace serves the whole call, so a mixed agent that speaks any long-word language gets
+    the gentler speed-up."""
+    speed = agent.speaking_speed
+    if speed <= 1.0 or not LONG_WORD_LANGUAGES.intersection(agent.languages):
+        return speed
+    return round(1.0 + (speed - 1.0) * LONG_WORD_SPEEDUP_SHARE, 2)
+
+
 def build_tts(
     agent: AgentRuntime,
     settings: VoiceSettings,
@@ -94,7 +110,7 @@ def build_tts(
     tts_settings: dict[str, Any] = {
         "model": choice.model,
         "language": SARVAM_LANGUAGE.get(agent.language, Language.EN_IN),
-        "pace": agent.speaking_speed,
+        "pace": tts_pace(agent),
     }
     if agent.voice:
         tts_settings["voice"] = agent.voice

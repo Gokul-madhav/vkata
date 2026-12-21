@@ -17,9 +17,11 @@ import dataclasses
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import httpx
 from fastapi import Request
 from redis.asyncio import Redis
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.deps import OrgContext
@@ -48,6 +50,25 @@ CONFIRM_CONSENT = (
     "Confirm that this person agreed to get a call from your AI agent. Numbers saved as test "
     "numbers do not need this."
 )
+
+
+async def _require_public_address(http: httpx.AsyncClient, settings: ApiSettings) -> None:
+    """On a developer's computer the phone company reaches us through the ngrok tunnel. When it
+    is off, the phone would ring into silence and the call hang for minutes: say so instead."""
+    if settings.environment in ("staging", "production") or not settings.public_api_url:
+        return
+    try:
+        r = await http.get(f"{settings.public_api_url.rstrip('/')}/health", timeout=8)
+        ok = r.status_code == 200
+    except httpx.HTTPError:
+        ok = False
+    if not ok:
+        raise AppError(
+            "tunnel_down",
+            "Phone calls are off: the phone company can't reach this computer. Start the ngrok "
+            "tunnel (start-vakta.bat, answer Y), then call again.",
+            503,
+        )
 
 
 async def place_test_call(
@@ -116,6 +137,8 @@ async def place_test_call(
             Limit.parse("test_call_org", settings.rate_test_call_org),
             str(ctx.organization_id),
         )
+    if provider.name != "fake":
+        await _require_public_address(request.app.state.http, settings)
     call = Call(
         organization_id=ctx.organization_id,
         agent_version_id=version_id,
@@ -130,6 +153,19 @@ async def place_test_call(
     session.add(call)
     await session.flush()
     await apply_transition(session, call, "validating", source="api", reason="test call")
+    try:
+        await session.flush()
+    except IntegrityError as e:
+        await session.rollback()
+        if "uq_calls_in_flight_per_phone" not in str(e.orig):
+            raise
+        raise AppError(
+            "already_calling",
+            "A call to this number is already running. Wait for it to end. If it got stuck, it "
+            "closes by itself in about 15 minutes.",
+            409,
+            {"field": "to"},
+        ) from e
     if not await take_cps(redis, provider.name, settings.provider_cps, now) or not (
         await acquire_slot(session, settings, call=call, c=None, provider=provider.name, now=now)
     ):

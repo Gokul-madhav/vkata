@@ -22,7 +22,7 @@ from pipecat.tests.utils import run_test
 from pydantic import SecretStr
 
 from voice_engine.conversation.agent import parse_agent
-from voice_engine.conversation.providers import build_tts
+from voice_engine.conversation.providers import build_tts, tts_pace
 from voice_engine.conversation.tools import CARE_GUIDE, CONVERSATION_GUIDE, voice_system_prompt
 from voice_engine.settings import VoiceSettings
 from voice_engine.speech import build_preparer
@@ -433,6 +433,23 @@ def test_build_tts_registers_the_preparer_and_keeps_voice_settings() -> None:
     assert tts._settings.model == "bulbul:v4-flash"
     plain, _ = offline_sarvam(None)
     assert plain._text_transforms == []
+
+
+def _agent_with(languages: list[str], speed: float) -> Any:
+    cfg = {**AGENT["config"], "languages": languages, "speaking_speed": speed}
+    return parse_agent({**AGENT, "config": cfg})
+
+
+def test_tts_pace_softens_speed_ups_for_telugu_only() -> None:
+    assert tts_pace(_agent_with(["en-IN"], 1.25)) == 1.25
+    assert tts_pace(_agent_with(["hi-IN"], 1.5)) == 1.5
+    assert tts_pace(_agent_with(["te-IN"], 1.25)) == 1.15
+    assert tts_pace(_agent_with(["te-IN"], 2.0)) == 1.6
+    assert tts_pace(_agent_with(["en-IN", "te-IN"], 1.25)) == 1.15
+    assert tts_pace(_agent_with(["te-IN"], 1.0)) == 1.0
+    assert tts_pace(_agent_with(["te-IN"], 0.8)) == 0.8  # slowing down is passed on as is
+    settings = VoiceSettings(environment="test", sarvam_api_key=SecretStr("sk-test"))
+    assert build_tts(_agent_with(["te-IN"], 1.25), settings, 8000)._settings.pace == 1.15
 
 
 async def test_sarvam_gets_prepared_text_and_the_transcript_keeps_the_original() -> None:

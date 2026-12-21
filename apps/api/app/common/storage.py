@@ -31,9 +31,13 @@ def _check_key(key: str) -> str:
 
 
 class ObjectStorage:
-    def __init__(self, client: S3Client, bucket: str) -> None:
+    def __init__(
+        self, client: S3Client, bucket: str, public_client: S3Client | None = None
+    ) -> None:
         self.client = client
         self.bucket = bucket
+        # Signs the links people open: the address is part of the signature.
+        self.public_client = public_client or client
 
     @classmethod
     def from_settings(cls, settings: ApiSettings) -> ObjectStorage:
@@ -50,7 +54,13 @@ class ObjectStorage:
         if settings.s3_access_key_id:  # otherwise boto3's default chain (IAM task role on AWS)
             kwargs["aws_access_key_id"] = settings.s3_access_key_id
             kwargs["aws_secret_access_key"] = settings.s3_secret_access_key.get_secret_value()
-        return cls(boto3.client("s3", **kwargs), settings.s3_bucket)
+        client = boto3.client("s3", **kwargs)
+        public = None
+        if settings.s3_public_endpoint_url:
+            public = boto3.client(
+                "s3", **{**kwargs, "endpoint_url": settings.s3_public_endpoint_url}
+            )
+        return cls(client, settings.s3_bucket, public)
 
     def put_bytes(
         self, key: str, data: bytes, content_type: str = "application/octet-stream"
@@ -81,7 +91,7 @@ class ObjectStorage:
     def presigned_get_url(self, key: str, expires_s: int = 300) -> str:
         if not 1 <= expires_s <= MAX_PRESIGN_SECONDS:
             raise StorageError(f"expires_s must be 1..{MAX_PRESIGN_SECONDS}")
-        return self.client.generate_presigned_url(
+        return self.public_client.generate_presigned_url(
             "get_object",
             Params={"Bucket": self.bucket, "Key": _check_key(key)},
             ExpiresIn=expires_s,
