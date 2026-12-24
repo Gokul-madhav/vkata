@@ -126,7 +126,7 @@ async def test_publish_flow_and_version_history(
     assert v1.status_code == 201, v1.text
     assert v1.json()["version_no"] == 1
     assert "You are Asha" in v1.json()["system_prompt"]
-    assert v1.json()["prompt_template_version"] == "agent-prompt/v8"
+    assert v1.json()["prompt_template_version"] == "agent-prompt/v9"
 
     again = await client.post(f"{url}/publish", json={}, headers=h)
     assert again.status_code == 409 and again.json()["error"]["code"] == "no_changes"

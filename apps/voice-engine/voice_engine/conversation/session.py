@@ -283,11 +283,12 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
     # Multilingual agents: each reply is spoken by its own language's voice (voice_language.py).
     speech_steps: list[Any] = [tts]
     hearing_steps: list[Any] = [stt]
+    # Which language to answer in is decided here, not left to the LLM (reply_guide.py). The same
+    # note keeps the style right during a long call, also for agents with one language.
+    guide = ReplyLanguageGuide(agent.languages, agent.language)
+    guide.attach(llm)
+    hearing_steps.append(guide)
     if len(agent.languages) > 1:
-        # Which language to answer in is decided here, not left to the LLM (reply_guide.py).
-        guide = ReplyLanguageGuide(agent.languages, agent.language)
-        guide.attach(llm)
-        hearing_steps.append(guide)
 
         def language_changed(language: str) -> None:
             control.phrases = phrases_for(language)

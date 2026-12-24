@@ -72,7 +72,7 @@ async def test_chat_sends_prompt_greeting_and_knowledge(
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["reply"].startswith("A 2BHK starts")
-    assert body["version_no"] is None and body["prompt_template_version"] == "agent-prompt/v8"
+    assert body["version_no"] is None and body["prompt_template_version"] == "agent-prompt/v9"
     assert body["retrieved"][0]["document_id"] == faq.json()["id"] and body["retrieved"][0]["used"]
 
     sent = chat.requests[-1]
@@ -83,7 +83,7 @@ async def test_chat_sends_prompt_greeting_and_knowledge(
     assert [t.role for t in turns] == ["user", "assistant", "user"]
     assert turns[1].content == READY["greeting"]
     assert turns[-1].content.startswith("<knowledge>") and "80 lakh" in turns[-1].content
-    assert turns[-1].content.endswith("What is the 2BHK price?")
+    assert "\nWhat is the 2BHK price?\n(Reply in English. " in turns[-1].content
 
 
 async def test_a_question_in_telugu_is_searched_with_english_words(
@@ -168,7 +168,7 @@ async def test_chat_against_a_published_version(
     assert str(sent["system"]).startswith(v1["system_prompt"])
     turns: list[ChatTurn] = sent["turns"]  # type: ignore[assignment]
     assert turns[1].content == READY["greeting"]  # v1's greeting, not the edited draft's
-    assert [t.content for t in turns[2:]] == ["hi", "Hello", "Tell me more"]
+    assert [t.content.split("\n")[0] for t in turns[2:]] == ["hi", "Hello", "Tell me more"]
 
 
 async def test_every_caller_message_says_which_language_to_answer_in(
@@ -182,10 +182,11 @@ async def test_every_caller_message_says_which_language_to_answer_in(
     assert r.status_code == 200, r.text
     turns: list[ChatTurn] = chat.requests[-1]["turns"]  # type: ignore[assignment]
     assert turns[0].content == "(The call has connected.)"
-    assert [t.content for t in turns if t.role == "user"][1:] == [
-        "హా చెప్పండి\n(Reply in Telugu.)",
-        "Who gave you my number?\n(Reply in English.)",
-        "okay\n(Reply in English.)",
+    # The rest of the note is about style and the question the agent just asked.
+    assert [t.content.split(".")[0] for t in turns if t.role == "user"][1:] == [
+        "హా చెప్పండి\n(Reply in Telugu",
+        "Who gave you my number?\n(Reply in English",
+        "okay\n(Reply in English",
     ]
 
 

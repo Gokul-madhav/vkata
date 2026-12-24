@@ -428,14 +428,14 @@ def _turns(greeting: str, messages: list[ChatTurn]) -> list[ChatTurn]:
 def _say_which_language(turns: list[ChatTurn], languages: Sequence[str]) -> list[ChatTurn]:
     """Every caller message says which language to answer in, decided in code as on a call.
     A message always gets the same line, so earlier turns stay in the model's prompt cache."""
-    if len(languages) < 2:
-        return turns
-    current, out = languages[0], []
+    current, said, out = languages[0], "", []
     for turn in turns:
         if turn.role == "user" and is_caller_text(turn.content):
             current = reply_language(turn.content, languages, current)
-            out.append(ChatTurn("user", f"{turn.content}\n{reply_note(current)}"))
+            out.append(ChatTurn("user", f"{turn.content}\n{reply_note(current, said)}"))
         else:
+            if turn.role == "assistant":
+                said = turn.content
             out.append(turn)
     return out
 

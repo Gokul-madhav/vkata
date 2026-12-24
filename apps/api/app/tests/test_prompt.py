@@ -63,7 +63,7 @@ def _check(name: str, actual: str) -> None:
 
 def test_template_version_is_pinned() -> None:
     # Changing the template without bumping the version would mislabel published agents.
-    assert TEMPLATE_VERSION == "agent-prompt/v8"
+    assert TEMPLATE_VERSION == "agent-prompt/v9"
 
 
 def test_minimal_config_snapshot() -> None:
@@ -120,7 +120,7 @@ def test_publish_problems() -> None:
 
 def test_the_note_names_the_language_and_facts_are_never_guessed() -> None:
     prompt = build_system_prompt("Kavya", FULL)
-    assert "ends with a note such as (Reply in English.)" in prompt
+    assert "ends with a note such as (Reply in English. ...)" in prompt
     assert "Reply in" not in build_system_prompt("Kavya", AgentConfig(languages=["te-IN"]))
     assert "how long something takes" in prompt and "never guess it" in prompt
     assert "the team will call them" in prompt

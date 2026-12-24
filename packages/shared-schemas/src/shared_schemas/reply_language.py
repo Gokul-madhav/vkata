@@ -291,5 +291,30 @@ def is_caller_text(text: str) -> bool:
     return bool(_NOTE_LINES.sub("", text).strip())
 
 
-def reply_note(language: str) -> str:
-    return f"(Reply in {NAMES[language]}.)"
+# Said beside every caller message: rules far above are forgotten during a call, this is not.
+STYLE = (
+    "One or two short, correct sentences, warm and calm. Don't list or ask again what you already "
+    "listed or asked. If they just made a choice, first a short compliment on their taste in new "
+    "words, with no claim about the place or product. If they clearly joked, laugh a little. If "
+    "they are annoyed, scolding or busy, never laugh or praise: a short sorry and help. If "
+    "they want to stop, only a kind goodbye."
+)
+_QUESTION_ASKED = re.compile(r"[^.!?।\n]*\?")
+
+
+def last_question(agent_said: str) -> str:
+    """The last question in what the agent said, safe to quote in a note ("" when none)."""
+    found = _QUESTION_ASKED.findall(agent_said)
+    return " ".join(re.sub(r"[()\"]", " ", found[-1]).split())[-160:] if found else ""
+
+
+def reply_note(language: str, agent_said: str = "") -> str:
+    """The note beside a caller message. `agent_said`: the agent's reply just before it."""
+    asked = last_question(agent_said)
+    again = (
+        f' You just asked "{asked}": don\'t ask that or its list again now, unless they did not '
+        "hear or understand it."
+        if asked
+        else ""
+    )
+    return f"(Reply in {NAMES[language]}. {STYLE}{again})"

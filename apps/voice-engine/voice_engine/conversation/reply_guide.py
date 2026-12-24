@@ -1,7 +1,8 @@
 """Tell the LLM, next to each caller message, which language to answer in.
 
 The language is decided in code (`shared_schemas/reply_language.py`), also with the language the
-speech recognition heard. The line "(Reply in English.)" is added only to what is sent to the
+speech recognition heard. The line "(Reply in English. ...)" also has a few words on style and the
+question the agent just asked, so it is not asked twice. It is added only to what is sent to the
 LLM: never to the transcript or the stored conversation. No model or network call is made.
 
 The prompt cache keeps working: the system prompt is not touched, and a message always gets the
@@ -60,10 +61,13 @@ class ReplyLanguageGuide(FrameProcessor):
         if not messages or not _is_the_call(messages[0]):
             return messages  # another job for the same LLM, e.g. summing up a long call
         language = self._start
+        agent_said = ""
         out: list[Any] = []
         for message in messages:
             text = message.get("content") if isinstance(message, dict) else None
             if not isinstance(text, str) or message.get("role") != "user":
+                if isinstance(text, str) and message.get("role") == "assistant":
+                    agent_said = text
                 out.append(message)
                 continue
             if text.startswith(SUMMARY):
@@ -76,6 +80,6 @@ class ReplyLanguageGuide(FrameProcessor):
                 out.append(message)
                 continue
             language = reply_language(text, self._languages, language, self._heard_in(text))
-            out.append({**message, "content": f"{text}\n{reply_note(language)}"})
+            out.append({**message, "content": f"{text}\n{reply_note(language, agent_said)}"})
         self.current = language
         return out

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from shared_schemas.reply_language import is_caller_text, reply_language, reply_note
+from shared_schemas.reply_language import is_caller_text, last_question, reply_language, reply_note
 
 ALL = ("te-IN", "hi-IN", "en-IN")
 SOUTH = ("ta-IN", "kn-IN", "ml-IN", "en-IN")
@@ -126,7 +126,7 @@ def test_our_own_notes_are_not_the_caller() -> None:
     assert is_caller_text("(The call has connected.)\nhello")
     note = "(System note, not from the caller: the call must end in about 30 seconds.)"
     assert reply_language(note, ALL, "te-IN") == "te-IN"
-    assert reply_note("hi-IN") == "(Reply in Hindi.)"
+    assert reply_note("hi-IN").startswith("(Reply in Hindi. ")
 
 
 # ---------- Bengali, Marathi, Gujarati, Punjabi, Odia ----------
@@ -193,4 +193,19 @@ def test_sarvams_second_code_for_odia() -> None:
 
 
 def test_every_language_has_a_note() -> None:
-    assert reply_note("od-IN") == "(Reply in Odia.)"
+    assert reply_note("od-IN").startswith("(Reply in Odia. ")
+
+
+def test_the_note_names_the_question_just_asked() -> None:
+    said = "Nice pick! Which time suits you: 6 to 7 am (morning) or 5 to 6 pm? Take your time."
+    asked = "Which time suits you: 6 to 7 am morning or 5 to 6 pm?"
+    assert last_question(said) == asked
+    note = reply_note("en-IN", said)
+    assert f'You just asked "{asked}"' in note and "unless they did not hear" in note
+    assert not is_caller_text(note)  # still one line in brackets: never taken for the caller
+    assert "You just asked" not in reply_note("en-IN", "Thanks, have a great day!")
+    assert last_question("सही है। आपका budget कितना है?") == "आपका budget कितना है?"
+
+
+def test_the_note_never_laughs_at_an_annoyed_caller() -> None:
+    assert "annoyed" in reply_note("te-IN") and "never laugh" in reply_note("te-IN")

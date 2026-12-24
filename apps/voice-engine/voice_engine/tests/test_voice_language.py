@@ -155,7 +155,9 @@ def _talk(*lines: str) -> list[Any]:
 
 
 def _notes(messages: list[Any]) -> list[str]:
-    return [m["content"].rsplit("\n", 1)[-1] for m in messages if m["role"] == "user"][1:]
+    """The language part of every note; the rest of it is about style."""
+    lines = [m["content"].rsplit("\n", 1)[-1] for m in messages if m["role"] == "user"][1:]
+    return [line.split(".")[0] + ".)" for line in lines]
 
 
 def test_every_caller_message_says_which_language_to_answer_in() -> None:
@@ -176,6 +178,16 @@ def test_every_caller_message_says_which_language_to_answer_in() -> None:
         assert guide.annotate(call[:length]) == out[:length]
 
 
+def test_the_note_names_the_question_the_agent_just_asked() -> None:
+    guide = ReplyLanguageGuide(("en-IN",), "en-IN")  # one language: the style note is still there
+    call = [_user("(The call has connected.)")]
+    call += [{"role": "assistant", "content": "Lovely. Which time suits you, 6 or 7?"}, _user("Hm")]
+    call += [{"role": "assistant", "content": "No hurry at all."}, _user("Okay")]
+    out = guide.annotate(call)
+    assert 'You just asked "Which time suits you, 6 or 7?"' in out[2]["content"]
+    assert "You just asked" not in out[4]["content"]
+
+
 def test_a_system_note_or_another_job_never_changes_the_language() -> None:
     guide = ReplyLanguageGuide(("te-IN", "en-IN"), "te-IN")
     nudge = _user("(System note, not from the caller: the call must end in about 30 seconds.)")
@@ -191,7 +203,7 @@ def test_the_language_survives_the_summary_of_a_long_call() -> None:
     guide.annotate(_talk("What is the price?", "okay"))
     after = [_user("Conversation summary: the caller asked for the price."), _user("okay")]
     for _ in range(2):
-        assert guide.annotate(after)[-1]["content"] == "okay\n(Reply in English.)"
+        assert guide.annotate(after)[-1]["content"].startswith("okay\n(Reply in English. ")
 
 
 async def test_the_language_heard_by_the_speech_recognition_counts() -> None:
@@ -222,12 +234,12 @@ async def test_the_line_goes_to_claude_and_leaves_the_cached_prompt_alone() -> N
     ReplyLanguageGuide(a.languages, a.language).attach(llm)
     first = await claude._get_llm_invocation_params(context)
     assert first["system"] == plain["system"] and first["tools"] == plain["tools"]
-    assert "(Reply in Telugu.)" in str(first["messages"][-1])
+    assert "(Reply in Telugu. " in str(first["messages"][-1])
 
     context.add_messages([{"role": "assistant", "content": "..."}, _user("How much is it?")])
     second = await claude._get_llm_invocation_params(context)
     assert second["system"] == first["system"]
-    assert "(Reply in English.)" in str(second["messages"][-1])
+    assert "(Reply in English. " in str(second["messages"][-1])
 
     def words(message: Any) -> str:  # the cache marker moves on with the call; the words stay
         content = message["content"]
