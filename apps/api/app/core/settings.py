@@ -6,10 +6,16 @@ from datetime import time
 from decimal import Decimal
 from functools import lru_cache
 from typing import Literal, Self
+from urllib.parse import urlsplit
 
+from cryptography.fernet import Fernet
 from pydantic import Field, SecretStr, model_validator
 
 from shared_schemas.settings import BaseServiceSettings
+
+
+def _is_local(url: str) -> bool:
+    return (urlsplit(url).hostname or "") in ("", "localhost", "127.0.0.1", "0.0.0.0", "::1")  # noqa: S104
 
 
 class ApiSettings(BaseServiceSettings):
@@ -46,6 +52,8 @@ class ApiSettings(BaseServiceSettings):
     s3_force_path_style: bool = True  # MinIO needs path-style; AWS S3 accepts it too
 
     ready_timeout_s: float = 2.0
+    # /health/all: the background jobs count as stopped after this long without a heartbeat.
+    heartbeat_max_age_s: int = 420
 
     # ---- auth (Phase 2) ----
     jwt_secret: SecretStr = SecretStr("local-dev-only-jwt-secret-change-me-0000")
@@ -65,7 +73,7 @@ class ApiSettings(BaseServiceSettings):
     invitation_ttl_days: int = 7
 
     # Links in emails point at the web app.
-    web_base_url: str = "http://localhost:5173"
+    web_base_url: str = "http://localhost:5174"
     # console = written to the api log (dev); smtp = really sent (common/email.py).
     email_backend: Literal["console", "smtp"] = "console"
     smtp_host: str = ""
@@ -81,6 +89,10 @@ class ApiSettings(BaseServiceSettings):
     rate_reset_ip: str = "10/3600"
     rate_reset_email: str = "3/3600"
     rate_resend_user: str = "3/3600"
+    rate_invite_org: str = "30/3600"
+    # Read by uvicorn itself: the proxy addresses whose X-Forwarded-For is believed. Without it,
+    # everyone behind the load balancer shares one address in the per-IP limits (warned at start).
+    forwarded_allow_ips: str = ""
 
     # ---- agents and knowledge (Phase 3, ADR 0006) ----
     anthropic_api_key: SecretStr = SecretStr("")  # test console (conversation LLM)
@@ -130,6 +142,7 @@ class ApiSettings(BaseServiceSettings):
     # Calls in flight across all orgs. Plivo India allows 50, but the voice-engine's capacity is
     # not measured yet: 2 for the pilot (owner decision 2026-12-11). Raise after a ramp-up test.
     provider_max_concurrent: int = 2
+    max_sessions_per_task: int = 20  # the voice engine's own limit: only compared at the start
     provider_cps: int = 2  # call attempts per second
     # Deployment cap per org, on top of the plan's own limit (Phase 9): the lower one wins.
     org_default_max_concurrent: int = 2
@@ -230,6 +243,9 @@ class ApiSettings(BaseServiceSettings):
     # agent; and what building a lead web page costs (1 credit = 1 minute of calls).
     rate_instant_ip: str = "20/600"
     rate_instant_agent: str = "300/3600"
+    rate_booking_ip: str = "20/600"  # tries to book on the public booking page
+    rate_booking_org: str = "300/3600"
+    rate_booking_mail: str = "40/86400"  # emails about online bookings, per business
     instant_page_credits: int = 2
 
     # ---- Phase 9: usage, billing, integrations (ADR 0010) ----
@@ -340,9 +356,81 @@ class ApiSettings(BaseServiceSettings):
             )
         if not self.cookie_secure:
             problems.append("COOKIE_SECURE must be true outside local development")
+        problems += self._address_problems() + self._account_problems()
         if problems:
             raise ValueError("; ".join(problems))
         return self
+
+    def _address_problems(self) -> list[str]:
+        """Addresses that would only work on a developer's computer."""
+        out = []
+        for name, value, scheme in (
+            ("PUBLIC_API_URL", self.public_api_url, "https://"),
+            ("PUBLIC_VOICE_WS_URL", self.public_voice_ws_url, "wss://"),
+            ("BROWSER_VOICE_WS_URL", self.browser_voice_ws_url, "wss://"),
+            ("WEB_BASE_URL", self.web_base_url, "https://"),
+        ):
+            if not value.startswith(scheme) or _is_local(value):
+                out.append(f"{name} must be a public {scheme} address")
+        if _is_local(self.google_oauth_redirect_url):
+            out.append("GOOGLE_OAUTH_REDIRECT_URL points at localhost")
+        if any(o == "*" or _is_local(o) for o in self.cors_origin_list):
+            out.append("CORS_ORIGINS must list the web app's own address, not * or localhost")
+        return out
+
+    def _account_problems(self) -> list[str]:
+        """Passwords from the public example files, missing accounts, developer switches."""
+        out = []
+        urls = (self.database_url, self.migration_url)
+        if any(p in u for u in urls for p in (":vkata_app@", ":vkata@")):
+            out.append("DATABASE_URL uses the default password from the example file")
+        if self.s3_secret_access_key.get_secret_value() == "vkata-minio-secret":
+            out.append("S3_SECRET_ACCESS_KEY is the default password from the example file")
+        if self.telephony_provider == "plivo" and not (
+            self.plivo_auth_id and self.plivo_auth_token.get_secret_value()
+        ):
+            out.append("PLIVO_AUTH_ID and PLIVO_AUTH_TOKEN must be set")
+        try:
+            for key in filter(None, self.encryption_keys.get_secret_value().split(",")):
+                Fernet(key.strip())
+        except ValueError:
+            out.append("ENCRYPTION_KEYS is not a valid Fernet key")
+        if "vkata.local" in self.email_from:
+            out.append("EMAIL_FROM must be an address of your own domain")
+        if not self.platform_admin_set:
+            out.append("PLATFORM_ADMIN_EMAILS must be set: without it nobody reviews businesses")
+        out += self._half_set()
+        if self.database_echo:
+            out.append("DATABASE_ECHO writes customer data to the logs")
+        if self.environment == "production":
+            if self.razorpay_key_id.startswith("rzp_test_"):
+                out.append("RAZORPAY_KEY_ID is a test key: customers would pay with fake money")
+            if self.log_level == "DEBUG":
+                out.append("LOG_LEVEL=DEBUG is for development only")
+        return out
+
+    def _half_set(self) -> list[str]:
+        """Settings that only work together."""
+        out = []
+        razorpay = {
+            "RAZORPAY_KEY_ID": self.razorpay_key_id,
+            "RAZORPAY_KEY_SECRET": self.razorpay_key_secret.get_secret_value(),
+            "RAZORPAY_WEBHOOK_SECRET": self.razorpay_webhook_secret.get_secret_value(),
+        }
+        login = {
+            "SMTP_USER": self.smtp_user,
+            "SMTP_PASSWORD": self.smtp_password.get_secret_value(),
+        }
+        for group in (razorpay, login):
+            empty = [name for name, value in group.items() if not value]
+            if empty and len(empty) < len(group):
+                out.append(f"{' and '.join(empty)} must be set too, or none of {', '.join(group)}")
+        if self.provider_max_concurrent > self.max_sessions_per_task:
+            out.append(
+                "PROVIDER_MAX_CONCURRENT is higher than MAX_SESSIONS_PER_TASK: people would be "
+                "rung and hear nothing"
+            )
+        return out
 
     @property
     def cors_origin_list(self) -> list[str]:

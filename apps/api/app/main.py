@@ -19,12 +19,15 @@ from app.common.embeddings import create_embedder
 from app.common.llm import create_chat_model
 from app.common.storage import ObjectStorage
 from app.common.tasks import create_task_queue
-from app.core.errors import install_error_handlers
+from app.core.errors import CrashMiddleware, install_error_handlers
 from app.core.firebase import FirebaseVerifier
+from app.core.privacy import protect
 from app.core.settings import ApiSettings, get_settings
 from app.database.session import create_engine, create_sessionmaker
+from app.middleware.limits import BodyLimitMiddleware
 from app.middleware.request_id import RequestIdMiddleware
 from app.modules.agent_builder.llm import AnthropicBuilder
+from app.modules.appointments.booking_page import public as booking_public
 from app.modules.assistant.llm import AnthropicAssistant
 from app.modules.campaigns import live
 from app.modules.inbound.router import connect as inbound_connect
@@ -37,18 +40,29 @@ from shared_schemas.observability import init_sentry
 log = logging.getLogger(__name__)
 
 
+async def _sync_inbound(app: FastAPI, settings: ApiSettings) -> None:
+    try:
+        async with app.state.sessionmaker() as s:
+            await inbound_connect(s, settings, app.state.redis)
+    except Exception:
+        log.exception("incoming-call numbers were not connected at start-up")
+
+
+def _warn_shared_address(settings: ApiSettings) -> None:
+    if settings.environment in ("staging", "production") and not settings.forwarded_allow_ips:
+        log.warning(
+            "FORWARDED_ALLOW_IPS is not set: behind a load balancer every visitor looks like one "
+            "address, so they share the login and lead-page rate limits"
+        )
+
+
 def create_app(settings: ApiSettings | None = None) -> FastAPI:
     settings = settings or get_settings()
     configure_logging("api", settings.log_level, json_output=settings.log_json)
     live.configure(settings.redis_url)  # Phase 8: live campaign publisher
     init_sentry(settings, release=ops.API_VERSION)
-
-    async def _sync_inbound(app: FastAPI) -> None:
-        try:
-            async with app.state.sessionmaker() as s:
-                await inbound_connect(s, settings, app.state.redis)
-        except Exception:
-            log.exception("incoming-call numbers were not connected at start-up")
+    protect()  # no phone numbers or emails in logs and error reports
+    _warn_shared_address(settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -63,7 +77,7 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
         # Incoming calls: point the answering numbers at this api's public address (it
         # changes with every local tunnel). In the background: start-up never waits on Plivo.
         sync = (
-            asyncio.create_task(_sync_inbound(app))
+            asyncio.create_task(_sync_inbound(app, settings))
             if settings.telephony_provider == "plivo" and settings.public_api_url
             else None
         )
@@ -78,11 +92,13 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
             await app.state.redis.aclose()
             await engine.dispose()
 
+    live_site = settings.environment == "production"
     app = FastAPI(
         title="vkata API",
         version=ops.API_VERSION,
-        docs_url="/api/v1/docs",
-        openapi_url="/api/v1/openapi.json",
+        # The API's description is for developers, not for the internet.
+        docs_url=None if live_site else "/api/v1/docs",
+        openapi_url=None if live_site else "/api/v1/openapi.json",
         redoc_url=None,
         lifespan=lifespan,
     )
@@ -100,6 +116,9 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
     app.state.task_queue = create_task_queue(settings)
     app.state.file_scanner = NoScanner()
 
+    app.add_middleware(CrashMiddleware)
+    # Inside CORS, so a refused upload still reaches the web app as a readable error.
+    app.add_middleware(BodyLimitMiddleware, settings=settings)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
@@ -120,6 +139,7 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
 
     app.include_router(ops.router)
     app.include_router(api_v1)
+    app.include_router(booking_public)  # /book/{key} customers book a free time
     app.include_router(instant_public)  # /p/{slug} lead pages and /api/v1/leads/{key}
     app.include_router(internal.router)
     app.include_router(internal_calls.router)

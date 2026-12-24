@@ -32,8 +32,10 @@ class Reason(StrEnum):
     series_requires_bfsi = "series_requires_bfsi"
     landline_commercial_disabled = "landline_commercial_disabled"
     dlt_header_not_approved = "dlt_header_not_approved"
+    number_not_confirmed = "number_not_confirmed"
     # campaign
     content_category_missing = "content_category_missing"
+    agent_deleted = "agent_deleted"
     # contact
     contact_not_active = "contact_not_active"
     suppressed = "suppressed"
@@ -63,8 +65,10 @@ MESSAGES: dict[Reason, str] = {
     ),
     Reason.landline_commercial_disabled: "Landline numbers are switched off for business calls.",
     Reason.dlt_header_not_approved: "The calling number's DLT header is not approved.",
+    Reason.number_not_confirmed: "The Vakta team has not confirmed yet that this number is yours.",
     Reason.content_category_missing: "Promotional campaigns need a TRAI content category.",
-    Reason.contact_not_active: "The contact is not active (do-not-call or erased).",
+    Reason.agent_deleted: "The agent was deleted.",
+    Reason.contact_not_active: "The contact is not active (deleted, do-not-call or erased).",
     Reason.suppressed: "The number is on the suppression list.",
     Reason.dnd_unverified: "The customer's DND preferences could not be checked.",
     Reason.dnd_blocked: "The customer has blocked this kind of call (DND).",
@@ -129,6 +133,7 @@ class Campaign:
     window_start: time = time(0, 0)
     window_end: time = time(23, 59, 59)
     weekdays: Sequence[int] = (0, 1, 2, 3, 4, 5, 6)  # Monday = 0, in the contact's time zone
+    agent_deleted: bool = False
 
 
 @dataclass(frozen=True)
@@ -174,6 +179,8 @@ def is_callable(
     reasons += _number_reasons(number, profile or Profile(), category, policy)
     if category == "promotional" and not campaign.content_category:
         reasons.append(Reason.content_category_missing)
+    if campaign.agent_deleted:
+        reasons.append(Reason.agent_deleted)
     reasons += _contact_reasons(contact, category, policy, now)
     reasons += _time_reasons(contact, campaign, profile or Profile(), policy, now)
     return GateResult(tuple(dict.fromkeys(reasons)))  # de-duplicated, order kept
@@ -208,6 +215,8 @@ def _number_reasons(
         reasons.append(Reason.landline_commercial_disabled)
     if number.series in DLT_SERIES and number.dlt_header_status != "approved":
         reasons.append(Reason.dlt_header_not_approved)
+    if number.series == "landline" and number.dlt_header_status in ("pending", "rejected"):
+        reasons.append(Reason.number_not_confirmed)  # landlines have no header: see create_number
     return reasons
 
 

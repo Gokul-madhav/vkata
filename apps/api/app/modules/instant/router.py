@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
+from datetime import UTC, datetime
 from typing import Annotated, Any
 from urllib.parse import parse_qsl
 
@@ -393,11 +394,11 @@ def _html(body: str, status: int = 200) -> HTMLResponse:
 
 
 @public.get("/p/{slug}")
-async def show_page(slug: str, session: SessionDep) -> Response:
+async def show_page(slug: str, session: SessionDep, settings: SettingsDep) -> Response:
     setup = await service.resolve(session, slug[:48], "page")
     if setup is None:
         return _html(pages.render_message("Page not found", "This page doesn't exist."), 404)
-    return _html(_render(setup))
+    return _html(await _render(session, settings, setup))
 
 
 @public.get("/p/{slug}/img/{image_id}")
@@ -426,10 +427,31 @@ async def page_image(
     )
 
 
-def _render(setup: InstantSetup, error: str = "", values: dict[str, str] | None = None) -> str:
+async def _call_text(session: AsyncSession, settings: ApiSettings, setup: InstantSetup) -> str:
+    """What the page may promise right now ("" = leads are only saved: no call promised)."""
+    now = datetime.now(UTC)
+    with session.no_autoflush:
+        call_at = await service.page_call_at(session, settings, setup, now)
+    return pages.when_text(call_at, now)
+
+
+async def _render(
+    session: AsyncSession,
+    settings: ApiSettings,
+    setup: InstantSetup,
+    error: str = "",
+    values: dict[str, str] | None = None,
+) -> str:
+    call = await _call_text(session, settings, setup)
+    with session.no_autoflush:
+        times = await service.page_times(session, settings, setup)
     page = setup.page if setup.source_mode == "page" else None
     return pages.render_page(
         page,
+        call=call,
+        times=times,
+        attempts=setup.max_attempts,
+        privacy_url=f"{settings.web_base_url.rstrip('/')}/privacy",
         business=setup.business_name,
         consent_text=setup.consent_text,
         error=error,
@@ -449,15 +471,14 @@ async def page_lead(
         return _html(pages.render_message("Page not found", "This page doesn't exist."), 404)
     data = await _payload(request)
     if str(data.get("website") or "").strip():  # the hidden bot trap was filled in
-        return _html(pages.render_message("Thank you", "We'll call you shortly."))
+        return _html(pages.render_message("Thank you", pages.SAVED))
+    name, phone, consent, _, fields = service.parse_payload(data)
+    typed = {k: str(data.get(k) or "")[:500] for k in ("question", *pages.FORM_FIELDS)}
+    typed |= {"name": name, "phone": phone, "consent": "yes" if consent else ""}
     try:
         await _limits(redis, settings, request, setup, per_ip=True)
-    except AppError:
-        return _html(
-            _render(setup, "Too many tries. Please wait a few minutes and try again."), 429
-        )
-    name, phone, consent, _, fields = service.parse_payload(data)
-    typed = {k: str(data.get(k) or "") for k in ("question", *pages.FORM_FIELDS)}
+    except AppError as e:
+        return _html(await _render(session, settings, setup, e.message, typed), 429)
     page = setup.page or {}
     # Readable names for the lead list: the page's own question, and the chosen extra fields.
     labels = {f: pages.FORM_FIELDS[f] for f in page.get("form_fields") or []}
@@ -486,15 +507,14 @@ async def page_lead(
             else "Something went wrong. Please try again."
         )
         # Render before the rollback: a rollback expires the loaded setup.
-        body = _render(setup, msg, {"name": name, "phone": phone, **typed})
+        bad = {"invalid_phone": "phone", "consent_missing": "consent"}.get(e.code, "")
+        body = await _render(session, settings, setup, msg, {**typed, "bad": bad})
         await session.rollback()
         return _html(body, 422)
+    now, slot = datetime.now(UTC), pages.chosen_slot(typed["best_time"])
+    call_at = await service.promised_at(session, settings, setup, lead, slot=slot, now=now)
+    text = pages.thanks_text(pages.when_text(call_at, now), setup.business_name)
     await session.commit()
     accent = pages.ACCENTS.get(page.get("accent", ""), pages.ACCENTS["violet"])
     style = page.get("style") or "fresh"
-    text = (
-        "Thanks! We'll call you in a few minutes."
-        if lead.status == "scheduled" and setup.delay_s <= 900
-        else "Thanks! We'll call you soon."
-    )
     return _html(pages.render_message("Thank you", text, accent, style))

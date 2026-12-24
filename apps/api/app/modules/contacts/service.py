@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import Request
-from sqlalchemy import String, delete, func, literal, select, update
+from sqlalchemy import ColumnElement, String, delete, false, func, literal, or_, select, update
 from sqlalchemy.dialects.postgresql import ARRAY, insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,7 +23,8 @@ from app.modules.appointments.models import Appointment
 from app.modules.audit import actions
 from app.modules.audit.models import AuditLog
 from app.modules.audit.service import record
-from app.modules.calls.models import Call, CallEvent, CallWebhookEvent, Recording
+from app.modules.calls.explain import called_at
+from app.modules.calls.models import PHONE_KEYS, Call, CallEvent, CallWebhookEvent, Recording
 from app.modules.calls.service import cancel_queued
 from app.modules.contacts.models import ConsentRecord, Contact, ContactTag, Suppression
 from app.modules.contacts.schemas import (
@@ -114,6 +115,15 @@ async def suppressed_phones(
         )
     )
     return set(rows.scalars())
+
+
+async def erased_phones(session: AsyncSession, organization_id: uuid.UUID) -> set[str]:
+    rows = await session.scalars(
+        select(Suppression.phone_e164).where(
+            Suppression.organization_id == organization_id, Suppression.erased_at.is_not(None)
+        )
+    )
+    return set(rows)
 
 
 async def summaries(
@@ -292,6 +302,7 @@ async def delete_contact(
 ) -> None:
     """Soft delete: hidden everywhere, history kept. Consent and suppression stay."""
     contact.deleted_at = datetime.now(UTC)
+    await session.flush()
     await cancel_queued(
         session, ctx.organization_id, contact_id=contact.id, reason="contact deleted"
     )
@@ -307,22 +318,73 @@ async def delete_contact(
 
 
 # Phone numbers in raw provider callbacks (Plivo: From, To).
-_PHONE_KEYS = literal(["From", "To", "from", "to"], ARRAY(String))
+_PHONE_KEYS = literal(list(PHONE_KEYS), ARRAY(String))
+
+
+async def erase_by_phone(
+    session: AsyncSession, ctx: OrgContext, phone_e164: str, request: Request
+) -> tuple[bool, list[uuid.UUID]]:
+    """Erase whoever has this number, also when their contact was deleted earlier.
+    (did we hold anything about them, recordings to delete)"""
+    org_id = ctx.organization_id
+    held = False
+    for column in (Contact, InstantLead, Appointment):
+        held |= bool(
+            await session.scalar(
+                select(column.id)
+                .where(column.organization_id == org_id, column.phone_e164 == phone_e164)
+                .limit(1)
+            )
+        )
+    held |= bool(
+        await session.scalar(
+            select(Call.id)
+            .where(Call.organization_id == org_id, Call.to_e164 == phone_e164)
+            .limit(1)
+        )
+    )
+    return held, await _erase(session, ctx, None, phone_e164, request)
 
 
 async def erase_contact(
     session: AsyncSession, ctx: OrgContext, contact: Contact, request: Request
 ) -> list[uuid.UUID]:
+    return await _erase(session, ctx, contact.id, contact.phone_e164, request)
+
+
+async def _erase(
+    session: AsyncSession,
+    ctx: OrgContext,
+    contact_id: uuid.UUID | None,
+    phone: str | None,
+    request: Request,
+) -> list[uuid.UUID]:
     """DPDP erasure: personal data is removed for good. The number stays on the suppression
     list (reason `erasure`) so the person is never called again, e.g. by a later import.
+    Everything in this organization with the same number goes, also what hangs on an earlier,
+    deleted contact, on a lead or on a test call without a contact.
     Recordings become unavailable at once; returns their ids so the caller can enqueue the
     deletion of the stored files. Raw provider callbacks lose their phone numbers."""
     now = datetime.now(UTC)
-    phone = contact.phone_e164
-    await cancel_queued(
-        session, ctx.organization_id, contact_id=contact.id, reason="contact erased"
-    )
+    org_id = ctx.organization_id
+    # Never compare with None here: "contact_id IS NULL" would match other people's rows.
+    same = Contact.id == contact_id if contact_id else false()
+    their_calls = Call.contact_id == contact_id if contact_id else false()
     if phone:
+        same |= Contact.phone_e164 == phone
+        their_calls |= Call.to_e164 == phone
+    people = list(
+        (
+            await session.scalars(
+                select(Contact).where(Contact.organization_id == org_id, same).with_for_update()
+            )
+        ).all()
+    )
+    ids = [p.id for p in people]
+    for i in ids:
+        await cancel_queued(session, org_id, contact_id=i, reason="contact erased")
+    if phone:
+        await cancel_queued(session, org_id, phone_e164=phone, reason="contact erased")
         await _suppress(
             session,
             ctx.organization_id,
@@ -333,13 +395,27 @@ async def erase_contact(
             actor=ctx.user.id,
             note="",
         )
+        # Somebody who opted out earlier is already on the list: now it is for good.
+        await session.execute(
+            update(Suppression)
+            .where(Suppression.organization_id == org_id, Suppression.phone_e164 == phone)
+            .values(reason="erasure", note="", erased_at=now)
+        )
     await session.execute(
         update(ConsentRecord)
-        .where(ConsentRecord.contact_id == contact.id, ConsentRecord.revoked_at.is_(None))
+        .where(ConsentRecord.contact_id.in_(ids), ConsentRecord.revoked_at.is_(None))
         .values(revoked_at=now, revoked_reason="contact erased")
     )
-    await session.execute(update(Call).where(Call.contact_id == contact.id).values(to_e164=None))
-    call_ids = select(Call.id).where(Call.contact_id == contact.id)
+    call_ids = list(
+        (
+            await session.scalars(
+                update(Call)
+                .where(Call.organization_id == org_id, their_calls | Call.contact_id.in_(ids))
+                .values(to_e164=None)
+                .returning(Call.id)
+            )
+        ).all()
+    )
     recording_ids = list(
         (
             await session.execute(
@@ -363,13 +439,13 @@ async def erase_contact(
     )
     await session.execute(
         update(FollowUpTask)
-        .where((FollowUpTask.contact_id == contact.id) | FollowUpTask.call_id.in_(call_ids))
+        .where(FollowUpTask.contact_id.in_(ids) | FollowUpTask.call_id.in_(call_ids))
         .values(
             details="[erased]", requested_time=None, notes="", status="cancelled", updated_at=now
         )
     )
     # Calendar bookings, also ones typed in by hand with this number.
-    theirs = (Appointment.contact_id == contact.id) | Appointment.call_id.in_(call_ids)
+    theirs = Appointment.contact_id.in_(ids) | Appointment.call_id.in_(call_ids)
     if phone:
         theirs |= Appointment.phone_e164 == phone
     theirs &= Appointment.organization_id == ctx.organization_id
@@ -392,23 +468,27 @@ async def erase_contact(
         )
     await erase_analysis(session, call_ids)  # Phase 7: summaries and correction notes
     # Instant leads: what the person typed into a lead form.
+    their_leads: list[ColumnElement[bool]] = [InstantLead.contact_id.in_(ids)]
+    if phone:
+        their_leads.append(InstantLead.phone_e164 == phone)
     await session.execute(
         update(InstantLead)
-        .where(InstantLead.contact_id == contact.id)
+        .where(InstantLead.organization_id == org_id, or_(*their_leads))
         .values(name="", phone_e164=None, fields={}, ip_hash="", reason="[erased]")
     )
-    await set_tags(session, ctx.organization_id, contact.id, [])
-    contact.phone_e164 = None
-    contact.name = ""
-    contact.email = None
-    contact.custom_fields = {}
-    contact.status = "erased"
-    contact.deleted_at = now
+    for person in people:
+        await set_tags(session, org_id, person.id, [])
+        person.phone_e164 = None
+        person.name = ""
+        person.email = None
+        person.custom_fields = {}
+        person.status = "erased"
+        person.deleted_at = now
     record(
         session,
         action=actions.CONTACT_ERASED,
         entity_type="contact",
-        entity_id=contact.id,
+        entity_id=contact_id or next(iter(ids), None),
         organization_id=ctx.organization_id,
         actor_user_id=ctx.user.id,
         request=request,
@@ -631,14 +711,16 @@ async def record_opt_out(
 
 
 async def remove_suppression(
-    session: AsyncSession, ctx: OrgContext, suppression_id: uuid.UUID, request: Request
+    session: AsyncSession, ctx: OrgContext, suppression_id: uuid.UUID, why: str, request: Request
 ) -> None:
     row = (
         await session.execute(
-            select(Suppression).where(
+            select(Suppression)
+            .where(
                 Suppression.id == suppression_id,
                 Suppression.organization_id == ctx.organization_id,
             )
+            .with_for_update()
         )
     ).scalar_one_or_none()
     if row is None:
@@ -646,7 +728,7 @@ async def remove_suppression(
     if row.reason in ("erasure", "complaint"):
         raise AppError(
             "suppression_locked",
-            "Entries from an erasure or a complaint cannot be removed",
+            "This number stays on the list: the person asked to be deleted, or complained.",
             409,
         )
     await session.delete(row)
@@ -658,6 +740,7 @@ async def remove_suppression(
         organization_id=ctx.organization_id,
         actor_user_id=ctx.user.id,
         before={"phone": mask(row.phone_e164), "reason": row.reason},
+        after={"why": why},
         request=request,
     )
 
@@ -706,7 +789,7 @@ async def timeline(session: AsyncSession, contact: Contact, limit: int = 100) ->
     for c in calls:
         items.append(
             TimelineItem(
-                at=c.queued_at,
+                at=called_at(c),
                 kind="call",
                 title=f"Call attempt {c.attempt_no}: {c.status.replace('_', ' ')}",
                 detail={

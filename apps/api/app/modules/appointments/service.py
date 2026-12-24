@@ -21,6 +21,7 @@ from pydantic import (
     Field,
     StringConstraints,
     ValidationError,
+    field_validator,
     model_validator,
 )
 from sqlalchemy import select, text
@@ -34,6 +35,7 @@ from app.modules.integrations.events import emit
 from app.modules.organizations.models import Organization
 
 SETTINGS_KEY = "calendar"
+NOTE_DAYS = 8  # a written test sees today and a week more
 MAX_SPOKEN_DAYS = 3  # days with openings offered to a caller at once
 HHMM = Annotated[str, StringConstraints(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
 
@@ -65,6 +67,15 @@ class CalendarSettings(BaseModel):
     capacity: int = Field(default=1, ge=1, le=50)  # bookings allowed at the same time
     notice_minutes: int = Field(default=60, ge=0, le=10_080)
     max_days_ahead: int = Field(default=30, ge=1, le=90)
+    email_bookings: bool = True  # tell the owner and managers about online bookings
+    # Shown to customers on the booking page and after they book; "" = not shown.
+    public_phone: str = Field(default="", max_length=20, pattern=r"^(?:\+?[0-9][0-9 ()-]{5,18})?$")
+    public_address: str = Field(default="", max_length=200)
+
+    @field_validator("public_phone", "public_address", mode="before")
+    @classmethod
+    def _one_line(cls, v: object) -> object:
+        return " ".join(v.replace("\x00", "").split()) if isinstance(v, str) else v
 
 
 class DaySlots(BaseModel):
@@ -108,6 +119,26 @@ def today_note(org: Organization, now: datetime | None = None) -> str:
     """Added to the agent's prompt: without it "tomorrow" can't become a date."""
     d = (now or datetime.now(UTC)).astimezone(ZoneInfo(org.timezone)).date()
     return f"\n\n## Today\nToday is {day_label(d)} {d.year} ({d.isoformat()})."
+
+
+async def calendar_note(
+    session: AsyncSession, org: Organization, now: datetime | None = None
+) -> str:
+    """For the written test, which has no tools: the real free times. Nothing is booked."""
+    if not settings_of(org).agent_booking:
+        return today_note(org, now) + (
+            "\n\n## Calendar\nYou can't see the calendar. Ask which day and time suits them and "
+            "say the team will confirm."
+        )
+    today = (now or datetime.now(UTC)).astimezone(ZoneInfo(org.timezone)).date()
+    days = await free_slots(session, org, today, today + timedelta(days=NOTE_DAYS - 1), now=now)
+    lines = [f"- {d.label}: {', '.join(d.times) or 'nothing free'}" for d in days]
+    return today_note(org, now) + (
+        "\n\n## Calendar\nFree times to book, from the business's live calendar. They count more "
+        "than opening hours written anywhere else. Offer and agree only to these; for any other "
+        "time say it is not free and offer the nearest one. Name two or three at most.\n"
+        + "\n".join(lines)
+    )
 
 
 def local(org: Organization, day: dt.date, hhmm: str) -> datetime:

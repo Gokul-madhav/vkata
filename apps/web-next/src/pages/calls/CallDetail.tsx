@@ -39,7 +39,9 @@ import { dateTime } from "../../lib/format";
 import { formatDay, formatTime } from "../../lib/days";
 import { callStatusTone, useValueLabel } from "../../lib/labels";
 import { outcomeTone } from "../../lib/status";
+import { AddFollowUp } from "../followups/AddFollowUp";
 import { AnalysisPanel } from "./AnalysisPanel";
+import { CallProblem } from "./CallProblem";
 
 export function useCall(callId: string) {
   return useQuery({
@@ -163,12 +165,15 @@ export function CallDetailView({ callId, compact = false }: { callId: string; co
   const canCorrect = org ? atLeast(org.role, "agent") : false;
   const player = useRef<AudioHandle>(null);
   const [playMs, setPlayMs] = useState<number | null>(null);
+  const [adding, setAdding] = useState(false);
   const call = useCall(callId);
 
   if (call.isPending) return <LoadingBlock rows={5} />;
   if (call.isError) return <ErrorState error={call.error} onRetry={() => void call.refetch()} />;
   const c: CallDetailData = call.data;
   const live = LIVE_STATUSES.includes(c.status);
+  // Nobody talked: the problem above says it all, so no empty tiles, recording or transcript.
+  const talked = Boolean(c.answered_at || c.duration_s || c.transcript.length || c.recordings.length);
   const firstStored = c.recordings.findIndex((r) => r.stored);
 
   const facts = [
@@ -179,7 +184,7 @@ export function CallDetailView({ callId, compact = false }: { callId: string; co
         ]
       : [
           { label: t("call.from"), value: c.from_e164 ?? "—" },
-          { label: t("call.to"), value: c.to_masked },
+          { label: t("call.to"), value: c.to_masked || "—" },
         ]),
     {
       label: t("call.contact"),
@@ -209,7 +214,7 @@ export function CallDetailView({ callId, compact = false }: { callId: string; co
         "—"
       ),
     },
-    { label: t("call.queued"), value: dateTime(c.queued_at) },
+    { label: t(c.status === "queued" ? "call.due" : "call.queued"), value: dateTime(c.called_at) },
     { label: t("call.duration"), value: formatDuration(c.duration_s) },
   ];
   const techFacts = [
@@ -227,40 +232,46 @@ export function CallDetailView({ callId, compact = false }: { callId: string; co
 
   const main = (
     <>
-      <Card title={t("call.analysis")}>
-        <AnalysisPanel callId={c.id} ended={!live} canCorrect={canCorrect} canRerun={canListen} />
-      </Card>
-      <Card title={t("call.recording")}>
-        {c.recordings.length === 0 ? (
-          <Empty>{live ? t("call.recordingLater") : t("call.noRecording")}</Empty>
-        ) : (
-          <ul>
-            {c.recordings.map((r, i) => (
-              <RecordingRow
-                key={r.id}
-                callId={c.id}
-                rec={r}
-                canListen={canListen}
-                primary={i === firstStored}
-                onTime={setPlayMs}
-                handle={player}
-              />
-            ))}
-          </ul>
-        )}
-      </Card>
-      <Card title={t("call.transcript")}>
-        {c.transcript.length === 0 ? (
-          <Empty>{t("call.noTranscript")}</Empty>
-        ) : (
-          <TranscriptView
-            segments={c.transcript}
-            playMs={playMs}
-            onSeek={playMs === null ? undefined : (ms) => player.current?.seek(ms)}
-            speakerLabel={(s) => t(`call.speaker.${s}`, { defaultValue: s })}
-          />
-        )}
-      </Card>
+      {(live || talked) && (
+        <Card title={t("call.analysis")}>
+          <AnalysisPanel callId={c.id} ended={!live} canCorrect={canCorrect} canRerun={canListen} />
+        </Card>
+      )}
+      {(live || talked) && (
+        <Card title={t("call.recording")}>
+          {c.recordings.length === 0 ? (
+            <Empty>{live ? t("call.recordingLater") : t("call.noRecording")}</Empty>
+          ) : (
+            <ul>
+              {c.recordings.map((r, i) => (
+                <RecordingRow
+                  key={r.id}
+                  callId={c.id}
+                  rec={r}
+                  canListen={canListen}
+                  primary={i === firstStored}
+                  onTime={setPlayMs}
+                  handle={player}
+                />
+              ))}
+            </ul>
+          )}
+        </Card>
+      )}
+      {(live || talked) && (
+        <Card title={t("call.transcript")}>
+          {c.transcript.length === 0 ? (
+            <Empty>{t("call.noTranscript")}</Empty>
+          ) : (
+            <TranscriptView
+              segments={c.transcript}
+              playMs={playMs}
+              onSeek={playMs === null ? undefined : (ms) => player.current?.seek(ms)}
+              speakerLabel={(s) => t(`call.speaker.${s}`, { defaultValue: s })}
+            />
+          )}
+        </Card>
+      )}
     </>
   );
 
@@ -284,19 +295,29 @@ export function CallDetailView({ callId, compact = false }: { callId: string; co
           </ul>
         </Card>
       )}
-      {c.followups.length > 0 && (
-      <Card title={t("call.followups")}>
-          <ul className="flex flex-col gap-2 text-sm">
-            {c.followups.map((f) => (
-              <li key={f.id} className="flex flex-wrap items-center gap-2 rounded-card border border-line px-3 py-2">
-                <Badge>{t(`followups.kinds.${f.kind}`, { defaultValue: label(f.kind) })}</Badge>
-                <span>{f.details}</span>
-                {f.requested_time && <span className="text-muted">· {dateTime(f.requested_time)}</span>}
-                <span className="text-xs text-muted">· {label(f.status)}</span>
-              </li>
-            ))}
-          </ul>
-      </Card>
+      {(c.followups.length > 0 || canCorrect) && (
+        <Card
+          title={t("call.followups")}
+          action={
+            canCorrect && (
+              <Button size="sm" variant="secondary" onClick={() => setAdding(true)}>
+                {t("followups.addShort")}
+              </Button>
+            )
+          }
+        >
+            {c.followups.length === 0 && <Empty>{t("followups.noneYet")}</Empty>}
+            <ul className="flex flex-col gap-2 text-sm">
+              {c.followups.map((f) => (
+                <li key={f.id} className="flex flex-wrap items-center gap-2 rounded-card border border-line px-3 py-2">
+                  <Badge>{t(`followups.kinds.${f.kind}`, { defaultValue: label(f.kind) })}</Badge>
+                  <span>{f.details}</span>
+                  {f.requested_time && <span className="text-muted">· {dateTime(f.requested_time)}</span>}
+                  <span className="text-xs text-muted">· {label(f.status)}</span>
+                </li>
+              ))}
+            </ul>
+        </Card>
       )}
     </>
   );
@@ -405,25 +426,21 @@ export function CallDetailView({ callId, compact = false }: { callId: string; co
         {c.outcome && c.outcome !== c.status && <StatusPill tone={outcomeTone(c.outcome)}>{label(c.outcome)}</StatusPill>}
         {live && <span className="text-xs text-muted">{t("call.liveNote")}</span>}
       </div>
-      {c.blocked_reasons.length > 0 && <Notice tone="bad" title={t("call.blocked")} lines={c.blocked_reasons.map((r) => label(r))} />}
-      {c.error && (
-        <Notice
-          tone="bad"
-          title={t("common.error")}
-          lines={[typeof c.error.message === "string" ? c.error.message : JSON.stringify(c.error)]}
-        />
+      <CallProblem call={c} />
+      {adding && <AddFollowUp from={{ call_id: c.id }} onClose={() => setAdding(false)} />}
+      {(live || talked) && (
+        <div className={compact ? "grid grid-cols-2 gap-3" : "grid grid-cols-2 gap-3 md:grid-cols-4"}>
+          <StatTile label={t("call.talkTime")} value={formatDuration(c.duration_s)} note={t("call.billedNote", { time: formatDuration(c.billed_duration_s) })} />
+          <StatTile label={t("call.endReason")} value={c.end_reason ? label(c.end_reason) : "—"} note={c.ended_at ? dateTime(c.ended_at) : undefined} />
+          <StatTile label={t("call.turns")} value={c.turn_metrics.length || "—"} note={t("call.lines", { count: c.transcript.length })} />
+          <StatTile
+            label={t("call.cost")}
+            value={c.cost ? formatInr(c.cost.total_inr) : "—"}
+            note={c.cost?.per_minute_inr ? t("call.perMinute", { amount: formatInr(c.cost.per_minute_inr) }) : undefined}
+          />
+        </div>
       )}
-      <div className={compact ? "grid grid-cols-2 gap-3" : "grid grid-cols-2 gap-3 md:grid-cols-4"}>
-        <StatTile label={t("call.talkTime")} value={formatDuration(c.duration_s)} note={t("call.billedNote", { time: formatDuration(c.billed_duration_s) })} />
-        <StatTile label={t("call.endReason")} value={c.end_reason ? label(c.end_reason) : "—"} note={c.ended_at ? dateTime(c.ended_at) : undefined} />
-        <StatTile label={t("call.turns")} value={c.turn_metrics.length || "—"} note={t("call.lines", { count: c.transcript.length })} />
-        <StatTile
-          label={t("call.cost")}
-          value={c.cost ? formatInr(c.cost.total_inr) : "—"}
-          note={c.cost?.per_minute_inr ? t("call.perMinute", { amount: formatInr(c.cost.per_minute_inr) }) : undefined}
-        />
-      </div>
-      {compact ? (
+      {compact || !(live || talked) ? (
         <div className="flex flex-col gap-6">
           {main}
           {side}

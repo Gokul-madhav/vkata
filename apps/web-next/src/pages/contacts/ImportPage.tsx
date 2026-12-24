@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { errorLines, saveBlob } from "../../api/client";
+import { getReference } from "../../api/compliance";
 import {
   confirmImport,
   downloadImportErrors,
@@ -23,6 +24,7 @@ import {
   Card,
   Checkbox,
   ChipInput,
+  DropArea,
   Field,
   Input,
   Notice,
@@ -46,27 +48,20 @@ function UploadStep({ onUploaded }: { onUploaded: (u: UploadedImport) => void })
   return (
     <Card>
       <div className="flex flex-col gap-4">
-        <p className="text-sm text-muted">{t("import.uploadHelp", { mb: MAX_MB })}</p>
-        <label className="flex flex-col gap-1.5 text-[13px] font-medium">
-          {t("import.file")}
-          <input
-            type="file"
-            accept=".csv,.xlsx"
-            className="text-sm file:mr-3 file:rounded-control file:border file:border-line file:bg-surface file:px-3 file:py-1.5 file:text-sm"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (!file) return;
-              const big = file.size > MAX_MB * 1024 * 1024;
-              setTooBig(big);
-              if (!big) upload.mutate(file);
-            }}
-          />
-        </label>
-        {upload.isPending && (
-          <p className="text-sm text-muted" role="status">
-            {t("import.reading")}
-          </p>
-        )}
+        <DropArea
+          title={t("import.drop")}
+          hint={t("import.uploadHelp", { mb: MAX_MB })}
+          choose={t("import.file")}
+          busy={upload.isPending}
+          busyLabel={t("import.reading")}
+          accept=".csv,.xlsx"
+          onFiles={([file]) => {
+            if (!file) return;
+            const big = file.size > MAX_MB * 1024 * 1024;
+            setTooBig(big);
+            if (!big) upload.mutate(file);
+          }}
+        />
         <Notice tone="bad" lines={tooBig ? [t("import.tooBig", { mb: MAX_MB })] : upload.isError ? errorLines(upload.error) : []} />
       </div>
     </Card>
@@ -169,6 +164,10 @@ function ConfirmStep({
   const [tags, setTags] = useState<string[]>([]);
   const [withConsent, setWithConsent] = useState(false);
   const [purpose, setPurpose] = useState<Purpose>("service");
+  const reference = useQuery({ queryKey: ["compliance-reference"], queryFn: getReference });
+  const valid = reference.data?.consent_validity;
+  const lastDays = purpose === "service" ? valid?.service_days : purpose === "promotional" ? valid?.promotional_days : undefined;
+  const lasts = lastDays ? t("import.consentLasts", { count: lastDays }) : undefined;
   const [source, setSource] = useState<ConsentSource>("web_form");
   const [evidence, setEvidence] = useState("");
   const [dlt, setDlt] = useState(false);
@@ -244,7 +243,7 @@ function ConfirmStep({
           <Checkbox label={t("import.everyoneConsented")} checked={withConsent} onChange={(e) => setWithConsent(e.target.checked)} />
           {withConsent ? (
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label={t("contact.purpose")}>
+              <Field label={t("contact.purpose")} hint={lasts}>
                 {(p) => (
                   <Select {...p} value={purpose} onChange={(e) => setPurpose(e.target.value as Purpose)}>
                     {PURPOSES.map((x) => (
@@ -318,6 +317,7 @@ function DoneStep({ id }: { id: string }) {
             lines={[t("import.finishedLine", { created: d.rows_created, updated: d.rows_updated, skipped: d.rows_skipped, failed: d.rows_failed })]}
           />
         )}
+        {d.has_error_report && <p className="text-sm text-muted">{t("import.reportKept")}</p>}
         <div className="flex flex-wrap gap-2">
           {d.has_error_report && (
             <Button variant="secondary" icon={<Download className="size-4" aria-hidden />} onClick={() => download.mutate()} disabled={download.isPending}>

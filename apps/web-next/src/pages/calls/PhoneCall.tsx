@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import { listAgents } from "../../api/agents";
 import { addTestNumber, formatDuration, LIVE_STATUSES, listTestNumbers, placeTestCall, removeTestNumber } from "../../api/calls";
-import { errorLines } from "../../api/client";
+import { ApiError, errorLines } from "../../api/client";
 import { listNumbers } from "../../api/compliance";
 import {
   Button,
@@ -23,6 +23,7 @@ import {
 } from "../../components/kit";
 import { useValueLabel } from "../../lib/labels";
 import { useCall } from "./CallDetail";
+import { CallProblem } from "./CallProblem";
 
 /** The last 10 digits: "98765 43210", "09876543210" and "+919876543210" are one number. */
 const digits = (s: string) => s.replace(/\D/g, "").slice(-10);
@@ -51,7 +52,6 @@ function LiveCall({ callId, to, onAgain }: { callId: string; to: string; onAgain
   const c = call.data;
   const live = LIVE_STATUSES.includes(c.status);
   const step = stepOf(c.status, Boolean(c.answered_at));
-  const why = typeof c.error?.message === "string" ? c.error.message : null;
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-center gap-3">
@@ -67,7 +67,7 @@ function LiveCall({ callId, to, onAgain }: { callId: string; to: string; onAgain
         </div>
       </div>
       {step === -1 ? (
-        <Notice tone="bad" title={t("phoneCall.notReached")} lines={why ? [why] : c.blocked_reasons.map((r) => label(r))} />
+        <CallProblem call={c} />
       ) : (
         <ol className="grid grid-cols-4 gap-2 text-xs">
           {STEPS.map((s, i) => (
@@ -109,7 +109,7 @@ function LiveCall({ callId, to, onAgain }: { callId: string; to: string; onAgain
   );
 }
 
-/** The saved numbers: no consent tick needed each time, and Instant leads "Try it" uses them. */
+/** The saved numbers: no consent tick needed each time. */
 function SavedNumbers({ onUse }: { onUse: (e164: string) => void }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -169,6 +169,13 @@ export function PhoneCallPanel({ agentId }: { agentId?: string }) {
     mutationFn: () => addTestNumber({ number: to.trim(), label: "", consent_note: "", consent_confirmed: agreed }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["test-numbers"] }),
   });
+
+  const noNumber = numbers.isSuccess && active.length === 0;
+  const fix = (
+    <ButtonLink to="/settings/compliance" variant="secondary" size="sm" className="mt-2">
+      {t("phoneCall.fix")}
+    </ButtonLink>
+  );
 
   if (call.isSuccess) return <LiveCall callId={call.data.id} to={to.trim()} onAgain={call.reset} />;
   if (agents.isPending) return <LoadingBlock rows={3} />;
@@ -237,7 +244,10 @@ export function PhoneCallPanel({ agentId }: { agentId?: string }) {
           <Checkbox label={t("phoneCall.agreed")} checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
         </div>
       )}
-      <Notice tone="bad" title={call.isError ? t("testCall.notPlaced") : undefined} lines={call.isError ? errorLines(call.error) : []} />
+      {noNumber && !call.isError && <Notice tone="warn" title={t("phoneCall.noNumber")} lines={[t("phoneCall.noNumberBody")]}>{fix}</Notice>}
+      <Notice tone="bad" title={call.isError ? t("testCall.notPlaced") : undefined} lines={call.isError ? errorLines(call.error) : []}>
+        {call.error instanceof ApiError && call.error.code === "call_not_allowed" && fix}
+      </Notice>
       <Notice tone="bad" lines={save.isError ? errorLines(save.error) : []} />
       <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={call.isPending || digits(to).length < 10 || !(known || agreed)} icon={<Phone className="size-4" aria-hidden />}>

@@ -94,7 +94,7 @@ def token_hash(token: str) -> str:
 
 # ---- JWT ----
 
-Purpose = Literal["access", "verify_email", "reset_password"]
+Purpose = Literal["access", "verify_email", "reset_password", "cancel_booking"]
 _ALG = "HS256"
 
 

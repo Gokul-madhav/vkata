@@ -3,7 +3,7 @@ import type { ComplianceProfile, ComplianceReference, PhoneNumber } from "../api
 /** What still stops calls, in the same order as the api's own gate (compliance/gate.py,
  * `_org_reasons` and `_number_reasons`). For showing only: the gate decides on every call. */
 
-export type NumberProblem = "off" | "undeclared" | "header" | "headerRejected" | "bfsi" | "landline" | "series";
+export type NumberProblem = "off" | "undeclared" | "header" | "headerRejected" | "confirm" | "confirmRejected" | "bfsi" | "landline" | "series";
 export type Step = "kyc" | "a2p" | "dlt" | "number";
 
 const DLT_SERIES = new Set<PhoneNumber["series"]>(["140", "1600", "1601"]);
@@ -17,6 +17,8 @@ export function numberProblems(n: PhoneNumber, p: ComplianceProfile, r?: Complia
   if (n.series === "1600" && !p.is_bfsi) out.push("bfsi");
   if (n.series === "landline" && r && !r.allow_landline_commercial) out.push("landline");
   if (needsDlt(n) && n.dlt_header_status !== "approved") out.push(n.dlt_header_status === "rejected" ? "headerRejected" : "header");
+  if (n.series === "landline" && n.dlt_header_status === "pending") out.push("confirm");
+  if (n.series === "landline" && n.dlt_header_status === "rejected") out.push("confirmRejected");
   return out;
 }
 

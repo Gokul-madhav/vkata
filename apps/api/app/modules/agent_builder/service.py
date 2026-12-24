@@ -32,10 +32,14 @@ from app.modules.agent_builder.schemas import (
     QuestionsOut,
 )
 from app.modules.agents import service as agents
-from app.modules.agents.catalog import LANGUAGES
+from app.modules.agents.catalog import LANGUAGES, LanguageCode
 from app.modules.agents.config import AgentConfig
 from app.modules.agents.models import Agent
 from app.modules.agents.prompt import LANGUAGE_STYLE
+from app.modules.appointments.service import DayHours
+from app.modules.appointments.stated_hours import fill_calendar
+from app.modules.audit import actions
+from app.modules.audit.service import record
 
 KINDS = ("text", "number", "yes_no", "choice", "date")
 UI_LANGUAGE = {"en": "English", "te": "Telugu", "hi": "Hindi"}
@@ -98,6 +102,54 @@ def _obj(properties: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# How people write each language's name in a brief.
+_LANGUAGE_NAMES: dict[LanguageCode, str] = {
+    "en-IN": "english|इंग्लिश|अंग्रेज़ी|अंग्रेजी|ఇంగ్లీష్|ఇంగ్లిష్|ఆంగ్లం|ஆங்கிலம்|இங்கிலீஷ்|ಇಂಗ್ಲಿಷ್|ഇംഗ്ലീഷ്"
+    "|ইংরেজি|ইংলিশ|इंग्रजी|અંગ્રેજી|ਅੰਗਰੇਜ਼ੀ|ਅੰਗਰੇਜ਼ੀ|ଇଂରାଜୀ",
+    "hi-IN": "hindi|हिंदी|हिन्दी|హిందీ|హింది|இந்தி|ஹிந்தி|ಹಿಂದಿ|ഹിന്ദി|হিন্দি|હિન્દી|ਹਿੰਦੀ|ହିନ୍ଦୀ",
+    "te-IN": "telugu|तेलुगु|तेलुगू|తెలుగు|தெலுங்கு|ತೆಲುಗು|തെലുങ്ക്",
+    "ta-IN": "tamil(?! nadu)|तमिल(?! नाडु)|తమిళం|తమిళ(?!నాడు)|தமிழ்(?!நாடு)|தமிழில்|ತಮಿಳು|തമിഴ്",
+    "kn-IN": "kannada|कन्नड़|कन्नड|కన్నడ|கன்னடம்|ಕನ್ನಡ|കന്നഡ",
+    "ml-IN": "malayalam|मलयालम|మలయాళం|மலையாளம்|ಮಲಯಾಳಂ|മലയാളം",
+    "bn-IN": "bengali|bangla(?!desh)|बंगाली|बांग्ला(?!देश)|బెంగాలీ|பெங்காலி|বাংলা(?!দেশ)|বাঙ্গলা",
+    "mr-IN": "marathi|मराठी|మరాఠీ|மராத்தி|ಮರಾಠಿ|മറാഠി",
+    "gu-IN": "gujarati|gujrati|गुजराती|గుజరాతీ|குஜராத்தி|ગુજરાતી",
+    "pa-IN": "punjabi|panjabi|पंजाबी|పంజాబీ|பஞ்சாபி|ਪੰਜਾਬੀ",
+    "od-IN": "odia|oriya|ओडिया|उड़िया|उड़िया|ఒడియా|ஒடியா|ଓଡ଼ିଆ|ଓଡ଼ିଆ",
+}
+# "English medium school", "Hindi classes": what the business is about, not what the agent speaks.
+_NOT_SPOKEN = re.compile(
+    r"\s*(?:-\s*)?(?:medium|class|course|coaching|tuition|teacher|training|lesson|film|movie|"
+    r"channel|news|paper|exam|book|song)",
+    re.I,
+)
+_REFUSED = re.compile(
+    r"(?:\bnot|\bno|\bnever|\bwithout|\bexcept|n't|\bdont)\s+(?:\w+\s+){0,2}$", re.I
+)
+
+
+def call_languages(body: BriefIn) -> list[LanguageCode]:
+    """What the agent speaks, the language it opens in first. The picker says English until
+    somebody changes it, so with English there, the languages the brief names lead."""
+    found: list[tuple[int, LanguageCode]] = []
+    for code, names in _LANGUAGE_NAMES.items():
+        for m in re.finditer(names, body.brief, re.I):
+            if not _NOT_SPOKEN.match(body.brief, m.end()) and not _REFUSED.search(
+                body.brief[: m.start()]
+            ):
+                found.append((m.start(), code))
+                break
+    named = [code for _, code in sorted(found)]
+    picked = [] if body.language == "en-IN" and named else [body.language]
+    return list(dict.fromkeys([*picked, *named, "en-IN"]))
+
+
+def _speaks(body: BriefIn) -> str:
+    first, *others = [LANGUAGES[code] for code in call_languages(body)]
+    also = f" It can also speak {', '.join(others)}." if others else ""
+    return f"Call language: {first}.{also} {MODE[body.mode]}"
+
+
 # ---------- 1. questions ----------
 
 QUESTIONS_SCHEMA = _obj(
@@ -130,10 +182,7 @@ says (for example, details it asks to collect go first in the collect options)."
 
 
 async def questions(llm: BuilderModel, body: BriefIn) -> QuestionsOut:
-    user = (
-        f"<brief>\n{body.brief}\n</brief>\n"
-        f"The agent speaks {LANGUAGES[body.language]}. {MODE[body.mode]}"
-    )
+    user = f"<brief>\n{body.brief}\n</brief>\n{_speaks(body)}"
     try:
         reply = await llm.generate(
             system=QUESTIONS_SYSTEM.format(ui=UI_LANGUAGE[body.ui_language]),
@@ -262,8 +311,9 @@ it and move on.
 3. Value and doubts: briefly connect what they said to what the business offers (only facts \
 the owner gave), answer questions, handle hesitation.
 4. Next step: secure the owner's goal (meeting, site visit, demo, payment, callback): offer \
-a concrete option, agree a date and time, and confirm how to send details (for example \
-WhatsApp on this number).
+a concrete option and agree a date and time. If they want details sent, the agent says the \
+team will send them; it never says it is sending something itself, or on WhatsApp, unless the \
+owner said that details go out on WhatsApp.
 5. Close: confirm what was agreed in one sentence, say what happens next, thank them warmly.
 Add a step only when the business needs it. Every step has instructions, an example_line \
 and a concrete move_on_when (the last step's move_on_when is empty).
@@ -379,7 +429,6 @@ def config_from_build(data: dict[str, Any], body: BuildIn) -> tuple[str, dict[st
         for o in (data.get("objection_handling") or [])
         if isinstance(o, dict) and _s(o.get("objection"), 500) and _s(o.get("response"), 1000)
     ][:30]
-    languages = [body.language] + (["en-IN"] if body.language != "en-IN" else [])
     config = {
         "description": _s(data.get("description"), 500),
         "primary_objective": _s(data.get("primary_objective"), 4000),
@@ -393,7 +442,7 @@ def config_from_build(data: dict[str, Any], body: BuildIn) -> tuple[str, dict[st
         "objection_handling": objections,
         "closing_instructions": _s(data.get("closing_instructions"), 4000),
         "end_call_conditions": _items(data.get("end_call_conditions"), 500, 20),
-        "languages": languages,
+        "languages": call_languages(body),
     }
     name = _s(data.get("name"), 120) or "Asha"
     return name, config
@@ -404,11 +453,11 @@ async def build(
 ) -> tuple[Agent, str]:
     user = (
         f"<brief>\n{body.brief}\n</brief>\n<answers>\n{_answers_text(body)}\n</answers>\n"
-        f"Call language: {LANGUAGES[body.language]}. {MODE[body.mode]}"
+        f"{_speaks(body)}"
     )
     try:
         reply = await llm.generate(
-            system=BUILD_SYSTEM.format(style=_style(body.language, body.natural_spoken)),
+            system=BUILD_SYSTEM.format(style=_style(call_languages(body)[0], body.natural_spoken)),
             user=user,
             schema=AGENT_SCHEMA,
             max_tokens=16000,
@@ -419,6 +468,32 @@ async def build(
     config = agents.prepare_config(raw)
     agent = await agents.create_agent(session, ctx, name, config, request)
     return agent, reply.model
+
+
+async def take_over_hours(
+    session: AsyncSession, ctx: OrgContext, agent: Agent, body: BuildIn, request: Request
+) -> list[DayHours] | None:
+    """The opening hours from the brief go into the booking calendar, unless the business set
+    its own: then the agent page only warns about a difference."""
+    texts = [body.brief, body.answers.business]
+    changed = await fill_calendar(session, ctx.organization_id, texts) or await fill_calendar(
+        session, ctx.organization_id, agents.hours_texts(agents.config_of(agent))
+    )
+    if changed is None:
+        return None
+    before, after = changed
+    record(
+        session,
+        action=actions.CALENDAR_SETTINGS_UPDATED,
+        entity_type="organization",
+        entity_id=ctx.organization_id,
+        organization_id=ctx.organization_id,
+        actor_user_id=ctx.user.id,
+        before=before.model_dump(mode="json"),
+        after={**after.model_dump(mode="json"), "from": "agent brief"},
+        request=request,
+    )
+    return after.hours
 
 
 # ---------- 3. assist ----------
@@ -433,8 +508,10 @@ EDITABLE: dict[str, str] = {
     "business_info": "string, max 4000: facts about the business",
     "greeting": "string, max 1000: spoken exactly as written in the first language",
     "languages": (
-        'list of "en-IN" | "hi-IN" | "te-IN" | "ta-IN" | "kn-IN" | "ml-IN", 1-3, '
-        "the first is the call language"
+        "list of "
+        + " | ".join(f'"{code}" ({label})' for code, label in LANGUAGES.items())
+        + f". Any number from 1 to all {len(LANGUAGES)}; the first is the call language. To add "
+        "one, keep the current ones and put the new one at the end. No other language is available"
     ),
     "speaking_speed": "number 0.5-2.0",
     "call_flow": "list of {label, instructions, move_on_when}, max 12 steps",
@@ -481,6 +558,7 @@ field, return the complete new list (keep the items that should stay).
 - Instructions are in English, addressed to the agent. Spoken lines (greeting, example lines \
 in call flow steps) are in the agent's call language, natural and spoken. The only \
 placeholder allowed is {{{{name}}}} (the person's name, filled in on each call).
+- When the first language changes, also return the greeting, rewritten in that language.
 - Never invent facts about the business (prices, offers, addresses, guarantees). If the \
 owner's request needs facts you don't have, ask for them and change nothing.
 - The agent is an AI and must never be told to claim to be human or to hide that calls may \

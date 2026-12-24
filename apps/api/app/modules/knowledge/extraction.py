@@ -39,7 +39,11 @@ class ExtractionError(Exception):
 
 def safe_filename(name: str) -> str:
     base = PurePosixPath(name.replace("\\", "/")).name
-    base = re.sub(r"[^\w.\- ]", "_", base, flags=re.UNICODE).strip(" .")
+    # Vowel signs (Telugu, Hindi, ...) are not letters to \w: without them a name is unreadable.
+    base = "".join(
+        c if c in ".- _\u200c\u200d" or c.isalnum() or unicodedata.category(c)[0] == "M" else "_"
+        for c in base
+    ).strip(" .")
     return (base or "document")[:200]
 
 

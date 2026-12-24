@@ -113,29 +113,31 @@ Each environment has its own AWS account (recommended, via Organizations) or at 
 - LLM: small realtime model, strict context trimming, analysis batched off-peak.
 - AWS: S3 gateway endpoint (no NAT charges for S3), recording lifecycle to IA/Glacier, Graviton (arm64) images, Fargate Spot for workers.
 
-## 5. Pilot option: single server (proposed, see [ADR 0003](decisions/0003-pilot-single-server.md))
+## 5. Pilot: single server ([ADR 0003](decisions/0003-pilot-single-server.md))
+
+**Status (2026-12-23): chosen and written; nothing exists in AWS yet.** Server and AWS parts: `infra/terraform`. Programs: `infra/prod`. Deploy, rollback, backup, restore: `scripts/prod`. Steps for the owner: [runbooks/deploy.md](runbooks/deploy.md).
 
 For the pilot (about 100 calls/day, peak about 2 concurrent calls), the full Fargate setup's fixed cost (about ₹19k/month) is more than the workload needs. The alternative is one server that runs the **same Docker Compose stack as local**, with only configuration changes.
 
 ```mermaid
 flowchart LR
-  user((Users)) --> CF[CloudFront] --> S3W[(S3: web static)]
-  user -- HTTPS --> CADDY
+  user((Users)) -- HTTPS app. / api. --> CADDY
   plivo((Plivo)) -- HTTPS answer/webhooks --> CADDY
   plivo <-- WSS audio --> CADDY
   subgraph EC2["EC2 t4g.medium · ap-south-1 · Elastic IP"]
     CADDY[Caddy<br/>auto TLS, reverse proxy]
+    WEB[web: nginx]
     API[api]
     VE[voice-engine]
     WK[worker + beat]
     PG[(Postgres + pgvector<br/>container, EBS volume)]
     RD[(Redis container)]
-    CADDY --> API & VE
+    CADDY --> WEB & API & VE
     API & WK --> PG & RD
     VE --> API
   end
   API & WK --> S3D[(S3: recordings, uploads, reports)]
-  EC2 -. nightly pg_dump .-> S3B[(S3: backups)]
+  EC2 -. pg_dump: every 6 h + each deploy .-> S3B[(S3: backups)]
   EC2 -. logs .-> CW[CloudWatch agent]
 ```
 
@@ -146,12 +148,12 @@ flowchart LR
 | Database | Postgres (pgvector image) **in a container** | Nightly `pg_dump` to S3, 14-day retention. RDS replaces it on promotion |
 | Redis | Container (AOF on) | ElastiCache replaces it on promotion |
 | Object storage | **Real S3** (not MinIO) | Configuration change only (`S3_ENDPOINT_URL` empty, IAM instance role) |
-| TLS / routing | **Caddy** (Let's Encrypt): `api.<domain>`, `voice.<domain>` (WebSocket) | Replaces the ALB. `/internal/*` blocked at Caddy |
-| Web | S3 + CloudFront (same as prod) | |
-| Secrets | `.env` from SSM Parameter Store (SecureString), pulled at deploy | |
+| TLS / routing | **Caddy** (Let's Encrypt): `app.<domain>`, `api.<domain>`, `voice.<domain>` (WebSocket) | Replaces the ALB. `/internal/*` blocked at Caddy |
+| Web | nginx container behind Caddy | One place to deploy and roll back. CloudFront can come later |
+| Secrets | `/opt/vakta/.env.production` on the server, readable by root only | Locked copy in SSM Parameter Store (`scripts/prod/env-sync.sh`) |
 | Access | SSM Session Manager (no SSH port open) | Security group: 80/443 only |
-| Logs / alerts | CloudWatch agent + an alarm on instance health, disk > 80%, CPU | Sentry for application errors |
-| Deploy | GitHub Actions → build images → ECR → SSM Run Command `docker compose pull && up -d` → `alembic upgrade` | Voice-engine drain before restart (same SIGTERM logic) |
+| Logs / alerts | CloudWatch agent; email alarms for server health, CPU, memory, disk > 80%, a missing backup (8 hours without one), and the monthly bill | Sentry for application errors |
+| Deploy | GitHub Actions, started by hand → CI → build arm64 images → your approval → ECR → SSM → `scripts/prod/deploy.sh` | Backup, wait for live calls, migrate, start, smoke test; goes back by itself on failure |
 
 ### Cost (UNVERIFIED estimates, ₹88 = $1)
 
@@ -160,7 +162,7 @@ flowchart LR
 | EC2 t4g.medium (on-demand) | ~25 | ~2,200 |
 | EBS 40 GB + snapshots | ~5 | ~450 |
 | Elastic IP (public IPv4) | ~4 | ~330 |
-| S3 + CloudFront | ~3 | ~250 |
+| S3 | ~3 | ~250 |
 | CloudWatch + SSM + ECR | ~5 | ~450 |
 | **Total** | **~42** | **≈ ₹3,700** |
 
@@ -171,8 +173,8 @@ Compared with full Fargate (≈ ₹19,400) this saves **≈ ₹15,700/month**. A
 | | Single server | Fargate (§1) |
 |---|---|---|
 | Redundancy | None. A server fault stops calls until restore | Multi-task, multi-AZ (prod) |
-| Restore time (RTO) | ~30–60 min from snapshot | Minutes / automatic |
-| Data loss window (RPO) | Up to 24 h (nightly dump), or snapshot frequency | ~5 min (RDS PITR) |
+| Restore time (RTO) | ~30–60 min: new server + newest database copy | Minutes / automatic |
+| Data loss window (RPO) | Up to 6 h (a dump every 6 hours) | ~5 min (RDS PITR) |
 | Deploys during live calls | Brief drain; calls on the engine must finish first | Rolling with scale-in protection |
 | Scale ceiling | About the pilot volume (measure) | Autoscaling |
 | Ops effort | Patching the OS, backups are ours | Managed |
@@ -181,6 +183,6 @@ Compared with full Fargate (≈ ₹19,400) this saves **≈ ₹15,700/month**. A
 
 - More than about **300 calls/day** or more than **5 peak concurrent calls**, or CPU over 60% sustained.
 - A paying customer needs an uptime commitment.
-- Data loss of up to 24 hours is no longer acceptable.
+- Data loss of up to 6 hours is no longer acceptable.
 
 **Promotion path** (configuration and IaC only, no app code changes): `pg_dump` → restore into RDS → point `DATABASE_URL` at RDS; Redis → ElastiCache; containers → ECS services; Caddy → ALB; DNS cut-over. Recordings are already in S3.

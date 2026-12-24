@@ -54,7 +54,7 @@ from pydantic import (
 )
 from sqlalchemy import func, select
 
-from app.api.deps import Admin, OutboundHttpDep, RedisDep, SessionDep, SettingsDep
+from app.api.deps import Admin, OrgContext, OutboundHttpDep, RedisDep, SessionDep, SettingsDep
 from app.common.phones import InvalidPhone, normalize_in
 from app.core.crypto import decrypt, encrypt
 from app.core.errors import AppError
@@ -336,10 +336,20 @@ async def list_endpoints(ctx: Admin, session: SessionDep) -> list[EndpointOut]:
     return out
 
 
+def _need_confirmed_email(ctx: OrgContext) -> None:
+    """Customer data goes out through these. Somebody who typed another person's email at sign-up
+    must not leave a door open that stays when the real owner takes the account back."""
+    if ctx.user.email_verified_at is None:
+        raise AppError(
+            "email_not_verified", "Confirm your email address before connecting other apps.", 403
+        )
+
+
 @router.post("/webhooks/endpoints", response_model=EndpointCreated, status_code=201)
 async def create_endpoint(
     body: EndpointIn, ctx: Admin, session: SessionDep, settings: SettingsDep, request: Request
 ) -> EndpointCreated:
+    _need_confirmed_email(ctx)
     count = await session.scalar(
         select(func.count())
         .select_from(WebhookEndpoint)
@@ -670,6 +680,7 @@ async def connect_slack(
     http: OutboundHttpDep,
     request: Request,
 ) -> IntegrationOut:
+    _need_confirmed_email(ctx)
     url = body.webhook_url.get_secret_value().strip()
     if not re.fullmatch(slack.URL_PATTERN, url):
         raise AppError(
@@ -697,6 +708,7 @@ async def connect_hubspot(
     http: OutboundHttpDep,
     request: Request,
 ) -> IntegrationOut:
+    _need_confirmed_email(ctx)
     token = _token(body.access_token)
     try:
         await hubspot.verify(http, token)
@@ -725,6 +737,7 @@ async def connect_whatsapp(
     http: OutboundHttpDep,
     request: Request,
 ) -> IntegrationOut:
+    _need_confirmed_email(ctx)
     token = _token(body.access_token)
     try:
         number = await whatsapp.phone_number(http, token, body.phone_number_id)
@@ -895,6 +908,7 @@ async def connect_google(
     redis: RedisDep,
     request: Request,
 ) -> ConnectOut:
+    _need_confirmed_email(ctx)
     kind = slug.replace("-", "_")
     client = await _client_from(body, session, settings, ctx.organization_id, kind)
     state = secrets.token_urlsafe(32)

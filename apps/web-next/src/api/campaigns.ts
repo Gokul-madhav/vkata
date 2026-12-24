@@ -23,7 +23,7 @@ export const OUTCOME_LABELS: Record<string, string> = {
   busy: "Busy",
   failed: "Failed",
   cancelled: "Cancelled",
-  blocked_compliance: "Blocked (compliance)",
+  blocked_compliance: "Stopped by the calling rules",
 };
 
 export interface Progress {
@@ -35,6 +35,13 @@ export interface Progress {
   cancelled: number;
   outcomes: Record<string, number>;
   calls_in_flight: number;
+}
+
+/** People who wait for the same reason; `at`: from when the first of them can be called. */
+export interface Waiting {
+  why: "hours" | "retry" | "recent" | "on_call" | "lines" | "credits" | "next";
+  people: number;
+  at: string | null;
 }
 
 export interface CampaignSummary {
@@ -77,6 +84,10 @@ export interface CampaignFields {
 }
 
 export interface Campaign extends CampaignSummary, Omit<CampaignFields, "call_category"> {
+  /** What came of everybody, from the same moment as `progress`. */
+  results?: { reached: number; counts: Record<PersonResult, number> } | null;
+  /** Filled when one campaign is opened, while it runs. */
+  waiting?: Waiting[];
   agent_version_id: string;
   phone_number: string | null;
   stopped_at: string | null;
@@ -98,6 +109,12 @@ export interface Preflight {
   blocked: Record<string, number>;
   temporary: string[];
   window: { start: string; end: string };
+  will_call: number;
+  called_last_day: number;
+  credits_left: number;
+  credits_max: number;
+  /** From this agent's own calls; null while there are too few. */
+  credits_usual: number | null;
 }
 
 export interface LaunchResult {
@@ -105,7 +122,8 @@ export interface LaunchResult {
   jobs_created: number;
 }
 
-export const listCampaigns = () => apiRequest<Page<CampaignSummary>>("GET", "/api/v1/campaigns?limit=100");
+export const listCampaigns = (cursor?: string | null) =>
+  apiRequest<Page<CampaignSummary>>("GET", `/api/v1/campaigns?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
 export const getCampaign = (id: string) => apiRequest<Campaign>("GET", `/api/v1/campaigns/${id}`);
 export const createCampaign = (body: CampaignFields) =>
   apiRequest<Campaign>("POST", "/api/v1/campaigns", { body });
@@ -150,3 +168,44 @@ export interface LiveSnapshot {
 
 export const getLiveTicket = (id: string) =>
   apiRequest<{ ticket: string; ws_path: string; expires_in_s: number }>("POST", `/api/v1/campaigns/${id}/live-ticket`);
+
+/** What came of each person, in the order shown. */
+export const PERSON_RESULTS = [
+  "booked",
+  "interested",
+  "callback",
+  "talked",
+  "not_interested",
+  "opted_out",
+  "silent",
+  "not_reached",
+  "skipped",
+  "waiting",
+] as const;
+export type PersonResult = (typeof PERSON_RESULTS)[number];
+
+export interface CampaignResultsPage {
+  /** People who said something. */
+  reached: number;
+  counts: Record<PersonResult, number>;
+  items: {
+    contact_id: string;
+    name: string | null;
+    to_masked: string;
+    result: PersonResult;
+    call_id: string | null;
+    summary: string | null;
+    status?: string | null;
+    reason?: string;
+    hangup_cause?: string | null;
+  }[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export const getCampaignResults = (id: string, f: { result?: PersonResult; page: number; page_size: number }) =>
+  apiRequest<CampaignResultsPage>(
+    "GET",
+    `/api/v1/campaigns/${id}/results?page=${f.page}&page_size=${f.page_size}${f.result ? `&result=${f.result}` : ""}`,
+  );

@@ -3,14 +3,16 @@
 GET  /billing/credits/packs    the packs, and whether payments are switched on (public key id)
 POST /billing/credits/order    an order for a pack (admins and owners)
 POST /billing/credits/verify   the browser's checkout result: signature checked, credits added
-POST /billing/razorpay/webhook Razorpay's `order.paid` / `payment.captured` (signature checked)
+POST /billing/razorpay/webhook Razorpay's `order.paid` / `payment.captured` / `refund.processed`
+                               (signature checked)
 GET  /billing/addons           monthly add-ons (incoming calls): price, paid until
 POST /billing/addons/order     an order for one add-on period (admins and owners); paid through
                                the same /credits/verify and webhook
 POST /billing/plan/order       one month of a plan (admins and owners), paid the same way
 
 Marking paid is idempotent (one purchase per Razorpay order), so the browser and the webhook
-can both arrive.
+can both arrive. A pack refunded in full loses its unused credits, once; a refund of a part, a
+plan or an add-on is only written down, for the platform admin to decide.
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ import json
 import logging
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, NamedTuple
 
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
@@ -166,6 +168,8 @@ async def _mark_paid(
 ) -> None:
     if purchase.status == "paid":
         return  # already counted (browser and webhook can both arrive)
+    if 0 < purchase.amount_paise <= purchase.refunded_paise:
+        return  # paid back before we heard it was paid
     now = datetime.now(UTC)
     purchase.status, purchase.provider_payment_id = "paid", payment_id
     purchase.paid_at = now
@@ -251,6 +255,56 @@ def _paid_event(event: dict[str, Any]) -> tuple[str, str, int] | None:
     return None
 
 
+class _Refund(NamedTuple):
+    order_id: str
+    payment_id: str
+    total: int  # paise paid back so far, this refund and earlier ones
+
+
+def _refund_event(event: dict[str, Any]) -> _Refund | None:
+    if event.get("event") != "refund.processed":  # "created" can still fail
+        return None
+    payload = event.get("payload") or {}
+    payment = ((payload.get("payment") or {}).get("entity")) or {}
+    refund = ((payload.get("refund") or {}).get("entity")) or {}
+    return _Refund(
+        str(payment.get("order_id") or ""),
+        str(payment.get("id") or refund.get("payment_id") or ""),
+        int(payment.get("amount_refunded") or refund.get("amount") or 0),
+    )
+
+
+async def _mark_refunded(session: AsyncSession, purchase: CreditPurchase, refund: _Refund) -> None:
+    if purchase.provider_payment_id not in (None, refund.payment_id):
+        log.warning("refund of another payment for %s", refund.order_id)
+        return
+    before = purchase.refunded_paise
+    total = min(refund.total, purchase.amount_paise)
+    if total <= before:
+        return  # already written down (Razorpay sends an event again when in doubt)
+    now = datetime.now(UTC)
+    purchase.refunded_paise, purchase.refunded_at = total, now
+    full = total == purchase.amount_paise
+    taken = 0
+    if full and purchase.kind == "credits" and purchase.status == "paid":
+        taken = await billing.take_back_refunded(session, purchase, now)
+    record(
+        session,
+        action=actions.BILLING_REFUNDED,
+        entity_type="credit_purchase",
+        entity_id=purchase.id,
+        organization_id=purchase.organization_id,
+        before={"refunded_paise": before},
+        after={
+            "refunded_paise": total,
+            "amount_paise": purchase.amount_paise,
+            "full": full,
+            "kind": purchase.kind,
+            "credits_taken_back": taken,
+        },
+    )
+
+
 @router.post("/razorpay/webhook", include_in_schema=False)
 async def webhook(  # noqa: PLR0911  (each early answer is a different case)
     request: Request, session: SessionDep, settings: SettingsDep
@@ -266,9 +320,10 @@ async def webhook(  # noqa: PLR0911  (each early answer is a different case)
     except ValueError:
         return Response(status_code=400)
     paid = _paid_event(event) if isinstance(event, dict) else None
-    if paid is None or not paid[0]:
+    refund = _refund_event(event) if isinstance(event, dict) else None
+    order_id = refund.order_id if refund else paid[0] if paid else ""
+    if not order_id:
         return Response(status_code=200)  # other events: acknowledged, nothing to do
-    order_id, payment_id, amount = paid
     route = await session.get(PaymentRoute, order_id[:40])
     if route is None:
         return Response(status_code=200)  # not ours
@@ -276,10 +331,14 @@ async def webhook(  # noqa: PLR0911  (each early answer is a different case)
     purchase = await session.get(CreditPurchase, route.purchase_id, with_for_update=True)
     if purchase is None:
         return Response(status_code=200)
-    if amount and amount != purchase.amount_paise:
-        log.warning("razorpay amount mismatch for %s", order_id)
-        return Response(status_code=200)
-    await _mark_paid(session, purchase, payment_id[:40], actor=None, request=None)
+    if refund:
+        await _mark_refunded(session, purchase, refund)
+    elif paid:
+        _, payment_id, amount = paid
+        if amount and amount != purchase.amount_paise:
+            log.warning("razorpay amount mismatch for %s", order_id)
+            return Response(status_code=200)
+        await _mark_paid(session, purchase, payment_id[:40], actor=None, request=None)
     await session.commit()
     return Response(status_code=200)
 

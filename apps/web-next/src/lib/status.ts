@@ -9,6 +9,7 @@ const OUTCOME_TONE: Record<string, Tone> = {
   no_answer: "neutral",
   busy: "neutral",
   failed: "bad",
+  no_speech: "neutral",
   other: "neutral",
 };
 

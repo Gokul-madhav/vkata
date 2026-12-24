@@ -260,8 +260,8 @@ async def _serve_browser_test(
             return
         agent = parse_agent(data)
 
-        async def retrieve(query: str) -> list[dict[str, Any]]:
-            return await api.test_retrieve(agent.organization_id, agent.agent_id, query)
+        async def retrieve(query: str, also: str) -> list[dict[str, Any]]:
+            return await api.test_retrieve(agent.organization_id, agent.agent_id, query, also)
 
         async def slots(date: str) -> dict[str, Any]:
             return await api.test_slots(agent.organization_id, date)

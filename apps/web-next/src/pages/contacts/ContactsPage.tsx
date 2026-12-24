@@ -25,6 +25,7 @@ import {
   SearchBox,
   type Column,
 } from "../../components/kit";
+import { collectRows } from "../../lib/exportRows";
 import { contactStatusPill } from "./contactLabels";
 
 export const PURPOSES: Purpose[] = ["promotional", "service", "transactional"];
@@ -115,7 +116,7 @@ export function ContactsPage() {
           <Link to={`/contacts/${c.id}`} className="font-medium hover:underline">
             {c.name || c.phone_e164}
           </Link>
-          {c.name && <p className="text-xs text-muted tabular-nums">{c.phone_e164}</p>}
+          {c.name && <p className="text-xs text-muted tabular-nums lg:hidden">{c.phone_e164}</p>}
         </>
       ),
       csv: (c) => c.name,
@@ -203,7 +204,13 @@ export function ContactsPage() {
           rows={rows}
           rowKey={(c) => c.id}
           onRowClick={(c) => navigate(`/contacts/${c.id}`)}
-          exportName="contacts"
+          exportName={canEdit ? "contacts" : undefined}
+          exportAll={() =>
+            collectRows<ContactSummary, string>(async (cursor) => {
+              const p = await listContacts({ ...filters, cursor, limit: 200 });
+              return { items: p.items, next: p.next_cursor };
+            })
+          }
           loading={contacts.isPending}
           error={contacts.isError ? contacts.error : undefined}
           onRetry={() => void contacts.refetch()}

@@ -1,0 +1,98 @@
+# The front door: HTTPS for the three public names. Certificates come from Let's Encrypt by
+# themselves once DNS points here and ports 80 and 443 are open.
+{
+	servers {
+		protocols h1 h2
+		timeouts {
+			read_header 10s
+			read_body 5m
+			idle 5m
+		}
+	}
+	log default {
+		output stdout
+		format filter {
+			# Addresses can carry a one-time ticket or a customer's details after the "?", and a
+			# private key in the path (lead forms, "cancel this booking").
+			request>uri regexp "(\?|/leads/|/book/cancel/).*" "$1[hidden]"
+			request>headers delete
+			resp_headers delete
+			wrap json
+		}
+	}
+}
+
+(common) {
+	tls {$ACME_EMAIL}
+	encode zstd gzip
+	log
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		?Referrer-Policy strict-origin-when-cross-origin
+		-Server
+		-X-Powered-By
+	}
+}
+
+(proxy) {
+	# Caddy throws away any X-Forwarded-For a visitor sends and writes the real address.
+	# While a program restarts during an update, wait for it instead of answering 502.
+	lb_try_duration 20s
+	lb_try_interval 250ms
+}
+
+# ---- the website ----
+{$APP_HOST} {
+	import common
+	header {
+		?X-Frame-Options DENY
+		?Permissions-Policy "camera=(), geolocation=(), microphone=(self)"
+	}
+	request_body {
+		max_size 1MB
+	}
+	reverse_proxy web:8080 {
+		import proxy
+	}
+}
+
+# ---- the api: app, Plivo and Razorpay callbacks, lead pages, booking pages ----
+{$API_HOST} {
+	import common
+	# Never from the internet: the voice-engine's private routes and the api's own manual.
+	@private path /internal /internal/* /api/v1/docs /api/v1/docs/* /api/v1/openapi.json
+	handle @private {
+		respond 404
+	}
+	handle {
+		request_body {
+			max_size 12MB  # uploads are capped at 10 MB by the api
+		}
+		reverse_proxy api:8000 {
+			import proxy
+		}
+	}
+}
+
+# ---- live call audio (WebSocket) ----
+{$VOICE_HOST} {
+	import common
+	@allowed path /ws/plivo /ws/browser-test /health
+	handle @allowed {
+		reverse_proxy voice-engine:8000 {
+			lb_try_duration 5s
+			lb_try_interval 250ms
+			# Changing this file must not cut live calls.
+			stream_close_delay 15m
+		}
+	}
+	handle {
+		respond 404
+	}
+}
+
+# For the container's own health check only (not published).
+http://127.0.0.1:2020 {
+	respond /healthz 200
+}

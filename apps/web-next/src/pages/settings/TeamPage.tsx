@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { assignableRoles, atLeast, ROLES, type Role } from "../../api/auth";
+import { assignableRoles, atLeast, resendVerification, type Role } from "../../api/auth";
 import { errorLines } from "../../api/client";
 import { changeRole, createInvitation, listInvitations, listMembers, removeMember, revokeInvitation, type Invitation, type Member } from "../../api/orgs";
 import { useAuth } from "../../auth/AuthProvider";
@@ -30,7 +30,21 @@ function InviteForm({ actor }: { actor: Role }) {
       void qc.invalidateQueries({ queryKey: ["invitations"] });
     },
   });
-  if (!me?.user.email_verified) return <Notice tone="warn" title={t("team.verifyFirst")} lines={[t("team.verifyFirstBody")]} />;
+  const resend = useMutation({ mutationFn: resendVerification });
+  if (!me?.user.email_verified)
+    return (
+      <div className="flex flex-col items-start gap-3">
+        <Notice tone="warn" className="w-full" title={t("team.verifyFirst")} lines={[t("team.verifyFirstBody", { email: me?.user.email ?? "" })]} />
+        {resend.isSuccess ? (
+          <Notice tone="ok" className="w-full" lines={[t("team.resent")]} />
+        ) : (
+          <Button variant="secondary" disabled={resend.isPending} onClick={() => resend.mutate()}>
+            {t(resend.isPending ? "team.sending" : "team.resend")}
+          </Button>
+        )}
+        <Notice tone="bad" className="w-full" lines={resend.isError ? errorLines(resend.error) : []} />
+      </div>
+    );
   return (
     <form
       noValidate
@@ -44,7 +58,7 @@ function InviteForm({ actor }: { actor: Role }) {
       <Field label={t("team.email")}>
         {(p) => <Input {...p} type="email" required value={email} placeholder="name@company.com" onChange={(e) => setEmail(e.target.value)} />}
       </Field>
-      <Field label={t("team.role")}>
+      <Field label={t("team.role")} hint={t(`team.can.${role}`)}>
         {(p) => (
           <Select {...p} value={role} onChange={(e) => setRole(e.target.value as Role)}>
             {assignableRoles(actor).map((r) => (
@@ -75,13 +89,14 @@ function MemberRow({ member, actor, isSelf }: { member: Member; actor: Role; isS
   const removeMut = useMutation({
     mutationFn: () => removeMember(member.id),
     onSuccess: async () => {
+      setConfirming(false);
       if (isSelf) await reload();
       else await refresh();
     },
   });
   const canManage = atLeast(actor, "admin") && (actor === "owner" || member.role !== "owner");
   const options = assignableRoles(actor);
-  const error = roleMut.error ?? removeMut.error;
+  const error = roleMut.error;
   return (
     <li className="flex flex-col gap-3 px-5 py-3 sm:flex-row sm:items-center">
       <span aria-hidden className="hidden size-9 shrink-0 place-items-center rounded-full bg-accent-soft text-xs font-semibold sm:grid">
@@ -128,6 +143,8 @@ function MemberRow({ member, actor, isSelf }: { member: Member; actor: Role; isS
         open={confirming}
         onClose={() => setConfirming(false)}
         onConfirm={() => removeMut.mutate()}
+        busy={removeMut.isPending}
+        error={removeMut.error}
         title={isSelf ? t("team.leaveTitle") : t("team.removeTitle", { name: member.full_name })}
         confirmLabel={isSelf ? t("team.leave") : t("common.remove")}
         danger
@@ -161,7 +178,6 @@ function InvitationRow({ inv }: { inv: Invitation }) {
 
 export function TeamPage() {
   const { t } = useTranslation();
-  const roleLabel = useRoleLabel();
   const { me, org } = useAuth();
   const actor = org?.role ?? "viewer";
   const isAdmin = atLeast(actor, "admin");
@@ -169,7 +185,7 @@ export function TeamPage() {
   const invitations = useQuery({ queryKey: ["invitations"], queryFn: listInvitations, enabled: isAdmin });
   return (
     <>
-      <PageHeader title={t("team.title")} subtitle={t("team.subtitle", { org: org?.organization_name ?? "", roles: ROLES.map(roleLabel).join(" → ") })} />
+      <PageHeader title={t("team.title")} subtitle={t("team.subtitle", { org: org?.organization_name ?? "" })} />
       <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_24rem]">
         <div className="flex min-w-0 flex-col gap-6">
           <Card title={t("team.members")} bodyClassName="p-0">

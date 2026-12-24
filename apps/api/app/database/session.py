@@ -22,13 +22,18 @@ def create_engine(settings: ApiSettings, *, pooled: bool = True) -> AsyncEngine:
     pooled asyncpg connections can't move between loops)."""
     if not pooled:
         return create_async_engine(
-            settings.database_url, poolclass=NullPool, echo=settings.database_echo
+            settings.database_url,
+            poolclass=NullPool,
+            echo=settings.database_echo,
+            hide_parameters=not settings.database_echo,
         )
     return create_async_engine(
         settings.database_url,
         pool_size=settings.database_pool_size,
         pool_pre_ping=True,
         echo=settings.database_echo,
+        # Error texts would carry the values: names, phone numbers, transcripts.
+        hide_parameters=not settings.database_echo,
     )
 
 

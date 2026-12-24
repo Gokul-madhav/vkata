@@ -27,6 +27,8 @@ import { VoiceCall, type VoiceEvent } from "../../lib/voiceCall";
 import { PhoneCallPanel } from "../calls/PhoneCall";
 
 const DRAFT = "draft";
+/** Whom the api lets the agent greet in a test (agents/personalize.py TEST_NAME). */
+const TEST_NAME = "Ravi";
 
 function Bubble({ agent, text, note }: { agent: boolean; text: string; note?: string }) {
   const { t } = useTranslation();
@@ -47,8 +49,7 @@ function Retrieved({ result }: { result: TestChatResponse | null }) {
   return (
     <div className="flex flex-col gap-3">
       <p className="text-xs text-muted">
-        {t("test.stats", { ms: result.latency_ms, input: result.usage.input_tokens, output: result.usage.output_tokens })}
-        {result.usage.cache_read_tokens > 0 && ` · ${t("test.cached", { count: result.usage.cache_read_tokens })}`}
+        {t("test.stats", { s: (result.latency_ms / 1000).toFixed(1) })}
         {result.credits ? ` · ${t("test.credits", { n: credits(result.credits) })}` : ""}
       </p>
       <Notice tone="warn" title={result.retrieval_error ? t("test.searchFailed") : undefined} lines={result.retrieval_error ? [result.retrieval_error] : []} />
@@ -126,7 +127,8 @@ function TextConsole({ agentId, greeting, versionId }: { agentId: string; greeti
       >
         <div className="flex min-h-[24rem] flex-col gap-3">
           <div className="flex flex-1 flex-col gap-2 overflow-y-auto" aria-live="polite">
-            {greeting && <Bubble agent text={greeting} note={t("test.greeting")} />}
+            {greeting && <Bubble agent text={greeting.replaceAll("{{name}}", TEST_NAME)} note={t("test.greeting")} />}
+            {greeting.includes("{{name}}") && <p className="text-xs text-muted">{t("test.sampleName", { name: TEST_NAME })}</p>}
             {messages.map((m, i) => (
               <Bubble key={i} agent={m.role === "assistant"} text={m.content} />
             ))}

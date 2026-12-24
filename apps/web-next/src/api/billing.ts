@@ -119,6 +119,8 @@ export interface BillingDetails {
   bought_credits: number;
   used_credits: number;
   previous_used: number;
+  /** The first call or other use in this period. */
+  first_use_at?: string | null;
   by_type: Share[];
   by_agent: Share[];
   by_campaign: Share[];
@@ -133,6 +135,8 @@ export interface Payment {
   amount_paise: number;
   currency: string;
   free: boolean;
+  /** Paid back in full. */
+  refunded: boolean;
   at: string;
   payment_id: string | null;
   bought_by: string | null;

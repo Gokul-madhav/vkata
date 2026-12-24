@@ -116,6 +116,8 @@ async def put_profile(
         setattr(row, key, value)
     if not body.is_bfsi:
         row.bfsi_regulator = None
+    if row.kyc_status != "rejected":
+        row.kyc_reject_reason = None
     row.updated_by = ctx.user.id
     await session.flush()
     after = _profile_dict(row)
@@ -142,6 +144,7 @@ def number_out(row: PhoneNumber) -> NumberOut:
         series=row.series,
         allowed_categories=sorted(gate.SERIES_CATEGORIES.get(row.series, frozenset())),
         dlt_header_status=row.dlt_header_status,  # type: ignore[arg-type]
+        reject_reason=row.reject_reason,
         a2p_declared=row.a2p_declared,
         status=row.status,  # type: ignore[arg-type]
         created_at=row.created_at,
@@ -183,7 +186,9 @@ async def create_number(
         )
     header = body.dlt_header_status
     if series == "landline":
-        header = "not_required"
+        # No DLT header, but anybody can type any landline: the platform admin confirms that it
+        # belongs to this business and is connected at the provider.
+        header = "pending" if reviewed_by_platform else "not_required"
     elif header in (None, "not_required") or (reviewed_by_platform and header in REVIEWED):
         header = "pending"  # the platform admin approves DLT headers
     row = PhoneNumber(
@@ -230,12 +235,15 @@ async def update_number(
     if reviewed_by_platform and header in REVIEWED and header != row.dlt_header_status:
         raise _needs_review("The DLT header")
     if row.series == "landline":
-        changes.pop("dlt_header_status", None)  # landlines have no DLT header
+        if reviewed_by_platform:
+            changes.pop("dlt_header_status", None)  # the platform admin's to change
     elif changes.get("dlt_header_status") == "not_required":
         raise AppError("invalid_header_status", "DLT headers are required for this series", 422)
     before = {k: getattr(row, k) for k in changes}
     for key, value in changes.items():
         setattr(row, key, value.strip() if isinstance(value, str) and key == "label" else value)
+    if row.dlt_header_status != "rejected":
+        row.reject_reason = None
     if "status" in changes:
         # A switched-off number stops answering incoming calls at once (and starts again
         # when switched back on).

@@ -11,7 +11,7 @@ import { getInbound, reconnectInbound, setInboundNumbers, type InboundState } fr
 import { useAuth } from "../../auth/AuthProvider";
 import { Button, EmptyState, ErrorState, LoadingBlock, Notice, StatusPill, cn, useToast } from "../../components/kit";
 import { dateTime, seconds } from "../../lib/format";
-import { callStatusTone, useValueLabel } from "../../lib/labels";
+import { callStatusTone, callWho, useValueLabel } from "../../lib/labels";
 import { AddonCard } from "../settings/AddonCard";
 import { Section, TabIntro, Tip } from "./layout";
 
@@ -121,10 +121,10 @@ function RecentCalls({ agentId }: { agentId: string }) {
           <PhoneIncoming className="size-4 shrink-0 text-muted" aria-hidden />
           <div className="min-w-0 flex-1">
             <Link to={`/calls/${c.id}`} className="font-medium tabular-nums hover:underline">
-              {c.contact_name || c.to_masked || t("inbound.hiddenCaller")}
+              {callWho({ ...c, direction: "inbound" }, t)}
             </Link>
             <div className="text-xs text-muted">
-              {dateTime(c.queued_at)}
+              {dateTime(c.called_at)}
               {c.duration_s ? ` · ${seconds(c.duration_s)}` : ""}
             </div>
           </div>

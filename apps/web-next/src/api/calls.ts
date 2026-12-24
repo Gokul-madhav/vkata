@@ -15,6 +15,8 @@ export interface CallSummary {
   status: string;
   outcome: string | null;
   queued_at: string;
+  /** When it was dialled; while it waits, when it is due. */
+  called_at: string;
   answered_at: string | null;
   ended_at: string | null;
   duration_s: number | null;
@@ -187,6 +189,8 @@ export interface CallListItem extends CallSummary {
   summary?: string | null;
   /** Why a failed or blocked call never reached the person. */
   reason?: string;
+  /** The phone company's own words, when the api sends them in the list. */
+  hangup_cause?: string | null;
 }
 
 /** The quick views of the calls page, besides "all". */
@@ -194,7 +198,10 @@ export const CALL_VIEWS = ["live", "interested", "unanswered", "incoming", "prob
 export type CallView = (typeof CALL_VIEWS)[number];
 
 /** How many calls each view holds, and the headline numbers, for the same filters. */
-export type CallViews = Record<"all" | CallView | "answered" | "talk_s", number>;
+export type CallViews = Record<"all" | CallView | "answered" | "talk_s", number> & {
+  /** Picked up out of the calls we dialled: the same number as in Analytics. */
+  answer_rate?: number | null;
+};
 
 export const getCallViews = (f: CallFilters & { q?: string } = {}) =>
   apiRequest<CallViews>("GET", `/api/v1/calls/views${filterQuery({ ...f })}`);

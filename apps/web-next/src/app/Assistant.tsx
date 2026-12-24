@@ -4,6 +4,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, ArrowUp, Check, Loader2, MessageCircle, RotateCcw, Sparkles, X } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router";
 
@@ -14,6 +15,8 @@ import { errorLines } from "../api/client";
 import { setInstantLive } from "../api/instant";
 import { useAuth } from "../auth/AuthProvider";
 import { cn } from "../components/kit";
+import { firstName } from "../lib/names";
+import { useIsPhone } from "../lib/useIsPhone";
 
 const STORE = "vakta-assistant";
 const MAX_SENT = 20; // turns sent back to the api
@@ -102,7 +105,9 @@ function ConfirmButton({ action }: { action: ChatAction }) {
   );
 }
 
-export function Assistant() {
+/** `slot`: where the button sits on a phone (the page header), so it never lies on the page. */
+export function Assistant({ slot }: { slot: HTMLElement | null }) {
+  const phone = useIsPhone();
   const { t } = useTranslation();
   const { me, org } = useAuth();
   // One conversation per person and organization, so a different sign-in never sees it.
@@ -169,27 +174,34 @@ export function Assistant() {
       send(draft);
     }
   };
-  const first = me?.user.full_name.split(" ")[0] ?? "";
+  const first = firstName(me?.user.full_name);
   const starters = [t("assistant.s1"), t("assistant.s2"), t("assistant.s3"), t("assistant.s4")];
 
-  return (
-    <>
+  const button = (
       <button
         type="button"
         aria-label={open ? t("assistant.close") : t("assistant.open")}
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="fixed right-5 bottom-5 z-50 grid size-14 place-items-center rounded-full bg-gradient-to-br from-[var(--vk-head-1)] to-[var(--vk-head-2)] text-white shadow-pop ring-4 ring-accent/15 transition-transform hover:scale-105"
+        className={cn(
+          "grid place-items-center rounded-full bg-gradient-to-br from-[var(--vk-head-1)] to-[var(--vk-head-2)] text-white",
+          phone ? "relative size-10" : "fixed right-5 bottom-5 z-50 size-14 shadow-pop ring-4 ring-accent/15 transition-transform hover:scale-105",
+        )}
       >
-        {open ? <X className="size-6" aria-hidden /> : <MessageCircle className="size-6" aria-hidden />}
+        {open ? <X className={phone ? "size-5" : "size-6"} aria-hidden /> : <MessageCircle className={phone ? "size-5" : "size-6"} aria-hidden />}
         {!open && msgs.length === 0 && <span aria-hidden className="absolute -top-0.5 -right-0.5 size-3.5 rounded-full border-2 border-surface bg-ok" />}
       </button>
+  );
+
+  return (
+    <>
+      {phone ? slot && createPortal(button, slot) : button}
 
       {open && (
         <section
           role="dialog"
           aria-label={t("assistant.title")}
-          className="vk-rise fixed right-5 bottom-24 z-50 flex h-[min(640px,calc(100vh-120px))] w-[min(410px,calc(100vw-40px))] flex-col overflow-hidden rounded-[22px] border border-line bg-surface shadow-pop"
+          className="vk-rise fixed right-3 bottom-3 z-50 flex h-[min(640px,calc(100dvh-84px))] w-[min(410px,calc(100vw-24px))] md:right-5 md:bottom-24 md:h-[min(640px,calc(100vh-120px))] flex-col overflow-hidden rounded-[22px] border border-line bg-surface shadow-pop"
         >
           <header className="relative flex items-center gap-3 overflow-hidden bg-gradient-to-br from-[var(--vk-head-1)] to-[var(--vk-head-2)] px-4 py-3.5 text-white">
             <span aria-hidden className="absolute -top-16 -right-10 size-40 rounded-full border border-white/15" />

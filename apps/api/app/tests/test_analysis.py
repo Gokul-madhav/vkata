@@ -74,6 +74,7 @@ def good_reply() -> dict[str, Any]:
             "customer_requirements": ["2BHK", "Gachibowli"],
             "key_points": [],
             "next_steps": ["Call back tomorrow evening"],
+            "call_back_at": "tomorrow evening",
         },
     }
 
@@ -171,7 +172,7 @@ async def test_ended_call_is_queued_analysed_and_corrected(
     assert "[3] CALLER: Yes, call me tomorrow evening please." in fake.requests[0]["user"]
 
     a = (await vclient.get(f"{API}/calls/{call_id}/analysis", headers=org.h)).json()
-    assert (a["status"], a["source"], a["prompt_version"]) == ("done", "llm", "call-analysis/v1")
+    assert (a["status"], a["source"], a["prompt_version"]) == ("done", "llm", "call-analysis/v3")
     fields = {f["name"]: f for f in a["fields"]}
     assert fields["outcome"]["value"] == "callback_requested"
     assert fields["satisfaction_score"]["value"] == 72
@@ -187,6 +188,7 @@ async def test_ended_call_is_queued_analysed_and_corrected(
     )
     detail = (await vclient.get(f"{API}/calls/{call_id}", headers=org.h)).json()
     assert [f["kind"] for f in detail["followups"]] == ["callback"]
+    assert detail["followups"][0]["details"].startswith("Asked to be called: tomorrow evening\n")
 
     # A viewer reads but can't correct; an agent can.
     viewer = await as_role(factory, org, Role.VIEWER)
@@ -228,6 +230,29 @@ async def test_ended_call_is_queued_analysed_and_corrected(
     assert rows[0]["labels"] == {"buying_intent": "high"}
     assert rows[0]["ai"]["buying_intent"] == "low"
     assert (await vclient.get(f"{API}/analysis/dataset", headers=agent)).status_code == 403
+
+
+async def test_correcting_to_callback_requested_adds_the_followup_once(
+    vclient: httpx.AsyncClient,
+    factory: Factory,
+    app_engine: AsyncEngine,
+    vsettings: ApiSettings,
+) -> None:
+    org, call_id = await ended_call(vclient, factory, app_engine, vsettings, TRANSCRIPT)
+    reply = good_reply()
+    reply["outcome"], reply["next_action"] = label("interested"), label("send_information")
+    await analyse(app_engine, vsettings, org, call_id, FakeAnalyzer(replies=[reply]))
+
+    async def kinds() -> list[str]:
+        r = await vclient.get(f"{API}/calls/{call_id}", headers=org.h)
+        return sorted(f["kind"] for f in r.json()["followups"])
+
+    assert await kinds() == ["send_information"]
+    url = f"{API}/calls/{call_id}/analysis/corrections"
+    for value in ("callback_requested", "interested", "callback_requested"):
+        r = await vclient.post(url, json={"field": "outcome", "value": value}, headers=org.h)
+        assert r.status_code == 201, r.text
+    assert await kinds() == ["callback", "send_information"]
 
 
 async def test_invalid_reply_is_retried_once_with_the_errors(
@@ -280,6 +305,8 @@ async def test_no_conversation_needs_no_model(
     org, call_id = await ended_call(vclient, factory, app_engine, vsettings, [TRANSCRIPT[0]])
     fake = FakeAnalyzer()
     assert await analyse(app_engine, vsettings, org, call_id, fake) == "rules"
+    a = (await vclient.get(f"{API}/calls/{call_id}/analysis", headers=org.h)).json()
+    assert {f["name"]: f["value"] for f in a["fields"]}["outcome"] == "no_speech"
     # No answer: a telephony fact.
     async with engine.begin() as conn:
         await conn.execute(update(Call).where(Call.id == call_id).values(status="no_answer"))

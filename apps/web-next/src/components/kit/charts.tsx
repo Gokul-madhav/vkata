@@ -1,7 +1,8 @@
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Card } from "./Card";
+import { num } from "../../lib/format";
 import { cn } from "./cn";
 
 /** Dependency-free charts in the brand palette (--vk-series-1/2, checked in light and dark).
@@ -35,7 +36,7 @@ export interface BarItem {
 export function BarList({
   items,
   empty,
-  format = (n: number) => n.toLocaleString(),
+  format = num,
 }: {
   items: BarItem[];
   empty: string;
@@ -81,6 +82,23 @@ function niceCeil(v: number): number {
   return 10 * mag;
 }
 
+/** The chart is drawn at its real width, so its text stays readable on a phone. */
+function useWidth(fallback: number) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(fallback);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const seen = new ResizeObserver(([entry]) => {
+      const w = Math.round(entry?.contentRect.width ?? 0);
+      if (w > 0) setWidth(Math.max(240, w));
+    });
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, []);
+  return [ref, width] as const;
+}
+
 /** Change over time: one y-axis, 2 px lines with markers, crosshair read-out, legend, table. */
 export function TrendChart({
   points,
@@ -97,9 +115,9 @@ export function TrendChart({
   const [hover, setHover] = useState<number | null>(null);
   const [table, setTable] = useState(false);
   const titleId = useId();
-  if (points.length === 0) return <p className="text-sm text-muted">{t("charts.noData")}</p>;
+  const [box, W] = useWidth(640);
+  if (points.length === 0) return <p ref={box} className="text-sm text-muted">{t("charts.noData")}</p>;
 
-  const W = 640;
   const H = 200;
   const pad = { l: 36, r: 12, t: 10, b: 24 };
   const iw = W - pad.l - pad.r;
@@ -107,11 +125,11 @@ export function TrendChart({
   const top = niceCeil(Math.max(1, ...points.flatMap((p) => series.map((s) => Number(p[s.key]) || 0))));
   const x = (i: number) => pad.l + (points.length === 1 ? iw / 2 : (i / (points.length - 1)) * iw);
   const y = (v: number) => pad.t + ih - (v / top) * ih;
-  const every = Math.max(1, Math.ceil(points.length / 8));
+  const every = Math.max(1, Math.ceil(points.length / Math.max(2, Math.min(10, Math.floor(iw / 64)))));
   const active = hover !== null ? points[hover] : undefined;
 
   return (
-    <div>
+    <div ref={box}>
       <div className="mb-2 flex flex-wrap items-center gap-4 text-xs text-muted">
         {series.map((s) => (
           <span key={s.key} className="inline-flex items-center gap-1.5">
@@ -119,7 +137,7 @@ export function TrendChart({
             {s.label}
           </span>
         ))}
-        <button type="button" className="ml-auto font-medium text-accent hover:underline" onClick={() => setTable((v) => !v)}>
+        <button type="button" className="-my-2 ml-auto inline-flex min-h-10 items-center px-1 font-medium text-accent hover:underline" onClick={() => setTable((v) => !v)}>
           {table ? t("charts.showChart") : t("charts.showTable")}
         </button>
       </div>
@@ -152,7 +170,7 @@ export function TrendChart({
         <div className="relative">
           <svg
             viewBox={`0 0 ${W} ${H}`}
-            className="w-full"
+            className="block w-full"
             role="img"
             aria-labelledby={titleId}
             onMouseLeave={() => setHover(null)}
@@ -173,7 +191,8 @@ export function TrendChart({
               </g>
             ))}
             {points.map((p, i) =>
-              (i % every === 0 && points.length - 1 - i >= every / 2) || i === points.length - 1 ? (
+              // The last date is right-aligned: leave it room, so two dates never run into each other.
+              (i % every === 0 && x(points.length - 1) - x(i) >= 84) || i === points.length - 1 ? (
                 <text key={i} x={x(i)} y={H - 6} textAnchor={i === points.length - 1 && i > 0 ? "end" : "middle"} className="fill-muted text-[11px]">
                   {formatX(String(p[xKey]))}
                 </text>

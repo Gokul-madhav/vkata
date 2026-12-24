@@ -17,8 +17,10 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
+from app.modules.agents.models import Agent
 from app.modules.calls.models import Call
 from app.modules.campaigns.models import Campaign, CampaignContact, DispatchRegistry
+from app.modules.contacts.models import Contact
 from app.modules.conversations.models import FollowUpTask
 from app.modules.members.models import OrganizationMember
 
@@ -36,7 +38,7 @@ async def check_assignee(session: AsyncSession, org_id: uuid.UUID, user_id: uuid
         raise AppError("not_a_member", "That person is not a member of this organization.", 422)
 
 
-async def schedule_callback(
+async def schedule_callback(  # noqa: PLR0912  (one refusal per reason)
     session: AsyncSession,
     task: FollowUpTask,
     at: datetime,
@@ -69,11 +71,26 @@ async def schedule_callback(
         )
     if source.to_e164 is None:
         raise AppError("contact_erased", "The contact was erased; it can't be called.", 409)
+    contact = await session.get(Contact, source.contact_id) if source.contact_id else None
+    if contact is not None and contact.deleted_at is not None:
+        raise AppError(
+            "contact_deleted",
+            "This contact was deleted, so no call can be placed. Add the contact again first.",
+            409,
+        )
     campaign = await session.get(Campaign, source.campaign_id, with_for_update=True)
     if campaign is None or campaign.status not in OPEN_CAMPAIGN:
         raise AppError(
             "campaign_closed",
             "The campaign was stopped, so it can't place calls. Start a new campaign instead.",
+            409,
+        )
+    agent = await session.get(Agent, campaign.agent_id)
+    if agent is None or agent.deleted_at is not None:
+        raise AppError(
+            "agent_deleted",
+            "The agent of this campaign was deleted. Call the person yourself, or start a new "
+            "campaign with another agent.",
             409,
         )
     job = await session.get(CampaignContact, source.campaign_contact_id, with_for_update=True)
@@ -83,7 +100,7 @@ async def schedule_callback(
     if existing is not None and existing.status == "queued":
         call = existing  # move the time only
     else:
-        if job.status == "queued":
+        if job.status in ("queued", "active"):
             raise AppError(
                 "already_queued", "This contact already has a call waiting in the campaign.", 409
             )

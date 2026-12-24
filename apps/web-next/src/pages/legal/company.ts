@@ -1,6 +1,6 @@
 /** The business behind Vakta, as printed on every public policy page. Fill in every empty value
- * with the same details as the PAN / GST / Udyam papers given to Razorpay: an empty one shows as
- * an amber "to be added" mark on the pages. */
+ * with the same details as the PAN / GST / Udyam papers given to Razorpay: lines that need an
+ * empty value are left out of the pages, and the Vakta admin sees a reminder of what is missing. */
 export const COMPANY = {
   /** Exactly as on the PAN or registration certificate. */
   legalName: "",
@@ -20,8 +20,8 @@ export const COMPANY = {
 
 export const UPDATED = "20 December 2026";
 
-/** What the amber mark says for an empty value. */
-export const MISSING: Record<string, string> = {
+/** Names of the details that must be filled in before launch. */
+const NEEDED: Record<string, string> = {
   legalName: "legal business name",
   address: "business address",
   phone: "phone number",
@@ -29,3 +29,7 @@ export const MISSING: Record<string, string> = {
   grievanceName: "name of grievance officer",
   courtCity: "city",
 };
+
+/** Company details still empty, in words (for the platform admin only). */
+export const missingDetails = (company: Record<string, string> = COMPANY): string[] =>
+  Object.entries(NEEDED).flatMap(([k, words]) => (company[k] ? [] : [words]));

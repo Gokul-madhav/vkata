@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.settings import ApiSettings
-from app.modules.agents.models import AgentVersion
+from app.modules.agents.models import Agent, AgentVersion
 from app.modules.campaigns.models import Campaign
 from app.modules.compliance import gate
 from app.modules.compliance.dnd import DndChecker
@@ -38,13 +38,14 @@ STEP = timedelta(minutes=15)
 HORIZON = timedelta(days=8)
 
 
-def gate_campaign(c: Campaign) -> gate.Campaign:
+def gate_campaign(c: Campaign, *, agent_deleted: bool = False) -> gate.Campaign:
     return gate.Campaign(
         call_category=c.call_category,  # type: ignore[arg-type]
         content_category=c.content_category,
         window_start=c.window_start,
         window_end=c.window_end,
         weekdays=tuple(c.weekdays),
+        agent_deleted=agent_deleted,
     )
 
 
@@ -57,10 +58,12 @@ class Inputs:
         number: PhoneNumber | None,
         profile: gate.Profile | None,
         policy: gate.Policy,
+        *,
+        agent_deleted: bool = False,
     ) -> None:
         self.campaign = campaign
         self.number_row = number
-        self.gate_campaign = gate_campaign(campaign)
+        self.gate_campaign = gate_campaign(campaign, agent_deleted=agent_deleted)
         self.number = gate_number(number)
         self.profile = profile
         self.policy = policy
@@ -112,7 +115,14 @@ async def load_inputs(session: AsyncSession, campaign: Campaign, settings: ApiSe
         else None
     )
     profile = gate_profile(await get_profile(session, campaign.organization_id))
-    return Inputs(campaign, number, profile, policy(settings))
+    agent = await session.get(Agent, campaign.agent_id)
+    return Inputs(
+        campaign,
+        number,
+        profile,
+        policy(settings),
+        agent_deleted=agent is None or agent.deleted_at is not None,
+    )
 
 
 async def gate_contacts(
@@ -122,7 +132,8 @@ async def gate_contacts(
     campaign: Campaign,
     dnd: DndChecker,
 ) -> dict[uuid.UUID, gate.Contact]:
-    """Gate view of each contact: consents, suppression, and (promotional only) DND."""
+    """Gate view of each contact: consents, suppression, and (promotional only) DND. A deleted
+    contact is never callable. Every campaign, retry, callback and lead call passes here."""
     consents = await consents_for(session, [c.id for c in contacts])
     blocked = await suppressed_phones(session, organization_id, (c.phone_e164 for c in contacts))
     out: dict[uuid.UUID, gate.Contact] = {}
@@ -135,7 +146,7 @@ async def gate_contacts(
                 else "unknown"
             )
         out[c.id] = gate.Contact(
-            status=c.status if c.phone_e164 else "erased",
+            status="deleted" if c.deleted_at else c.status if c.phone_e164 else "erased",
             timezone=c.timezone,
             suppressed=c.phone_e164 in blocked,
             consents=tuple(

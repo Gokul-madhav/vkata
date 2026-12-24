@@ -2,8 +2,10 @@ import { X } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
+import { errorLines } from "../../api/client";
 import { Button, IconButton } from "./Button";
 import { cn } from "./cn";
+import { Notice } from "./Notice";
 
 /** Native <dialog> in modal mode: the browser handles the focus trap, Esc and the backdrop
  * inertness. `open` drives showModal()/close(); closing by Esc calls onClose. */
@@ -12,8 +14,18 @@ function useModal(open: boolean, onClose: () => void) {
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    if (open && !el.open) el.showModal();
-    if (!open && el.open) el.close();
+    if (!open) {
+      if (el.open) el.close();
+      return;
+    }
+    const before = document.activeElement;
+    if (!el.open) el.showModal();
+    // Start in the first field to fill in; without one the browser picks the first button.
+    el.querySelector<HTMLElement>("input:not([type=hidden],[type=file],[type=checkbox],[type=radio],:disabled), textarea:not(:disabled), select:not(:disabled)")?.focus();
+    // Back to the button that opened it, also when the dialog is taken off the page.
+    return () => {
+      if (before instanceof HTMLElement && before.isConnected) setTimeout(() => before.focus(), 0);
+    };
   }, [open]);
   useEffect(() => {
     const el = ref.current;
@@ -78,6 +90,8 @@ export function ConfirmDialog({
   children,
   confirmLabel,
   danger,
+  busy,
+  error,
 }: {
   open: boolean;
   onClose: () => void;
@@ -86,6 +100,9 @@ export function ConfirmDialog({
   children: ReactNode;
   confirmLabel?: string;
   danger?: boolean;
+  busy?: boolean;
+  /** Why the action failed: shown here, where the person is looking. */
+  error?: unknown;
 }) {
   const { t } = useTranslation();
   return (
@@ -98,13 +115,14 @@ export function ConfirmDialog({
           <Button variant="secondary" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          <Button variant={danger ? "danger" : "primary"} onClick={onConfirm}>
+          <Button variant={danger ? "danger" : "primary"} disabled={busy} onClick={onConfirm}>
             {confirmLabel ?? t("common.confirm")}
           </Button>
         </>
       }
     >
       {children}
+      {error ? <Notice tone="bad" className="mt-3" lines={errorLines(error)} /> : null}
     </Dialog>
   );
 }

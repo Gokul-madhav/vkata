@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from collections.abc import AsyncIterator, Callable
 
 import httpx
@@ -11,6 +12,7 @@ from app.core.errors import AppError
 from app.core.settings import ApiSettings
 from app.main import create_app
 from app.tests.conftest import VoiceHandler, voice_ok
+from shared_schemas.health import SLOW_HEARTBEAT_KEY, WORKER_HEARTBEAT_KEY
 
 MakeClient = Callable[[FastAPI, VoiceHandler], AsyncIterator[httpx.AsyncClient]]
 
@@ -43,6 +45,42 @@ async def test_ready_is_503_when_redis_is_down(
     assert checks["redis"]["status"] == "error"
     assert checks["redis"]["detail"]  # error class only
     assert checks["postgres"]["status"] == "ok"
+
+
+async def test_health_all_needs_a_fresh_heartbeat_and_the_voice_engine(
+    app: FastAPI, make_client: MakeClient
+) -> None:
+    def down(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    async for c in make_client(app, voice_ok):
+        redis = app.state.redis
+        await redis.set(SLOW_HEARTBEAT_KEY, int(time.time()) - 1800)  # busy with long jobs
+        await redis.delete(WORKER_HEARTBEAT_KEY)
+        never = await c.get("/health/all")
+        await redis.set(WORKER_HEARTBEAT_KEY, int(time.time()) - 60)
+        fine = await c.get("/health/all")
+        head = await c.head("/health/all")
+        await redis.set(WORKER_HEARTBEAT_KEY, int(time.time()) - 600)
+        old = await c.get("/health/all")
+        ready = await c.get("/ready")
+        await redis.set(WORKER_HEARTBEAT_KEY, int(time.time()))
+        await redis.set(SLOW_HEARTBEAT_KEY, int(time.time()) - 4000)
+        slow_gone = await c.get("/health/all")
+        await redis.set(SLOW_HEARTBEAT_KEY, int(time.time()))
+    assert (fine.status_code, fine.json()) == (200, {"status": "ok"})
+    assert head.status_code == 200
+    # Only yes or no: what is down is nobody else's business.
+    assert (never.status_code, never.json()) == (503, {"status": "error"})
+    assert (old.status_code, old.json()) == (503, {"status": "error"})
+    assert slow_gone.status_code == 503
+    assert ready.status_code == 200  # the containers' own check does not look at the others
+    async for c in make_client(app, down):
+        no_voice = await c.get("/health/all")
+        ready = await c.get("/ready")
+        await app.state.redis.delete(WORKER_HEARTBEAT_KEY, SLOW_HEARTBEAT_KEY)
+    assert (no_voice.status_code, no_voice.json()) == (503, {"status": "error"})
+    assert ready.status_code == 200
 
 
 async def test_request_id_is_generated_and_echoed(client: httpx.AsyncClient) -> None:

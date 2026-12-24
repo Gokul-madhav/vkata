@@ -24,6 +24,10 @@ class OrgComplianceProfile(Base):
     kyc_status: Mapped[str] = mapped_column(String(20), nullable=False, default="not_started")
     kyc_document_type: Mapped[str | None] = mapped_column(String(20))  # gst | cin | udyam
     kyc_reference: Mapped[str | None] = mapped_column(String(100))
+    # Why the platform admin rejected them (shown to the business); empty when not rejected.
+    kyc_reject_reason: Mapped[str | None] = mapped_column(String(300))
+    # The platform admins got an email that these documents wait; cleared by their answer.
+    admins_told_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # TCCCPR reg. 4 (3rd Amendment): A2P use declared to the OAP with the CLI ranges.
     a2p_declaration_status: Mapped[str] = mapped_column(
         String(20), nullable=False, default="not_declared"
@@ -59,6 +63,8 @@ class PhoneNumber(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
     series: Mapped[str] = mapped_column(String(10), nullable=False)  # 140|1600|1601|landline|other
     # not_required (landline) | pending | approved | rejected
     dlt_header_status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
+    # Why the platform admin rejected it (shown to the business); empty when not rejected.
+    reject_reason: Mapped[str | None] = mapped_column(String(300))
     # Listed in the org's A2P declaration (CLI ranges) to the OAP.
     a2p_declared: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")

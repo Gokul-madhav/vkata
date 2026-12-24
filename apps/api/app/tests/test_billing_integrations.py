@@ -122,6 +122,33 @@ async def test_details_add_up_to_the_used_credits(
     assert agent["key"] == str(org.agent_id) and (agent["credits"], agent["calls"]) == (2.5, 2)
     assert d["by_campaign"] == [] and d["other"][0]["key"] == "instant_page"
     assert d["used_credits"] == 4.5 and d["previous_used"] == 4.0
+    assert datetime.fromisoformat(d["first_use_at"]) == now  # the pace counts from here
+
+
+async def test_the_chart_shows_the_days_as_in_india(
+    client: httpx.AsyncClient, factory: Factory, engine: AsyncEngine
+) -> None:
+    org = await ready_org(client, factory)
+    # 23:00 UTC on the 9th is half past four in the morning on the 10th.
+    late = datetime(2026, 11, 9, 23, 0, tzinfo=UTC)
+    await add_call(engine, org, ended=late, billed=90, duration=90)
+    # Two in the morning in India on the first day of the month, on a day in the middle, and on
+    # the day the month ends (1 December): before midnight UTC, so before the month's own edge.
+    first = datetime(2026, 10, 31, 20, 30, tzinfo=UTC)
+    await add_call(engine, org, ended=first, billed=60, duration=60)
+    await add_call(engine, org, ended=first + timedelta(days=14), billed=120, duration=120)
+    last = datetime(2026, 11, 30, 20, 30, tzinfo=UTC)
+    await add_call(engine, org, ended=last, billed=180, duration=180)
+    async with create_sessionmaker(engine)() as s:
+        await set_tenant(s, org_id=org.id)
+        days = await billing.daily_minutes(
+            s, org.id, datetime(2026, 11, 1, tzinfo=UTC), datetime(2026, 12, 1, tzinfo=UTC)
+        )
+    found = {str(d["day"]): d["minutes"] for d in days}
+    assert found["2026-11-10"] == 1.5 and found["2026-11-09"] == 0
+    assert days[0] == {"day": "2026-11-01", "minutes": 1.0}
+    assert found["2026-11-15"] == 2 and found["2026-11-14"] == 0
+    assert days[-1] == {"day": "2026-12-01", "minutes": 3.0}
 
 
 async def test_usage_totals_reconcile_with_call_records(
@@ -439,6 +466,14 @@ async def test_call_completed_webhook_is_signed_and_retried(
         assert await _deliver_due(app_engine, send, http, now) == ["retrying"]
         # Not due again until the backoff (1 minute) has passed.
         assert await _deliver_due(app_engine, send, http, now + timedelta(seconds=30)) == []
+        # Copies of the job that waited behind a busy worker don't use up the tries.
+        async with create_sessionmaker(engine)() as s:
+            waiting = (await s.execute(text("SELECT id FROM outbound_deliveries"))).scalar_one()
+        for _ in range(5):
+            async with create_sessionmaker(app_engine)() as s:
+                await set_tenant(s, org_id=org.id)
+                assert await delivery.deliver(s, send, http, waiting, now) == "retrying"
+        assert len(rx.requests) == 1
         now += timedelta(seconds=61)
         assert await _deliver_due(app_engine, send, http, now) == ["retrying"]
         now += timedelta(seconds=301)
@@ -685,3 +720,18 @@ async def test_google_sheets_connect_deliver_disconnect(  # noqa: PLR0915  (one 
     finally:
         await app.state.outbound_http.aclose()
         app.state.outbound_http = None
+
+
+async def test_other_apps_need_a_confirmed_email(
+    client: httpx.AsyncClient, factory: Factory, engine: AsyncEngine
+) -> None:
+    """A sign-up with somebody else's email could otherwise leave a webhook behind for good."""
+    org = await ready_org(client, factory)
+    async with engine.begin() as conn:
+        await conn.execute(text("UPDATE users SET email_verified_at = NULL"))
+    for path, body in (
+        ("/webhooks/endpoints", {"url": HOOK, "events": ["call.completed"]}),
+        ("/integrations/slack/connect", {"webhook_url": "https://hooks.slack.com/services/T/B/x"}),
+    ):
+        r = await client.post(f"{API}{path}", json=body, headers=org.h)
+        assert (r.status_code, r.json()["error"]["code"]) == (403, "email_not_verified")

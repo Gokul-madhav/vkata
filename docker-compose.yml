@@ -21,7 +21,7 @@ x-backend-env: &backend-env
   DATABASE_MIGRATION_URL: postgresql+asyncpg://${POSTGRES_USER:-vkata}:${POSTGRES_PASSWORD:-vkata}@postgres:5432/${POSTGRES_DB:-vkata}
   APP_DB_PASSWORD: ${APP_DB_PASSWORD:-vkata_app}
   JWT_SECRET: ${JWT_SECRET:-local-dev-only-jwt-secret-change-me-0000}
-  WEB_BASE_URL: ${WEB_BASE_URL:-http://localhost:5173}
+  WEB_BASE_URL: ${WEB_BASE_URL:-http://localhost:5174}
   REDIS_URL: redis://redis:6379/0
   CELERY_RESULT_BACKEND: redis://redis:6379/1
   S3_ENDPOINT_URL: http://minio:9000
@@ -147,7 +147,7 @@ services:
     image: vkata-worker:dev
     environment:
       <<: *backend-env
-    command: ["celery", "-A", "worker.celery_app:celery_app", "worker", "-l", "INFO", "--concurrency", "2", "-n", "worker@%h"]
+    command: ["celery", "-A", "worker.celery_app:celery_app", "worker", "-l", "INFO", "--concurrency", "4", "-n", "worker@%h"]
     healthcheck:
       test: ["CMD-SHELL", "celery -A worker.celery_app:celery_app inspect ping -d worker@$$HOSTNAME --timeout 5 | grep -q pong"]
       interval: 30s
@@ -185,6 +185,8 @@ services:
     depends_on: {}
     environment:
       <<: *backend-env
+      # The web apps that may open a browser voice test: the same list the api trusts.
+      BROWSER_TEST_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://localhost:5174}
     command: ["uvicorn", "voice_engine.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--no-access-log"]
     ports: ["${VOICE_ENGINE_PORT:-8001}:8000"]
     healthcheck:
@@ -194,7 +196,10 @@ services:
       retries: 10
       start_period: 15s
 
+  # The old web app: a backup only, not started by default.
+  # Start it with: docker compose --profile legacy up -d web
   web:
+    profiles: ["legacy"]
     build:
       context: .
       dockerfile: infra/docker/web.Dockerfile
@@ -202,7 +207,7 @@ services:
       args:
         VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000}
     image: vkata-web:dev
-    ports: ["${WEB_PORT:-5173}:8080"]
+    ports: ["${WEB_LEGACY_PORT:-5176}:8080"]
     depends_on:
       api: { condition: service_healthy }
     healthcheck:
@@ -213,7 +218,7 @@ services:
       retries: 10
     restart: unless-stopped
 
-  # The new web app (Phase 11), beside the old one until Phase 15 switches over.
+  # The web app. On both ports: 5174, and 5173 so older links (e-mails, bookmarks) open it too.
   web-next:
     build:
       context: .
@@ -221,13 +226,12 @@ services:
       target: runtime
       args:
         VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000}
-        VITE_OLD_APP_URL: ${WEB_BASE_URL:-http://localhost:5173}
         VITE_FIREBASE_API_KEY: ${FIREBASE_WEB_API_KEY:-}
         VITE_FIREBASE_AUTH_DOMAIN: ${FIREBASE_AUTH_DOMAIN:-}
         VITE_FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-}
         VITE_FIREBASE_APP_ID: ${FIREBASE_WEB_APP_ID:-}
     image: vkata-web-next:dev
-    ports: ["${WEB_NEXT_PORT:-5174}:8080"]
+    ports: ["${WEB_NEXT_PORT:-5174}:8080", "${WEB_PORT:-5173}:8080"]
     depends_on:
       api: { condition: service_healthy }
     healthcheck:

@@ -127,14 +127,14 @@ class CreditPurchase(UUIDPrimaryKeyMixin, TenantMixin, Base):
     """Credits bought with Razorpay. Paid credits add to the billing period they were paid in.
     A free grant by the platform admin is a paid purchase of 0 paise (pack "admin_grant").
     When that admin sets the credits left, the difference is a row too (pack "admin_set"): below 0
-    when credits were taken away."""
+    when credits were taken away. So is a refunded pack's unused part (pack "refund")."""
 
     __tablename__ = "credit_purchases"
     __table_args__ = (
         CheckConstraint("status IN ('created','paid','failed')", name="status"),
         CheckConstraint(
             "amount_paise >= 0 AND ((kind = 'credits' AND (credits > 0 "
-            "OR (pack = 'admin_set' AND credits < 0 AND amount_paise = 0))) "
+            "OR (pack IN ('admin_set','refund') AND credits < 0 AND amount_paise = 0))) "
             "OR (kind <> 'credits' AND credits = 0 AND days > 0))",
             name="positive",
         ),
@@ -154,6 +154,11 @@ class CreditPurchase(UUIDPrimaryKeyMixin, TenantMixin, Base):
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
     paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Paid back through Razorpay so far, all refunds together (migration 0024).
+    refunded_paise: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    refunded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # "credits", "plan" (one month of plan `pack`), or "addon_<code>" for a monthly add-on
     # (migration 0018): 0 credits, `days`
     # long, covering starts_at..ends_at once paid.

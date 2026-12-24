@@ -17,6 +17,7 @@ class ProfileOut(BaseModel):
     kyc_status: KycStatus = "not_started"
     kyc_document_type: str | None = None
     kyc_reference: str | None = None
+    kyc_reject_reason: str | None = None
     a2p_declaration_status: A2PStatus = "not_declared"
     a2p_declared_at: date | None = None
     a2p_declaration_ref: str | None = None
@@ -74,6 +75,7 @@ class NumberOut(BaseModel):
     series: str
     allowed_categories: list[str]
     dlt_header_status: HeaderStatus
+    reject_reason: str | None = None
     a2p_declared: bool
     status: Literal["active", "inactive"]
     created_at: datetime

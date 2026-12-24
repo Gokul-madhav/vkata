@@ -111,6 +111,7 @@ export interface ContactFilters {
   status?: "active" | "do_not_call" | "";
   consent?: Purpose | "";
   cursor?: string | null;
+  limit?: number;
 }
 
 function query(params: Record<string, string | null | undefined>): string {
@@ -123,7 +124,7 @@ function query(params: Record<string, string | null | undefined>): string {
 export const listContacts = (f: ContactFilters = {}) =>
   apiRequest<Page<ContactSummary>>(
     "GET",
-    `/api/v1/contacts${query({ q: f.q, tag: f.tag, status: f.status, consent: f.consent, cursor: f.cursor, limit: "50" })}`,
+    `/api/v1/contacts${query({ q: f.q, tag: f.tag, status: f.status, consent: f.consent, cursor: f.cursor, limit: String(f.limit ?? 50) })}`,
   );
 export const listTags = () => apiRequest<{ tag: string; count: number }[]>("GET", "/api/v1/contacts/tags");
 export const getContact = (id: string) => apiRequest<Contact>("GET", `/api/v1/contacts/${id}`);
@@ -145,7 +146,11 @@ export const listSuppressions = (q = "") =>
   apiRequest<Page<Suppression>>("GET", `/api/v1/suppressions${query({ q, limit: "100" })}`);
 export const addSuppression = (body: { phone: string; reason: "opt_out" | "complaint" | "manual"; note: string }) =>
   apiRequest<OptOutResult>("POST", "/api/v1/suppressions", { body });
-export const removeSuppression = (id: string) => apiRequest<undefined>("DELETE", `/api/v1/suppressions/${id}`);
+/** Erases whoever has this number, also after their contact was deleted. `found`: we held something. */
+export const eraseByPhone = (phone: string) => apiRequest<{ found: boolean }>("POST", "/api/v1/contacts/erase-by-phone", { body: { phone } });
+/** `reason` (at least 3 letters) is kept in the audit log. */
+export const removeSuppression = ({ id, reason }: { id: string; reason: string }) =>
+  apiRequest<undefined>("POST", `/api/v1/suppressions/${id}/remove`, { body: { reason } });
 
 // ---- imports ----
 

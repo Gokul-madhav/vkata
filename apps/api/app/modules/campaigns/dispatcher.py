@@ -32,28 +32,38 @@ from datetime import UTC, datetime, timedelta
 
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
-from sqlalchemy import delete, func, select, true
+from sqlalchemy import ColumnElement, delete, exists, func, select, true, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import aliased
 
 from app.core.settings import ApiSettings
 from app.database.tenant import set_tenant
 from app.modules.agents.models import AgentVersion
 from app.modules.billing import service as billing
 from app.modules.calls.models import IN_FLIGHT_STATUSES, Call
+from app.modules.calls.service import MAX_LEAD_CALLS_PER_DAY, lead_calls_today
 from app.modules.calls.state import TERMINAL, Outcome, Source, apply_transition
-from app.modules.calls.test_numbers import is_test_number
 from app.modules.campaigns import checks
+from app.modules.campaigns.live import mark_changed
 from app.modules.campaigns.models import CallSlot, Campaign, CampaignContact, DispatchRegistry
 from app.modules.campaigns.service import finish_if_idle
 from app.modules.compliance.dnd import DndChecker
 from app.modules.compliance.gate import Reason
 from app.modules.contacts.models import Contact
 from app.modules.organizations.models import Organization
+from app.modules.platform_admin.alarms import note_problem, problem_in
 from app.modules.telephony.base import DialRequest, ProviderError, TelephonyProvider
 
 log = logging.getLogger(__name__)
 STALE_VALIDATING = timedelta(minutes=5)
 BUSY_NUMBER_RETRY = timedelta(minutes=5)
+# Set when a call ended because the voice vendor's account is empty: the agent can't speak, so
+# nobody else is rung until it expires. Then calls start again; if the account is still empty,
+# the first one that ends sets it again.
+VOICE_DOWN_KEY = "dispatch:voice_down"
+VOICE_DOWN_PAUSE = timedelta(minutes=5)
+OUTSIDE_WINDOW = "outside calling window"  # reason on the call's history
 DIAL_ERROR_RETRY = timedelta(minutes=1)
 
 
@@ -84,11 +94,28 @@ class Stats:
 # ---------- the pass ----------
 
 
+async def pause_for_voice_outage(redis: Redis) -> None:
+    log.error("voice vendor has no credits left: automatic calls are paused")
+    try:
+        await redis.set(VOICE_DOWN_KEY, "1", ex=VOICE_DOWN_PAUSE)
+    except RedisError:
+        log.warning("could not store the voice outage")
+
+
+async def _voice_is_down(redis: Redis) -> bool:
+    try:
+        return bool(await redis.exists(VOICE_DOWN_KEY))
+    except RedisError:
+        return False  # the CPS limiter fails closed without Redis, so nothing is dialled anyway
+
+
 async def dispatch_once(deps: Deps) -> Stats:
     stats = Stats()
+    if await _voice_is_down(deps.redis):
+        return stats
     async with deps.sessionmaker() as s:
         # Expired slots are not deleted here: they no longer count for capacity
-        # (acquire_slot, _free_capacity), and the reconciler settles their calls and removes
+        # (acquire_slot, free_capacity), and the reconciler settles their calls and removes
         # them. Deleting them hid calls whose lease ran out from every safety net.
         registry = (
             await s.execute(
@@ -135,44 +162,98 @@ async def _dispatch_campaign(
             stats.plan_blocked += 1
             await s.commit()
             return
-        budget = await _free_capacity(s, deps.settings, c, now)
+        budget = await free_capacity(s, deps.settings, c, now)
         if budget <= 0:
             await s.commit()
             return
-        rows = (
-            await s.execute(
-                select(Call)
-                .join(CampaignContact, CampaignContact.id == Call.campaign_contact_id)
-                .where(
-                    Call.campaign_id == c.id,
-                    Call.status == "queued",
-                    CampaignContact.status == "queued",
-                    CampaignContact.next_attempt_at <= now,
-                )
-                .order_by(CampaignContact.next_attempt_at, Call.id)
-                .limit(min(budget, deps.settings.dispatch_batch))
-                .with_for_update(of=Call, skip_locked=True)
-            )
-        ).scalars()
-        claimed = list(rows)
-        for call in claimed:
-            await apply_transition(
-                s, call, "validating", source="dispatcher", reason="claimed", occurred_at=now
-            )
+        claimed = await _claim(s, c, min(budget, deps.settings.dispatch_batch), now, stats)
         await s.commit()
     stats.claimed += len(claimed)
-    for call in claimed:
-        keep_going = await _process_call(deps, org_id, call.id, stats)
+    for call_id in claimed:
+        keep_going = await _process_call(deps, org_id, call_id, stats)
         if not keep_going:
             break
     # Anything claimed but not processed (stopped early) goes back to the queue.
     async with deps.sessionmaker() as s:
         await set_tenant(s, org_id=org_id)
-        for call in claimed:
-            row = await s.get(Call, call.id)
+        for call_id in claimed:
+            row = await s.get(Call, call_id)
             if row is not None and row.status == "validating":
                 await _requeue(s, row, deps.now(), "capacity reached")
         await s.commit()
+
+
+def number_on_a_call() -> ColumnElement[bool]:
+    """A number that is on a call right now (another campaign, an incoming call) waits. Left
+    out of the claim: claiming it would break the one-call-per-number index, and that error
+    would stop the whole campaign until the other call ends."""
+    other = aliased(Call)
+    return exists().where(
+        other.organization_id == Call.organization_id,
+        other.to_e164 == Call.to_e164,
+        other.status.in_(IN_FLIGHT_STATUSES),
+    )
+
+
+def just_rung(now: datetime) -> ColumnElement[bool]:
+    """Nor is someone rung again within minutes of a call (answered or not)."""
+    last = aliased(Call)
+    return exists().where(
+        last.organization_id == Call.organization_id,
+        last.to_e164 == Call.to_e164,
+        last.status.in_(("completed", "no_answer", "busy")),
+        last.updated_at > func.now() - BUSY_NUMBER_RETRY,  # bounds the search (index)
+        last.ended_at > now - BUSY_NUMBER_RETRY,
+    )
+
+
+async def _claim(
+    s: AsyncSession, c: Campaign, limit: int, now: datetime, stats: Stats
+) -> list[uuid.UUID]:
+    """Take up to `limit` due calls of this campaign (queued -> validating)."""
+    rows = (
+        await s.execute(
+            select(Call)
+            .join(CampaignContact, CampaignContact.id == Call.campaign_contact_id)
+            .where(
+                Call.campaign_id == c.id,
+                Call.status == "queued",
+                CampaignContact.status == "queued",
+                CampaignContact.next_attempt_at <= now,
+                ~number_on_a_call(),
+                ~just_rung(now),
+            )
+            .order_by(CampaignContact.next_attempt_at, Call.id)
+            .limit(limit)
+            .with_for_update(of=Call, skip_locked=True)
+        )
+    ).scalars()
+    claimed: list[uuid.UUID] = []
+    for call_id in [call.id for call in rows]:
+        try:
+            async with s.begin_nested():
+                await apply_transition(
+                    s,
+                    call_id,
+                    "validating",
+                    source="dispatcher",
+                    reason="claimed",
+                    occurred_at=now,
+                )
+        except IntegrityError:  # its number got into a call this very moment: next tick
+            stats.deferred += 1
+            continue
+        claimed.append(call_id)
+    if claimed:
+        # To the back of the line: when all lines are busy, the next pass starts with the
+        # other campaigns, so one long campaign can't keep every business waiting.
+        await s.execute(
+            update(DispatchRegistry)
+            .where(DispatchRegistry.campaign_id == c.id)
+            .values(updated_at=now)
+        )
+        mark_changed(s, c.id)  # the live view: publish after this commit too
+    return claimed
 
 
 async def _process_call(  # noqa: PLR0911, PLR0912, PLR0915  (one decision chain per call)
@@ -209,7 +290,7 @@ async def _process_call(  # noqa: PLR0911, PLR0912, PLR0915  (one decision chain
             if view is not None and set(reasons) <= checks.TIME_REASONS:
                 when = checks.next_allowed_at(inputs, view, now)
                 if when is not None:
-                    await _requeue(s, call, when, "outside calling window")
+                    await _requeue(s, call, when, OUTSIDE_WINDOW)
                     stats.deferred += 1
                     await s.commit()
                     return True
@@ -251,9 +332,9 @@ async def _process_call(  # noqa: PLR0911, PLR0912, PLR0915  (one decision chain
         if job is not None:
             job.status, job.attempts, job.updated_at = "active", call.attempt_no, now
         request = await dial_request(s, deps.settings, call)
-        if c.kind == "instant" and await is_test_number(s, org_id, request.to_e164):
-            # Trying out instant leads with your own approved test number (dial guard only;
-            # the compliance gate above already passed).
+        if c.kind == "instant":
+            # A lead is only stored when the person ticked that they agree to be called, so any
+            # number may be rung (dial guard only; the compliance gate above already passed).
             request = dataclasses.replace(request, approved_test_number=True)
         await s.commit()
 
@@ -299,6 +380,7 @@ async def dial(deps: Deps, request: DialRequest) -> bool:
     try:
         result = await deps.provider.dial(request)
     except ProviderError as e:
+        await note_problem(deps.redis, "plivo", problem_in(str(e)))
         async with deps.sessionmaker() as s:
             await set_tenant(s, org_id=org_id)
             row = await s.get(Call, call_id, with_for_update=True)
@@ -345,7 +427,7 @@ async def _org_limit(s: AsyncSession, settings: ApiSettings, org_id: uuid.UUID) 
     return min(cap, await billing.concurrency_limit(s, org_id))
 
 
-async def _free_capacity(s: AsyncSession, settings: ApiSettings, c: Campaign, now: datetime) -> int:
+async def free_capacity(s: AsyncSession, settings: ApiSettings, c: Campaign, now: datetime) -> int:
     """Rough upper bound for how many calls to claim; acquire_slot is the exact check."""
     row = (
         await s.execute(
@@ -483,6 +565,12 @@ async def on_call_ended(s: AsyncSession, call: Call, settings: ApiSettings, now:
     if job is None or c is None:
         return
     job.last_outcome, job.updated_at = call.status, now
+    if call.contact_id is not None and await _contact_deleted(s, call.contact_id):
+        # Deleted while this call was live: nobody is rung again.
+        job.status, job.next_attempt_at = "done", None
+        await s.flush()
+        await finish_if_idle(s, c, now)
+        return
     error = call.error or {}
     if (
         call.status == "failed"
@@ -526,6 +614,8 @@ async def on_call_ended(s: AsyncSession, call: Call, settings: ApiSettings, now:
             job.next_attempt_at = now + DIAL_ERROR_RETRY
             await s.flush()
             return
+    if call.end_reason == "vendor_credits" and await requeue_after_outage(s, call, now):
+        return
     retryable_error = call.status == "failed" and bool(error.get("retryable"))
     retry = (
         not error.get("no_retry")  # e.g. lost after an ambiguous dial: it may have rung
@@ -534,6 +624,9 @@ async def on_call_ended(s: AsyncSession, call: Call, settings: ApiSettings, now:
         and c.status in ("running", "paused", "scheduled")
         and call.to_e164 is not None
     )
+    if retry and c.kind == "instant" and call.to_e164 is not None:
+        rung = await lead_calls_today(s, call.organization_id, call.to_e164, now)
+        retry = rung < MAX_LEAD_CALLS_PER_DAY
     if retry:
         attempt = call.attempt_no + 1
         s.add(_next_call(call, job, c, attempt, _retry_key(call, job, c, attempt), now))
@@ -544,6 +637,42 @@ async def on_call_ended(s: AsyncSession, call: Call, settings: ApiSettings, now:
     await s.flush()
     if c.status in ("running", "stopping"):
         await finish_if_idle(s, c, now)
+
+
+async def _contact_deleted(s: AsyncSession, contact_id: uuid.UUID) -> bool:
+    return bool(
+        await s.scalar(
+            select(Contact.id).where(Contact.id == contact_id, Contact.deleted_at.is_not(None))
+        )
+    )
+
+
+async def requeue_after_outage(s: AsyncSession, call: Call, now: datetime) -> bool:
+    """The voice vendor had no credits, so this person heard no agent. Ring them once more later,
+    without using up an attempt. Called when the call ends and when the voice-engine reports
+    why it ended, whichever comes last."""
+    if call.campaign_contact_id is None or call.campaign_id is None or call.to_e164 is None:
+        return False
+    job = await s.get(CampaignContact, call.campaign_contact_id, with_for_update=True)
+    c = await s.get(Campaign, call.campaign_id)
+    if job is None or c is None or c.status not in ("running", "paused", "scheduled"):
+        return False
+    if c.kind == "instant" and (
+        await lead_calls_today(s, call.organization_id, call.to_e164, now) >= MAX_LEAD_CALLS_PER_DAY
+    ):
+        return False
+    if call.contact_id is not None and await _contact_deleted(s, call.contact_id):
+        return False
+    key = _retry_key(call, job, c, call.attempt_no, ":outage")
+    if call.idempotency_key.endswith(":outage") or await s.scalar(
+        select(Call.id).where(Call.idempotency_key == key)
+    ):
+        return False
+    s.add(_next_call(call, job, c, call.attempt_no, key, now))
+    job.status, job.updated_at = "queued", now
+    job.next_attempt_at = now + timedelta(minutes=max(c.retry_interval_min, 15))
+    await s.flush()
+    return True
 
 
 def _round(call: Call) -> str:

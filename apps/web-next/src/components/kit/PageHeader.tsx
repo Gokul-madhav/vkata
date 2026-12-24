@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "react-router";
 
@@ -32,6 +32,9 @@ export function PageHeader({
   const { t } = useTranslation();
   const { pathname } = useLocation();
   const place = useNavPlace(pathname);
+  useEffect(() => {
+    document.title = `${title} · Vakta`;
+  }, [title]);
   const Icon = place?.icon;
   const tile = icon ?? (Icon ? <Icon className="size-5" strokeWidth={1.75} aria-hidden /> : null);
   const label = eyebrow ?? (place?.group ? t(place.group) : undefined);

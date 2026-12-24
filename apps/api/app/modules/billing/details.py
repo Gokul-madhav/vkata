@@ -44,6 +44,7 @@ class DetailsOut(BaseModel):
     bought_credits: int
     used_credits: float
     previous_used: float
+    first_use_at: datetime | None
     by_type: list[Share]  # campaign, single (no campaign), incoming
     by_agent: list[Share]
     by_campaign: list[Share]
@@ -59,6 +60,7 @@ class PaymentOut(BaseModel):
     amount_paise: int
     currency: str
     free: bool  # given by Vakta, nothing paid
+    refunded: bool  # paid back in full
     at: datetime
     payment_id: str | None
     bought_by: str | None
@@ -126,12 +128,22 @@ async def billing_details(ctx: Viewer, session: SessionDep) -> DetailsOut:
         .group_by(UsageRecord.source)
         .order_by(spent.desc())
     )
+    first_call = await session.scalar(select(func.min(Call.ended_at)).where(*mine))
+    first_other = await session.scalar(
+        select(func.min(UsageRecord.created_at)).where(
+            UsageRecord.organization_id == org,
+            UsageRecord.metric == service.CREDITS_SPENT,
+            UsageRecord.created_at >= start,
+            UsageRecord.created_at < end,
+        )
+    )
     previous = service.month_start(start - timedelta(days=1))
     return DetailsOut(
         plan_credits=st.plan_credits,
         bought_credits=await service.bought_credits(session, org, start, end),
         used_credits=float(await service.minutes_used(session, org, start, end)),
         previous_used=float(await service.minutes_used(session, org, previous, start)),
+        first_use_at=min((x for x in (first_call, first_other) if x), default=None),
         by_type=[Share(key=k, credits=_credits(s), calls=n) for k, s, n in types],
         by_agent=[Share(key=str(i), name=m, credits=_credits(s), calls=n) for i, m, s, n in agents],
         by_campaign=[
@@ -174,6 +186,7 @@ async def payments(
                 amount_paise=p.amount_paise,
                 currency=p.currency,
                 free=p.status == "paid" and p.amount_paise == 0,
+                refunded=0 < p.amount_paise <= p.refunded_paise,
                 at=when,
                 payment_id=p.provider_payment_id,
                 # A free grant was made by Vakta's own staff: not a name for the customer.

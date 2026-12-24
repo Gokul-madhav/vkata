@@ -23,7 +23,12 @@ from pydantic import SecretStr
 
 from voice_engine.conversation.agent import parse_agent
 from voice_engine.conversation.providers import build_tts, tts_pace
-from voice_engine.conversation.tools import CARE_GUIDE, CONVERSATION_GUIDE, voice_system_prompt
+from voice_engine.conversation.tools import (
+    CARE_GUIDE,
+    CONVERSATION_GUIDE,
+    FACTS_GUIDE,
+    voice_system_prompt,
+)
 from voice_engine.settings import VoiceSettings
 from voice_engine.speech import build_preparer
 from voice_engine.speech.normalize import script_language
@@ -150,7 +155,7 @@ def test_telugu_words_are_preserved() -> None:
     text = "మీ appointment రేపు ఉంది, మీకు ఏ టైం కుదురుతుంది?"
     assert spoken(text, "te-IN") == text
     out = spoken("మీ payment ₹5000 successful అయింది, 10% discount కూడా ఉంది.", "en-IN")
-    assert out == ("మీ payment five thousand రూపాయలు successful అయింది, ten శాతం discount కూడా ఉంది.")
+    assert out == ("మీ payment five thousand రూపాయలు successful అయింది, 10 శాతం discount కూడా ఉంది.")
     assert script_language(out, "en-IN") == "te-IN"
 
 
@@ -186,14 +191,46 @@ def test_hindi_and_telugu_say_numbers_in_english_by_default() -> None:
     # Indian callers say numbers in English inside Telugu/Hindi; the unit word stays native.
     assert spoken("మీ fee ₹25,000 అండి.", "te-IN") == "మీ fee twenty-five thousand రూపాయలు అండి."
     assert spoken("మీ slot 10:30 కి.", "te-IN") == "మీ slot ten thirty కి."
-    assert spoken("10% discount ఉంది.", "te-IN") == "ten శాతం discount ఉంది."
+    assert spoken("10% discount ఉంది.", "te-IN") == "10 శాతం discount ఉంది."
     assert spoken("కాల్ 9876543210 కి.", "te-IN") == (
         "కాల్ nine eight seven six five, four three two one zero కి."
     )
-    assert spoken("कुल 25 लोग।", "hi-IN") == "कुल twenty-five लोग।"
+    assert spoken("कुल 25 लोग।", "hi-IN") == "कुल 25 लोग।"
     assert spoken("₹2 lakh तक।", "hi-IN") == "two lakh रुपये तक।"
     # A digit glued to a native suffix is a native word: Sarvam reads it ("5వ" = fifth).
     assert spoken("వాడు 5వ క్లాస్.", "te-IN") == "వాడు 5వ క్లాస్."
+
+
+@pytest.mark.parametrize(
+    ("language", "text", "expected"),
+    [
+        # Digits before a native word are left for Sarvam, which reads them natively.
+        ("te-IN", "రేపు 3 గంటలకు చూద్దాం.", "రేపు 3 గంటలకు చూద్దాం."),
+        ("te-IN", "రేపు three గంటలకు చూద్దాం.", "రేపు 3 గంటలకు చూద్దాం."),
+        ("te-IN", "Two నిమిషాలు మాట్లాడొచ్చా?", "2 నిమిషాలు మాట్లాడొచ్చా?"),
+        ("te-IN", "forty five నిమిషాలు", "45 నిమిషాలు"),
+        ("te-IN", "2 కోట్ల budget", "2 కోట్ల budget"),
+        ("te-IN", "₹2 కోట్లు", "2 కోట్లు"),
+        ("te-IN", "₹1.5 కోట్లు", "ఒకటిన్నర కోట్లు"),
+        ("te-IN", "₹50 మాత్రమే", "50 రూపాయలు మాత్రమే"),
+        ("te-IN", "3:30 గంటలకు", "మూడున్నర గంటలకు"),
+        ("te-IN", "15:00 గంటలకు", "3 గంటలకు"),
+        ("te-IN", "3:15 గంటలకు", "3 గంటల 15 నిమిషాలకు"),
+        ("te-IN", "1 గంటకు రండి", "ఒంటి గంటకు రండి"),
+        ("te-IN", "4 మంది వస్తారా?", "నలుగురు వస్తారా?"),
+        ("te-IN", "2-3 రోజులు", "2 నుంచి 3 రోజులు"),
+        ("hi-IN", "कल three बजे", "कल 3 बजे"),
+        ("hi-IN", "कल 3:30 बजे", "कल साढ़े तीन बजे"),
+        ("hi-IN", "1.5 करोड़", "डेढ़ करोड़"),
+        # Beside English words, and for big amounts, numbers stay English.
+        ("te-IN", "3 BHK కావాలా?", "three B H K కావాలా?"),
+        ("te-IN", "two thirty గంటలకు", "two thirty గంటలకు"),
+        ("te-IN", "3 PM కి రండి", "three PM కి రండి"),
+        ("te-IN", "25,000 కట్టండి", "twenty-five thousand కట్టండి"),
+    ],
+)
+def test_numbers_beside_native_words_are_native(language: str, text: str, expected: str) -> None:
+    assert spoken(text, language) == expected
 
 
 def test_native_digits_are_left_for_sarvam_when_english_numbers_are_off() -> None:
@@ -351,6 +388,7 @@ def test_human_like_prompt_is_a_switch() -> None:
     assert CONVERSATION_GUIDE not in voice_system_prompt("base", False)
     # Calm with upset callers, honest about being an AI: on every call, whatever the setting.
     assert CARE_GUIDE in voice_system_prompt("base", False)
+    assert FACTS_GUIDE in voice_system_prompt("base", False)
     assert "Never say or hint that you are human" in CARE_GUIDE
     prompt = voice_system_prompt("base", True, human_like=True)
     assert prompt.index("Natural phone conversation") < prompt.index("## Tools")
@@ -440,16 +478,16 @@ def _agent_with(languages: list[str], speed: float) -> Any:
     return parse_agent({**AGENT, "config": cfg})
 
 
-def test_tts_pace_softens_speed_ups_for_telugu_only() -> None:
+def test_tts_pace_is_brisker_but_softened_for_telugu_only() -> None:
     assert tts_pace(_agent_with(["en-IN"], 1.25)) == 1.25
     assert tts_pace(_agent_with(["hi-IN"], 1.5)) == 1.5
-    assert tts_pace(_agent_with(["te-IN"], 1.25)) == 1.15
+    assert tts_pace(_agent_with(["te-IN"], 1.25)) == 1.23
     assert tts_pace(_agent_with(["te-IN"], 2.0)) == 1.6
-    assert tts_pace(_agent_with(["en-IN", "te-IN"], 1.25)) == 1.15
-    assert tts_pace(_agent_with(["te-IN"], 1.0)) == 1.0
-    assert tts_pace(_agent_with(["te-IN"], 0.8)) == 0.8  # slowing down is passed on as is
+    assert tts_pace(_agent_with(["en-IN", "te-IN"], 1.25)) == 1.23
+    assert tts_pace(_agent_with(["te-IN"], 1.0)) == 1.1
+    assert tts_pace(_agent_with(["te-IN"], 0.8)) == 0.88
     settings = VoiceSettings(environment="test", sarvam_api_key=SecretStr("sk-test"))
-    assert build_tts(_agent_with(["te-IN"], 1.25), settings, 8000)._settings.pace == 1.15
+    assert build_tts(_agent_with(["te-IN"], 1.25), settings, 8000)._settings.pace == 1.23
 
 
 async def test_sarvam_gets_prepared_text_and_the_transcript_keeps_the_original() -> None:

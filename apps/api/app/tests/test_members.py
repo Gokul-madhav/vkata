@@ -228,3 +228,28 @@ async def test_org_create_update_and_audit(client: httpx.AsyncClient, factory: F
         await client.get(f"/api/v1/audit-logs?limit=2&cursor={page1['next_cursor']}", headers=h)
     ).json()
     assert [e["action"] for e in page2["items"]] == ["org.created"] and page2["next_cursor"] is None
+
+
+async def test_an_invited_person_does_not_get_a_business_of_their_own(
+    client: httpx.AsyncClient, factory: Factory, outbox: MemoryEmailSender
+) -> None:
+    owner = await factory.user()
+    org = await factory.org(owner, "Greenleaf")
+    await invite(client, factory, owner, org, "ravi@example.com")
+    token = outbox.link_token("ravi@example.com")
+    person = {"email": "ravi@example.com", "password": PASSWORD, "full_name": "Ravi"}
+    url = "/api/v1/auth/register"
+
+    r = await client.post(url, json=person)  # neither a business nor an invitation
+    assert r.status_code == 422 and r.json()["error"]["code"] == "organization_name_needed"
+    other = {**person, "email": "someone@example.com", "invite_token": token}
+    r = await client.post(url, json=other)
+    assert r.status_code == 422 and r.json()["error"]["code"] == "invitation_email_mismatch"
+
+    r = await client.post(url, json={**person, "invite_token": token})
+    assert r.status_code == 201, r.text
+    auth = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    r = await client.post("/api/v1/invitations/accept", json={"token": token}, headers=auth)
+    assert r.status_code == 200, r.text
+    me = (await client.get("/api/v1/auth/me", headers=auth)).json()
+    assert [m["organization_name"] for m in me["memberships"]] == ["Greenleaf"]

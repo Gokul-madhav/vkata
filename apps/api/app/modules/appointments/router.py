@@ -5,6 +5,8 @@
 - POST  /calendar/appointments         agent+: book by hand, or block time
 - PATCH /calendar/appointments/{id}    agent+: move, edit, complete, no-show, cancel
 - PUT   /calendar/settings             manager+: opening hours and slot rules
+- GET   /calendar/link                 viewer+: the public booking link, if there is one
+- PUT   /calendar/link                 manager+: switch it on or off, or give it a new address
 
 Dates and times are in the organization's time zone, as `YYYY-MM-DD` and `HH:MM`.
 """
@@ -21,14 +23,15 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import select
 
-from app.api.deps import Manager, OrgContext, SessionDep, Viewer, require_role
+from app.api.deps import Manager, OrgContext, SessionDep, SettingsDep, Viewer, require_role
 from app.common.phones import InvalidPhone, normalize_in
 from app.core.errors import AppError
-from app.modules.appointments import service
+from app.modules.appointments import booking_page, service
 from app.modules.appointments.models import Appointment
 from app.modules.appointments.service import HHMM, CalendarSettings, DaySlots
 from app.modules.audit import actions
 from app.modules.audit.service import record
+from app.modules.instant.service import public_base
 from app.modules.members.roles import Role
 from app.modules.organizations.models import Organization
 
@@ -88,6 +91,17 @@ class AppointmentPatch(BaseModel):
     phone: Phone | None = None
     details: Details | None = None
     notes: Details | None = None
+
+
+class BookingLinkOut(BaseModel):
+    enabled: bool
+    url: str | None  # None: never switched on
+
+
+class BookingLinkIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool
+    new_address: bool = False
 
 
 def _out(org: Organization, a: Appointment) -> AppointmentOut:
@@ -283,3 +297,40 @@ async def put_settings(
     )
     await session.commit()
     return body
+
+
+@router.get("/link", response_model=BookingLinkOut)
+async def get_link(
+    ctx: Viewer, session: SessionDep, settings: SettingsDep, request: Request
+) -> BookingLinkOut:
+    link = await booking_page.link_of(session, ctx.organization_id)
+    if link is None:
+        return BookingLinkOut(enabled=False, url=None)
+    base = public_base(settings, request)
+    return BookingLinkOut(enabled=link.enabled, url=f"{base}/book/{link.key}")
+
+
+@router.put("/link", response_model=BookingLinkOut)
+async def put_link(
+    body: BookingLinkIn,
+    ctx: Manager,
+    session: SessionDep,
+    settings: SettingsDep,
+    request: Request,
+) -> BookingLinkOut:
+    link = await booking_page.set_link(
+        session, ctx.organization_id, enabled=body.enabled, new_address=body.new_address
+    )
+    record(
+        session,
+        action=actions.BOOKING_LINK_UPDATED,
+        entity_type="organization",
+        entity_id=ctx.organization_id,
+        organization_id=ctx.organization_id,
+        actor_user_id=ctx.user.id,
+        after=body.model_dump(),
+        request=request,
+    )
+    url = f"{public_base(settings, request)}/book/{link.key}"
+    await session.commit()
+    return BookingLinkOut(enabled=body.enabled, url=url)

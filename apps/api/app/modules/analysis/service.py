@@ -3,7 +3,7 @@
 Order of decisions, cheapest and most certain first:
 1. The call never became a conversation (no answer, busy, failed, cancelled, blocked): the
    outcome is a telephony fact. No model call (source "telephony", confidence 1).
-2. Answered but the person said nothing: outcome "other" by rule (source "rules").
+2. Answered but the person said nothing: outcome "no_speech" by rule (source "rules").
 3. Otherwise the analysis model reads the transcript (source "llm"): structured JSON,
    validated in Pydantic, one retry with the validation errors if it doesn't validate,
    evidence quotes checked against the transcript, token usage recorded.
@@ -35,6 +35,7 @@ from app.modules.analysis.schema import (
     ENGAGEMENTS,
     INTENTS,
     NEXT_ACTIONS,
+    NO_SPEECH,
     OUTCOMES,
     QUALIFICATIONS,
     SENTIMENTS,
@@ -50,11 +51,19 @@ from app.modules.organizations.models import Organization
 
 log = logging.getLogger(__name__)
 
+# Plain words for the owner; the provider's own code stays on the call (`hangup_cause`).
+NO_CONVERSATION = {
+    "no_answer": "Nobody answered the call.",
+    "busy": "The line was busy.",
+    "failed": "The call could not be connected.",
+    "cancelled": "The call was cancelled before anyone answered.",
+    "blocked_compliance": "Not called: a calling rule stopped it.",
+}
 TELEPHONY_OUTCOMES = {
     "no_answer": "no_answer",
     "busy": "busy",
     "failed": "failed",
-    "blocked_compliance": "failed",
+    "blocked_compliance": "other",  # nothing failed: a rule stopped it (the status says so)
     "cancelled": "other",
 }
 LEASE_S = 300
@@ -240,8 +249,7 @@ async def _analyse_call(
 
     if call.status in TELEPHONY_OUTCOMES:
         outcome = TELEPHONY_OUTCOMES[call.status]
-        reason = call.hangup_cause or call.status.replace("_", " ")
-        _store(row, _fact(outcome, f"No conversation: {reason}."), "telephony", at)
+        _store(row, _fact(outcome, NO_CONVERSATION[call.status]), "telephony", at)
         await _apply_corrections(session, row)
         return "telephony"
 
@@ -261,7 +269,7 @@ async def _analyse_call(
     )
     if not caller_spoke:
         why = "The call connected but the person did not speak."
-        _store(row, _fact("other", why), "rules", at)
+        _store(row, _fact(NO_SPEECH, why), "rules", at)
         await _apply_corrections(session, row)
         return "rules"
 
@@ -281,7 +289,7 @@ async def _analyse_call(
     row.output_tokens += tokens_out
     await _apply_corrections(session, row)
     await _record_usage(session, call, used_model, (tokens_in, tokens_out), at)
-    await _followups(session, call, row)
+    await add_missing_followups(session, call, row)
     return "llm"
 
 
@@ -339,7 +347,11 @@ async def _record_usage(
         )
 
 
-async def _followups(session: AsyncSession, call: Call, row: CallAnalysis) -> None:
+async def add_missing_followups(
+    session: AsyncSession, call: Call, row: CallAnalysis, *, callback_only: bool = False
+) -> None:
+    """`callback_only`: a person corrected the outcome to "callback requested", so that one is
+    needed also beside a booking or another task."""
     existing = (
         await session.execute(select(FollowUpTask.kind).where(FollowUpTask.call_id == call.id))
     ).scalars()
@@ -347,7 +359,11 @@ async def _followups(session: AsyncSession, call: Call, row: CallAnalysis) -> No
     # The agent already booked it in the calendar: nothing left for a person to book.
     if await session.scalar(select(Appointment.id).where(Appointment.call_id == call.id).limit(1)):
         kinds.add("book_slot")
+    if callback_only:
+        kinds &= {"callback", "human_callback"}
     for task in followups_for(row, kinds):
+        if callback_only and task.kind != "callback":
+            continue
         row_id = uuid.uuid4()
         session.add(
             FollowUpTask(
@@ -437,6 +453,11 @@ async def add_correction(
     session.add(c)
     setattr(row, field, corrected)
     await session.flush()
+    if field == "outcome" and corrected == "callback_requested":
+        # A person says the caller wants a call back: the work must show in Follow-ups (once).
+        call = await session.get(Call, row.call_id)
+        if call is not None:
+            await add_missing_followups(session, call, row, callback_only=True)
     return c
 
 

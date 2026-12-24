@@ -42,6 +42,7 @@ class AgentRuntime:
     stt: ProviderChoice
     llm: ProviderChoice
     tts: ProviderChoice
+    about_call: str = ""  # why this call happens; not part of the cached system prompt
     raw: dict[str, Any] = field(default_factory=dict, repr=False)
 
     @property
@@ -90,5 +91,6 @@ def parse_agent(data: dict[str, Any]) -> AgentRuntime:
         stt=_choice(providers.get("stt"), DEFAULT_STT),
         llm=_choice(providers.get("llm"), DEFAULT_LLM),
         tts=_choice(providers.get("tts"), DEFAULT_TTS),
+        about_call=str(data.get("about_call") or ""),
         raw=cfg,
     )

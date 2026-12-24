@@ -143,16 +143,19 @@ export const PHASES: Phase[] = [
   {
     id: "gate",
     name: "Local release gate",
-    status: "planned",
-    summary: "End-to-end proof on your machine before any AWS work.",
-    checks: [],
+    status: "awaiting_approval",
+    summary: "End-to-end proof on your machine before any AWS work. Results: docs/local-release-report.md.",
+    checks: [
+      { text: "Read docs/local-release-report.md: what passed, what is still open, and your list before the first customer." },
+      { text: "Add credits to the Sarvam account, then make one test call to your own phone." },
+    ],
   },
   {
     id: "10",
     name: "Hardening and AWS",
-    status: "planned",
-    summary: "Production deployment. Needs your explicit approval.",
-    checks: [],
+    status: "awaiting_approval",
+    summary: "Hardening is done and the deployment files are ready. Nothing is on AWS yet: it needs your account, domain and a yes to the cost.",
+    checks: [{ text: "Read docs/aws.md (cost) and docs/runbooks/deploy.md (steps)." }],
   },
   {
     id: "11",

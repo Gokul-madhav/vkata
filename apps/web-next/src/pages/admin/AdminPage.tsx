@@ -48,6 +48,7 @@ import {
   Card,
   Checkbox,
   ConfirmDialog,
+  Dialog,
   Drawer,
   ErrorState,
   Field,
@@ -60,8 +61,10 @@ import {
   StatusPill,
   Tabs,
   type Tone,
+  Textarea,
 } from "../../components/kit";
 import { credits as creditText, dateOnly } from "../../lib/format";
+import { CompanyReminder } from "../legal/CompanyReminder";
 
 type Tab = "businesses" | "numbers" | "plans" | "packs" | "providers" | "rules";
 
@@ -232,6 +235,56 @@ function Businesses({ onOpen }: { onOpen: (id: string) => void }) {
   );
 }
 
+/** Rejecting always needs a reason: the business reads it on its page and in the email. */
+function RejectDialog({
+  title,
+  onClose,
+  onReject,
+}: {
+  title: string;
+  onClose: () => void;
+  onReject: (reason: string) => void;
+}) {
+  const [reason, setReason] = useState("");
+  return (
+    <Dialog open onClose={onClose} title={title}>
+      <form
+        className="flex flex-col gap-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          onReject(reason.trim());
+          onClose();
+        }}
+      >
+        <Field label="Why?" hint="The business reads this on its page and in the email.">
+          {(p) => (
+            <Textarea
+              {...p}
+              rows={3}
+              required
+              maxLength={300}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
+          )}
+        </Field>
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            variant="danger"
+            disabled={reason.trim().length < 3}
+          >
+            Reject
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
 function NumberControls({ orgId, n }: { orgId: string; n: PhoneNumber }) {
   const qc = useQueryClient();
   const edit = useMutation({
@@ -239,6 +292,7 @@ function NumberControls({ orgId, n }: { orgId: string; n: PhoneNumber }) {
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["admin"] }),
   });
   const [confirm, setConfirm] = useState(false);
+  const [rejecting, setRejecting] = useState(false);
   const remove = useMutation({
     mutationFn: () => removeOrgNumber(orgId, n.id),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["admin"] }),
@@ -249,16 +303,18 @@ function NumberControls({ orgId, n }: { orgId: string; n: PhoneNumber }) {
         <StatusPill tone="ok">No DLT header needed</StatusPill>
       ) : (
         <Select
-          aria-label={`DLT header for ${n.e164}`}
-          className="h-8 w-36 text-xs"
+          aria-label={`${n.series === "landline" ? "Is this their number?" : "DLT header for"} ${n.e164}`}
+          className="h-8 w-48 text-xs"
           value={n.dlt_header_status}
-          onChange={(e) =>
-            edit.mutate({ dlt_header_status: e.target.value as HeaderStatus })
-          }
+          onChange={(e) => {
+            const to = e.target.value as HeaderStatus;
+            if (to === "rejected") setRejecting(true);
+            else edit.mutate({ dlt_header_status: to });
+          }}
         >
           {(["pending", "approved", "rejected"] as const).map((s) => (
             <option key={s} value={s}>
-              Header: {HEADER_WORD[s]}
+              {n.series === "landline" ? "Owner check" : "Header"}: {HEADER_WORD[s]}
             </option>
           ))}
         </Select>
@@ -287,6 +343,20 @@ function NumberControls({ orgId, n }: { orgId: string; n: PhoneNumber }) {
       >
         Unlink
       </Button>
+      {n.dlt_header_status === "rejected" && n.reject_reason && (
+        <span className="basis-full text-xs text-muted">
+          Rejected: {n.reject_reason}
+        </span>
+      )}
+      {rejecting && (
+        <RejectDialog
+          title={`Reject ${n.e164}`}
+          onClose={() => setRejecting(false)}
+          onReject={(reason) =>
+            edit.mutate({ dlt_header_status: "rejected", reason })
+          }
+        />
+      )}
       <ConfirmDialog
         open={confirm}
         onClose={() => setConfirm(false)}
@@ -334,6 +404,7 @@ function OrgDrawer({
       reviewCompliance(orgId ?? "", b),
     onSuccess: done,
   });
+  const [rejecting, setRejecting] = useState(false);
   const plan = useMutation({
     mutationFn: (code: string) => setOrgPlan(orgId ?? "", code),
     onSuccess: done,
@@ -408,6 +479,11 @@ function OrgDrawer({
                 <StatusPill tone={KYC_TONE[d.profile.kyc_status]}>
                   {KYC_WORD[d.profile.kyc_status]}
                 </StatusPill>
+                {d.profile.kyc_reject_reason && (
+                  <span className="mt-1 block text-xs text-muted">
+                    {d.profile.kyc_reject_reason}
+                  </span>
+                )}
               </dd>
               <dt className="text-muted">Document</dt>
               <dd>
@@ -442,7 +518,7 @@ function OrgDrawer({
               <Button
                 size="sm"
                 variant="danger"
-                onClick={() => review.mutate({ kyc_status: "rejected" })}
+                onClick={() => setRejecting(true)}
                 disabled={
                   review.isPending || d.profile.kyc_status === "rejected"
                 }
@@ -467,6 +543,15 @@ function OrgDrawer({
                   : "Mark A2P declared"}
               </Button>
             </div>
+            {rejecting && (
+              <RejectDialog
+                title="Reject the documents"
+                onClose={() => setRejecting(false)}
+                onReject={(reason) =>
+                  review.mutate({ kyc_status: "rejected", reason })
+                }
+              />
+            )}
             <div className="mt-3">
               <Errors error={review.error} />
             </div>
@@ -582,6 +667,29 @@ function OrgDrawer({
               <Errors error={setTo.error} />
             </div>
           </Card>
+
+          {d.refunds.length > 0 && (
+            <Card title="Refunds">
+              <ul className="flex flex-col gap-3 text-sm">
+                {d.refunds.map((r) => (
+                  <li key={r.id}>
+                    <p className="font-medium">
+                      {rupees(r.refunded_paise / 100)} of {rupees(r.amount_paise / 100)} paid back ·{" "}
+                      {r.kind === "credits" ? `${r.credits} credits` : `${r.pack} (${r.kind === "plan" ? "plan" : "add-on"})`}
+                    </p>
+                    <p className="text-xs text-muted">
+                      {dateOnly(r.refunded_at)} · {r.payment_id ?? "no payment ID"} ·{" "}
+                      {r.refunded_paise < r.amount_paise
+                        ? "Part of the money: no credits were taken back. Change them above if needed."
+                        : r.kind === "credits"
+                          ? `${r.credits_taken_back} unused credits taken back.`
+                          : "What it gave still runs. Change the plan here if it should stop."}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
 
           <AgentLimit key={d.org.agents_limit_own ?? "plan"} org={d.org} />
 
@@ -716,7 +824,7 @@ function Numbers({ onOpen }: { onOpen: (id: string) => void }) {
       title={`All calling numbers (${numbers.data.length})`}
       action={
         <Checkbox
-          label="Only numbers waiting for a header review"
+          label="Only numbers waiting for a review"
           checked={waitingOnly}
           onChange={(e) => setWaitingOnly(e.target.checked)}
         />
@@ -1038,7 +1146,7 @@ function PacksEditor({
         <Notice
           tone="info"
           lines={[
-            "These are the starting packs from the server settings (CREDIT_PACKS). Saving here replaces them.",
+            "These are the starting packs. Save your own here to replace them.",
           ]}
           className="mb-4"
         />
@@ -1302,6 +1410,9 @@ const RULE_WORDS: Record<string, string> = {
   instant_page_credits: "Credits to build a lead page",
 };
 
+/** The one mode there is (settings.dnd_mode). */
+const DND_WORDS = "When in doubt, don't call";
+
 function Rules({
   platform,
 }: {
@@ -1317,14 +1428,14 @@ function Rules({
           >
             <dt className="text-muted">{RULE_WORDS[k] ?? k}</dt>
             <dd className="font-medium">
-              {typeof v === "boolean" ? (v ? "Yes" : "No") : String(v)}
+              {k === "dnd_mode" ? DND_WORDS : typeof v === "boolean" ? (v ? "Yes" : "No") : String(v)}
             </dd>
           </div>
         ))}
       </dl>
       <p className="mt-4 text-xs text-muted">
-        These are server settings (the .env file), so they change only with a
-        restart. KYC and DLT headers of each business are approved from the
+        These are set on the server: whoever looks after it can change them.
+        Documents and DLT headers of each business are approved from the
         Businesses and Numbers tabs.
       </p>
     </Card>
@@ -1348,6 +1459,7 @@ export function AdminPage() {
   return (
     <>
       <PageHeader title={t("admin.title")} subtitle={t("admin.subtitle")} />
+      <CompanyReminder className="mb-6" />
       <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatTile
           label="Businesses"

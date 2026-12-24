@@ -15,7 +15,7 @@ const summary = (calls: number) => () =>
 
 const AGENT = { id: "a1", name: "Asha", description: "", languages: ["te-IN"], status: "published", has_unpublished_changes: false, current_version_no: 1, created_at: "", updated_at: "" };
 const call = (id: string, name: string, extra: object) => ({
-  id, contact_name: name, to_masked: "+91******10", agent_name: "Asha", status: "completed", analysis_outcome: null, queued_at: "2026-12-19T05:00:00Z", duration_s: 60, ...extra,
+  id, contact_name: name, to_masked: "+91******10", agent_name: "Asha", status: "completed", analysis_outcome: null, queued_at: "2026-12-19T05:00:00Z", called_at: "2026-12-19T05:00:00Z", duration_s: 60, ...extra,
 });
 const campaign = (id: string, status: string) => ({
   id, name: `Campaign ${id}`, status, progress: { total: 10, queued: 4, active: 1, done: 4, blocked: 1, cancelled: 0, outcomes: {}, calls_in_flight: 1 },
@@ -39,7 +39,7 @@ describe("Home", () => {
   it("shows a working org its calls, follow-ups, campaigns and agents, each linked", async () => {
     mockApi(WORKING);
     renderApp("/");
-    expect(await screen.findByRole("link", { name: /Ravi.*Interested/ }, { timeout: 4000 })).toHaveAttribute("href", "/calls/k1");
+    expect(await screen.findByRole("link", { name: /Ravi.*Interested/ }, { timeout: 10_000 })).toHaveAttribute("href", "/calls/k1");
     expect(screen.getByRole("link", { name: /Incoming call.*Meena.*No answer/ })).toBeInTheDocument();
     expect(await screen.findByRole("link", { name: /Suresh.*Wants a site visit/ })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "1 overdue" })).toHaveAttribute("href", "/followups?show=overdue");
@@ -56,7 +56,7 @@ describe("Home", () => {
   it("keeps the rest of Home when one list fails", async () => {
     mockApi({ ...WORKING, "GET /api/v1/followups": () => json({ error: { code: "internal", message: "Down" } }, 500) });
     renderApp("/");
-    expect(await screen.findByText("Down", {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(await screen.findByText("Down", {}, { timeout: 10_000 })).toBeInTheDocument();
     expect(screen.getByText("Ravi")).toBeInTheDocument();
   });
 
@@ -68,6 +68,13 @@ describe("Home", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Clinics/ }));
     expect(screen.getByLabelText<HTMLTextAreaElement>("Describe the agent").value).toMatch(/follow-up visit/);
     expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+    // The person's own words are not replaced without asking; one template by another is fine.
+    const box = screen.getByLabelText<HTMLTextAreaElement>("Describe the agent");
+    fireEvent.change(box, { target: { value: "My own words" } });
+    fireEvent.click(screen.getByRole("button", { name: /Clinics/ }));
+    expect(box.value).toBe("My own words");
+    fireEvent.click(screen.getByRole("button", { name: "Use the template" }));
+    expect(box.value).toMatch(/follow-up visit/);
     expect(screen.queryByRole("heading", { name: "Recent calls" })).not.toBeInTheDocument();
     expect(screen.queryByText("No calls yet")).not.toBeInTheDocument();
   });

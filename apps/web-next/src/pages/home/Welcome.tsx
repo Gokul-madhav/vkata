@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import { useAuth } from "../../auth/AuthProvider";
 import { Wordmark } from "../../components/kit";
+import { firstName } from "../../lib/names";
 
 /** First visit, no agents yet: a guided start or straight to work. */
 export function Welcome({ onGuide, onSkip }: { onGuide: () => void; onSkip: () => void }) {
@@ -12,7 +13,7 @@ export function Welcome({ onGuide, onSkip }: { onGuide: () => void; onSkip: () =
   const { me } = useAuth();
   const id = useId();
   const first = useRef<HTMLButtonElement>(null);
-  const name = me?.user.full_name.split(" ")[0] ?? "";
+  const name = firstName(me?.user.full_name);
   useEffect(() => {
     first.current?.focus();
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onSkip();
@@ -34,7 +35,7 @@ export function Welcome({ onGuide, onSkip }: { onGuide: () => void; onSkip: () =
               ref={first}
               type="button"
               onClick={onGuide}
-              className="group flex flex-col rounded-[22px] bg-[#16151b] p-8 text-white shadow-pop transition-transform hover:-translate-y-0.5 dark:bg-hero-2"
+              className="group flex flex-col rounded-[22px] bg-[#16151b] p-8 text-left text-white shadow-pop transition-transform hover:-translate-y-0.5 dark:bg-hero-2"
             >
               <span className="grid size-12 place-items-center rounded-xl bg-white/10">
                 <Compass className="size-6" aria-hidden />
@@ -49,7 +50,7 @@ export function Welcome({ onGuide, onSkip }: { onGuide: () => void; onSkip: () =
             <button
               type="button"
               onClick={onSkip}
-              className="group flex flex-col rounded-[22px] border border-line bg-surface p-8 transition-all hover:-translate-y-0.5 hover:border-accent/40 hover:shadow-pop"
+              className="group flex flex-col rounded-[22px] border border-line bg-surface p-8 text-left transition-all hover:-translate-y-0.5 hover:border-accent/40 hover:shadow-pop"
             >
               <span className="grid size-12 place-items-center rounded-xl bg-accent-soft text-accent">
                 <Rocket className="size-6" aria-hidden />

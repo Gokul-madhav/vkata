@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import uuid
 from datetime import datetime, timedelta
 from typing import Any
 
 import httpx
 import pytest
+from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from app.core.security import encode_token
 from app.core.settings import ApiSettings
 from app.modules.members.roles import Role
-from app.tests.conftest import Factory
+from app.tests.conftest import Factory, MemoryEmailSender
 from app.tests.phase4 import API, IST, as_role, ready_org
 from app.tests.test_voice_internal import (  # noqa: F401  (fixtures)
     live_call,
@@ -219,3 +222,194 @@ async def test_browser_test_sees_free_times(
     assert r.status_code == 200 and r.json()["days"][0]["times"][0] == "10:00"
     r = await client.post("/internal/v1/calendar/test-slots", json={"date": day(1)})
     assert r.status_code == 401
+
+
+async def link(client: httpx.AsyncClient, h: dict[str, str], **body: Any) -> str:
+    r = await client.put(f"{CAL}/link", json={"enabled": True, **body}, headers=h)
+    assert r.status_code == 200, r.text
+    return "/book/" + str(r.json()["url"]).rsplit("/book/", 1)[1]
+
+
+async def test_customer_books_from_the_link(client: httpx.AsyncClient, factory: Factory) -> None:
+    org = await ready_org(client, factory)
+    await opened(client, org.h)
+    assert (await client.get(f"{CAL}/link", headers=org.h)).json() == {
+        "enabled": False,
+        "url": None,
+    }
+    page = await link(client, org.h)
+    d = day(2)
+
+    r = await client.get(page, params={"day": d})
+    assert r.status_code == 200 and "10:30 AM" in r.text
+    assert "script-src" not in r.headers["content-security-policy"]
+    assert "default-src 'none'" in r.headers["content-security-policy"]
+    r = await client.get(page, params={"day": d, "time": "10:30"})
+    assert 'name="phone"' in r.text
+
+    form = {"day": d, "time": "10:30", "name": "<b>Sita</b>", "phone": "98480 22338"}
+    r = await client.post(page, data={**form, "phone": "12"})
+    assert r.status_code == 422 and "&lt;b&gt;Sita" in r.text and "<b>Sita" not in r.text
+    assert (await client.post(page, data={**form, "name": ""})).status_code == 422
+    for bad in ({"day": "x"}, {"day": day(-1)}, {"day": day(80)}, {"time": "10:17"}, {"time": ""}):
+        r = await client.post(page, data={**form, **bad})
+        assert r.status_code == 409 and "took" not in r.text, bad  # nobody took a closed time
+    assert "Thank you" in (await client.post(page, data={**form, "website": "x"})).text
+    assert await times(client, org.h, d) == ["10:00", "10:30", "11:00", "11:30"]
+
+    for _ in range(2):  # a double tap books once
+        r = await client.post(page, data=form)
+        assert r.status_code == 200 and "10:30 AM" in r.text, r.text
+        assert "For questions, contact" in r.text and "Address" not in r.text  # nothing entered
+    r = await client.post(page, data={**form, "phone": "98480 22339"})
+    assert r.status_code == 409 and "That time is not free" in r.text
+    items = (await client.get(CAL, params={"from": d, "to": d}, headers=org.h)).json()["items"]
+    assert [(i["source"], i["phone"], i["time"]) for i in items] == [
+        ("booking_page", "+919848022338", "10:30")
+    ]
+    r = await client.get(page, params={"day": d})
+    assert "10:30 AM" not in r.text and "Sita" not in r.text  # who booked is never shown
+
+    for t in ("10:00", "11:00"):
+        assert (await client.post(page, data={**form, "time": t})).status_code == 200
+    r = await client.post(page, data={**form, "time": "11:30"})  # a fourth upcoming booking
+    assert r.status_code == 409 and "several bookings" in r.text
+
+
+async def test_the_business_gets_one_email_per_online_booking(
+    client: httpx.AsyncClient, factory: Factory, outbox: MemoryEmailSender
+) -> None:
+    org = await ready_org(client, factory)
+    manager, _ = await factory.user_in(org.id, Role.MANAGER)
+    viewer, _ = await factory.user_in(org.id, Role.VIEWER)
+    await opened(client, org.h)
+    page = await link(client, org.h)
+    outbox.sent.clear()
+    form = {"day": day(2), "time": "10:30", "name": "Sita\r\nRao", "phone": "98480 22338"}
+    for _ in range(2):  # a double tap: one booking, one email each
+        assert (await client.post(page, data=form)).status_code == 200
+    to = [m.to for m in outbox.sent]
+    assert len(to) == len(set(to)) == 2 and manager.email in to and viewer.email not in to
+    m = outbox.sent[0]
+    assert "10:30 AM" in m.subject and "\n" not in m.subject and "Sita Rao booked online" in m.text
+    assert "22338" not in m.text and m.text.count("/calendar") == 1
+
+    outbox.sent.clear()
+    await opened(client, org.h, email_bookings=False)
+    assert (await client.post(page, data={**form, "time": "11:00"})).status_code == 200
+    assert outbox.sent == []
+
+
+async def test_customer_cancels_the_own_booking(
+    client: httpx.AsyncClient, factory: Factory, outbox: MemoryEmailSender, app: FastAPI
+) -> None:
+    org = await ready_org(client, factory)
+    await opened(client, org.h)
+    page = await link(client, org.h)
+    d = day(2)
+    form = {"day": d, "time": "10:30", "name": "Sita Rao", "phone": "98480 22338"}
+
+    def private(text: str) -> str:
+        found = re.search(r'href="(/book/cancel/[^"]+)"', text)
+        return found[1] if found else ""
+
+    mine = private((await client.post(page, data=form)).text)
+    assert mine and private((await client.post(page, data=form)).text)  # a double tap keeps it
+    # Knowing the number and the time is not enough to get somebody's link.
+    r = await client.post(page, data={**form, "name": "Someone"})
+    assert r.status_code == 200 and "Cancel this booking" not in r.text
+    outbox.sent.clear()
+
+    # Opening the link only asks. The time stays taken.
+    r = await client.get(mine)
+    assert r.status_code == 200 and "Yes, cancel it" in r.text and "10:30 AM" in r.text
+    assert "cancel this booking and book again" in r.text and "Sita" not in r.text
+    assert "10:30" not in await times(client, org.h, d) and outbox.sent == []
+
+    # It works also after the business replaced its booking address; twice is harmless.
+    await link(client, org.h, new_address=True)
+    for _ in range(2):
+        r = await client.post(mine)
+        assert r.status_code == 200 and "is cancelled" in r.text
+    assert "10:30" in await times(client, org.h, d)
+    (item,) = (await client.get(CAL, params={"from": d, "to": d}, headers=org.h)).json()["items"]
+    assert item["status"] == "cancelled" and "Cancelled by the customer" in item["notes"]
+    assert outbox.sent and all("cancelled" in m.subject for m in outbox.sent)
+    assert len({m.to for m in outbox.sent}) == len(outbox.sent)
+
+    # A wrong link, another kind of token and a booking that started say the same, and nothing more.
+    settings = app.state.settings
+    wrong = encode_token(settings, "verify_email", uuid.UUID(item["id"]), timedelta(hours=1))
+    late = encode_token(
+        settings, "cancel_booking", uuid.UUID(item["id"]), timedelta(hours=-1), {"org": str(org.id)}
+    )
+    for bad in (mine[:-4] + "AAAA", f"/book/cancel/{wrong}", f"/book/cancel/{late}"):
+        for r in (await client.get(bad), await client.post(bad)):
+            assert r.status_code == 404 and "Nothing to cancel here" in r.text
+            assert "Sita" not in r.text and "10:30" not in r.text
+
+    app.state.settings = settings.model_copy(update={"rate_booking_ip": "1/60"})
+    assert 429 in [(await client.post(mine)).status_code for _ in range(2)]
+
+
+async def test_booking_emails_stop_at_the_daily_limit(
+    client: httpx.AsyncClient, factory: Factory, outbox: MemoryEmailSender, app: FastAPI
+) -> None:
+    app.state.settings = app.state.settings.model_copy(update={"rate_booking_mail": "1/60"})
+    org = await ready_org(client, factory)
+    await opened(client, org.h)
+    page = await link(client, org.h)
+    outbox.sent.clear()
+    form = {"day": day(2), "name": "Sita", "phone": "98480 22338"}
+    for t in ("10:00", "10:30"):  # both are booked, one is announced
+        assert (await client.post(page, data={**form, "time": t})).status_code == 200
+    assert len(outbox.sent) == 1
+
+
+async def test_the_booking_page_shows_the_phone_and_address_the_business_entered(
+    client: httpx.AsyncClient, factory: Factory
+) -> None:
+    org = await ready_org(client, factory)
+    await opened(
+        client, org.h, public_phone=" 040 2345 6789 ", public_address="Road 2, <b>KPHB</b>"
+    )
+    page = await link(client, org.h)
+    d = day(2)
+    r = await client.get(page, params={"day": d})
+    assert '<a href="tel:04023456789">040 2345 6789</a>' in r.text
+    assert "Address: Road 2, &lt;b&gt;KPHB&lt;/b&gt;" in r.text
+    form = {"day": d, "time": "10:30", "name": "Sita", "phone": "98480 22338"}
+    r = await client.post(page, data=form)
+    assert "Address: Road 2" in r.text and "on 040 2345 6789." in r.text
+
+    bad = {**OPEN, "public_phone": "call me"}
+    assert (await client.put(f"{CAL}/settings", json=bad, headers=org.h)).status_code == 422
+
+
+async def test_booking_link_race_off_and_new_address(
+    client: httpx.AsyncClient, factory: Factory
+) -> None:
+    org = await ready_org(client, factory)
+    await opened(client, org.h)
+    page = await link(client, org.h)
+    form = {"day": day(1), "time": "11:00", "name": "Ravi"}
+    both = await asyncio.gather(
+        *(client.post(page, data={**form, "phone": f"984802233{n}"}) for n in (1, 2, 3))
+    )
+    assert sorted(r.status_code for r in both) == [200, 409, 409]
+
+    assert await link(client, org.h) == page  # switching on again keeps the address
+    new = await link(client, org.h, new_address=True)
+    assert new != page and (await client.get(page)).status_code == 404
+    assert (await client.get(new)).status_code == 200
+    await client.put(f"{CAL}/link", json={"enabled": False}, headers=org.h)
+    assert (await client.get(new)).status_code == 404
+    assert (await client.post(new, data={**form, "phone": "9848022338"})).status_code == 404
+
+    agent = await as_role(factory, org, Role.AGENT)
+    assert (
+        await client.put(f"{CAL}/link", json={"enabled": True}, headers=agent)
+    ).status_code == 403
+    other = await ready_org(client, factory)
+    assert (await client.get(f"{CAL}/link", headers=other.h)).json()["url"] is None
+    assert await link(client, other.h) != new

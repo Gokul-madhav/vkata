@@ -7,6 +7,8 @@ export interface ComplianceProfile {
   kyc_status: KycStatus;
   kyc_document_type: "gst" | "cin" | "udyam" | null;
   kyc_reference: string | null;
+  /** Why the Vakta team rejected the documents. */
+  kyc_reject_reason?: string | null;
   a2p_declaration_status: "not_declared" | "confirmed";
   a2p_declared_at: string | null;
   a2p_declaration_ref: string | null;
@@ -27,6 +29,8 @@ export interface PhoneNumber {
   series: "140" | "1600" | "1601" | "landline" | "other";
   allowed_categories: string[];
   dlt_header_status: HeaderStatus;
+  /** Why the Vakta team rejected this number. */
+  reject_reason?: string | null;
   a2p_declared: boolean;
   status: "active" | "inactive";
   created_at: string;
@@ -61,7 +65,7 @@ export const KYC_LABELS: Record<KycStatus, string> = {
 };
 
 export const getProfile = () => apiRequest<ComplianceProfile>("GET", "/api/v1/compliance/profile");
-export const putProfile = (body: Omit<ComplianceProfile, "updated_at">) =>
+export const putProfile = (body: Omit<ComplianceProfile, "updated_at" | "kyc_reject_reason">) =>
   apiRequest<ComplianceProfile>("PUT", "/api/v1/compliance/profile", { body });
 export const getReference = () => apiRequest<ComplianceReference>("GET", "/api/v1/compliance/reference");
 export const listNumbers = () => apiRequest<PhoneNumber[]>("GET", "/api/v1/phone-numbers");

@@ -2,11 +2,14 @@ import { ArrowDown, ArrowUp, ChevronsUpDown, Columns3, Download } from "lucide-r
 import { useMemo, useState, type ReactNode, type UIEvent } from "react";
 import { useTranslation } from "react-i18next";
 
-import { saveBlob } from "../../api/client";
+import { errorLines, saveBlob } from "../../api/client";
+import type { ExportRows } from "../../lib/exportRows";
+import { num } from "../../lib/format";
 import { Button } from "./Button";
 import { cn } from "./cn";
 import { DropdownMenu } from "./DropdownMenu";
 import { EmptyState, ErrorState, LoadingBlock } from "./states";
+import { useToast } from "./Toast";
 
 export interface Column<T> {
   key: string;
@@ -45,7 +48,9 @@ function readHidden(id: string): string[] {
 }
 
 function csvCell(v: string | number | null | undefined): string {
-  const s = v === null || v === undefined ? "" : String(v);
+  let s = v === null || v === undefined ? "" : String(v);
+  // A spreadsheet runs a cell that starts like a formula; phone numbers and amounts are fine.
+  if (/^[=@\t\r]/.test(s) || (/^[+-]/.test(s) && !/^[+-][\d\s.,•*x-]*$/i.test(s))) s = `'${s}`;
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
@@ -56,6 +61,27 @@ export function toCsv<T>(columns: Column<T>[], rows: T[]): string {
   return [head, ...body].join("\n");
 }
 
+/** Save rows as a CSV file and say how many are in it. The mark at the start lets Excel read
+ * Telugu and Hindi. */
+export function useCsvExport() {
+  const { t } = useTranslation();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const save = async <T,>(name: string, columns: Column<T>[], load: () => Promise<ExportRows<T>> | ExportRows<T>) => {
+    setBusy(true);
+    try {
+      const { rows, cut } = await load();
+      saveBlob(new Blob(["\ufeff", toCsv(columns, rows)], { type: "text/csv;charset=utf-8" }), `${name}.csv`);
+      toast(t(cut ? "table.exportedCut" : "table.exported", { count: rows.length, n: num(rows.length) }), cut ? "bad" : "ok");
+    } catch (e) {
+      toast(errorLines(e)[0] ?? t("common.error"), "bad");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, save };
+}
+
 export interface Pagination {
   page: number;
   pageSize: number;
@@ -64,7 +90,7 @@ export interface Pagination {
 }
 
 /** Tables with server sort/filter/paging, a column chooser (remembered per table), CSV
- * export of what is shown, loading/empty/error states and windowed rendering for long lists.
+ * export of all matching rows, loading/empty/error states and windowed rendering for long lists.
  * Rows open on click; keep a real link in the first cell for keyboard users. */
 export function DataTable<T>({
   id,
@@ -76,6 +102,7 @@ export function DataTable<T>({
   sort,
   pagination,
   exportName,
+  exportAll,
   toolbar,
   loading,
   error,
@@ -91,6 +118,8 @@ export function DataTable<T>({
   sort?: { value: string; onChange: (v: string) => void };
   pagination?: Pagination;
   exportName?: string;
+  /** Reads every row that matches, when the table shows only some of them. */
+  exportAll?: () => Promise<ExportRows<T>>;
   toolbar?: ReactNode;
   loading?: boolean;
   error?: unknown;
@@ -100,6 +129,7 @@ export function DataTable<T>({
   const { t } = useTranslation();
   const [hidden, setHidden] = useState<string[]>(() => readHidden(id));
   const [scrollTop, setScrollTop] = useState(0);
+  const csv = useCsvExport();
   const shown = useMemo(() => columns.filter((c) => !hidden.includes(c.key)), [columns, hidden]);
   const optional = columns.filter((c) => c.optional !== false);
 
@@ -132,13 +162,11 @@ export function DataTable<T>({
               <Button
                 variant="secondary"
                 size="sm"
-                disabled={list.length === 0}
+                disabled={list.length === 0 || csv.busy}
                 icon={<Download className="size-4" aria-hidden />}
-                onClick={() =>
-                  saveBlob(new Blob([toCsv(shown, list)], { type: "text/csv;charset=utf-8" }), `${exportName}.csv`)
-                }
+                onClick={() => void csv.save(exportName, shown, exportAll ?? (() => ({ rows: list, cut: false })))}
               >
-                {t("table.export")}
+                {t(csv.busy ? "table.exporting" : "table.export")}
               </Button>
             )}
             {optional.length > 1 && (

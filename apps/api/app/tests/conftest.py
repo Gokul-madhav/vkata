@@ -143,8 +143,9 @@ class MemoryEmailSender:
     def __init__(self) -> None:
         self.sent: list[EmailMessage] = []
 
-    async def send(self, message: EmailMessage) -> None:
+    async def send(self, message: EmailMessage) -> bool:
         self.sent.append(message)
+        return True
 
     def link_token(self, to: str) -> str:
         """The token from the newest email to `to` (links carry it as `#token=`)."""

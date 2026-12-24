@@ -33,7 +33,7 @@ from app.modules.integrations.models import (
     WebhookEndpoint,
 )
 from app.modules.integrations.payloads import build
-from app.modules.integrations.signing import UnsafeUrl, check_resolves_public, sign
+from app.modules.integrations.signing import UnsafeUrl, check_resolves_public, pinned, sign
 
 # Wait before attempt n+1 (1 min, 5 min, 30 min, 2 h, 6 h): about 9 hours in all.
 BACKOFF_S = (60, 300, 1800, 7200, 21600)
@@ -93,14 +93,18 @@ async def _send_webhook(
     body: bytes,
 ) -> int:
     try:
-        await check_resolves_public(endpoint.url, allow_private=settings.webhook_allow_private_urls)
+        address = await check_resolves_public(
+            endpoint.url, allow_private=settings.webhook_allow_private_urls
+        )
     except UnsafeUrl as e:
         raise _Failed(str(e), retryable=False) from e
     except OSError as e:
         raise _Failed("The host name did not resolve.") from e
+    url, host, extensions = pinned(endpoint.url, address)
     ts = int(time.time())
     secret = decrypt(settings, endpoint.secret_encrypted)
     headers = {
+        **host,
         "Content-Type": "application/json",
         "User-Agent": USER_AGENT,
         "X-Vkata-Event": d.event_type,
@@ -111,9 +115,10 @@ async def _send_webhook(
     }
     try:
         r = await http.post(
-            endpoint.url,
+            url,
             content=body,
             headers=headers,
+            extensions=extensions,
             timeout=settings.webhook_timeout_s,
             follow_redirects=False,
         )
@@ -179,6 +184,16 @@ async def deliver(
         await _dequeue(session, delivery_id)
         await session.commit()
         return d.status if d else "missing"
+    if d.next_attempt_at is not None and d.next_attempt_at > at:
+        # A second copy of the job (the sweep sends one each time its lease ends, also while the
+        # worker is busy): the next try has its own time.
+        await session.execute(
+            update(DeliveryQueue)
+            .where(DeliveryQueue.delivery_id == d.id)
+            .values(due_at=d.next_attempt_at)
+        )
+        await session.commit()
+        return d.status
     d.attempts += 1
     started = time.monotonic()
     skipped: str | None = None

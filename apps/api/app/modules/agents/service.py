@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 import uuid
+from collections.abc import Sequence
 from decimal import Decimal
 from typing import Any
 
@@ -14,9 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import OrgContext
 from app.common.embeddings import EmbeddingError, EmbeddingProvider
-from app.common.llm import ChatModel, ChatTurn, LLMError
+from app.common.llm import ChatModel, ChatReply, ChatTurn, LLMError
 from app.core.errors import AppError
 from app.core.settings import ApiSettings
+from app.modules.agents import search_words
 from app.modules.agents.catalog import DEFAULT_LLM, DEFAULT_TTS, TEST_CHAT_PROVIDERS, default_voice
 from app.modules.agents.config import AgentConfig, publish_problems
 from app.modules.agents.models import Agent, AgentVersion
@@ -38,11 +40,17 @@ from app.modules.agents.schemas import (
     TestChatUsage,
     VersionSummary,
 )
+from app.modules.appointments.service import calendar_note, load_org, settings_of
+from app.modules.appointments.stated_hours import differences
 from app.modules.audit import actions
 from app.modules.audit.service import record
 from app.modules.billing import service as billing
 from app.modules.calls.costs import UsageItem
-from app.modules.knowledge.service import relevant, retrieve
+from app.modules.campaigns.models import Campaign
+from app.modules.compliance.models import PhoneNumber
+from app.modules.instant.models import InstantSetup
+from app.modules.knowledge.service import has_documents, relevant, retrieve
+from shared_schemas.reply_language import is_caller_text, reply_language, reply_note
 
 CALL_CONNECTED = "(The call has connected.)"
 TEST_REPLY_MAX_TOKENS = 300
@@ -168,6 +176,17 @@ def agent_summary(agent: Agent, version_no: int | None) -> AgentSummary:
     )
 
 
+def hours_texts(config: AgentConfig) -> list[str]:
+    """Where an agent's text may name the opening hours."""
+    return [
+        config.business_info,
+        config.primary_objective,
+        config.system_instructions,
+        *config.conversation_rules,
+        *(step.instructions for step in config.call_flow),
+    ]
+
+
 async def agent_out(session: AsyncSession, agent: Agent) -> AgentOut:
     version = (
         await session.get(AgentVersion, agent.current_version_id)
@@ -181,6 +200,9 @@ async def agent_out(session: AsyncSession, agent: Agent) -> AgentOut:
         draft_revision=agent.draft_revision,
         current_version=version_summary(version) if version else None,
         publish_problems=publish_problems(agent.name, config),
+        hours_differ=differences(
+            hours_texts(config), settings_of(await load_org(session, agent.organization_id))
+        ),
     )
 
 
@@ -310,6 +332,62 @@ async def publish(
     return version
 
 
+ACTIVE_CAMPAIGN = ("scheduled", "running", "paused", "stopping")
+
+
+async def require_not_in_use(session: AsyncSession, ctx: OrgContext, agent: Agent) -> None:
+    """Refuse, naming everything the owner has to stop first."""
+    campaigns = (
+        await session.scalars(
+            select(Campaign.name)
+            .where(
+                Campaign.organization_id == ctx.organization_id,
+                Campaign.agent_id == agent.id,
+                Campaign.kind == "list",
+                Campaign.deleted_at.is_(None),
+                Campaign.status.in_(ACTIVE_CAMPAIGN),
+            )
+            .order_by(Campaign.created_at)
+        )
+    ).all()
+    leads = await session.scalar(
+        select(InstantSetup.id).where(
+            InstantSetup.organization_id == ctx.organization_id,
+            InstantSetup.agent_id == agent.id,
+            InstantSetup.live.is_(True),
+        )
+    )
+    numbers = (
+        (
+            await session.scalars(
+                select(PhoneNumber.e164).where(
+                    PhoneNumber.organization_id == ctx.organization_id,
+                    PhoneNumber.inbound_agent_id == agent.id,
+                    PhoneNumber.status == "active",
+                )
+            )
+        ).all()
+        if agent.current_version_id  # an unpublished agent answers nobody
+        else []
+    )
+    todo = []
+    if campaigns:
+        shown = ", ".join(f"“{n}”" for n in campaigns[:3])
+        more = f" and {len(campaigns) - 3} more" if len(campaigns) > 3 else ""
+        todo.append(f"stop the campaign {shown}{more}")
+    if leads:
+        todo.append("switch off Take leads (Instant leads tab)")
+    if numbers:
+        todo.append(f"untick {', '.join(numbers)} (Incoming calls tab)")
+    if todo:
+        raise AppError(
+            "agent_in_use",
+            f"{agent.name} is still working. Before you delete it: {'; '.join(todo)}.",
+            409,
+            {"campaigns": list(campaigns), "leads": bool(leads), "numbers": list(numbers)},
+        )
+
+
 async def restore_version(
     session: AsyncSession, ctx: OrgContext, agent: Agent, version: AgentVersion, request: Request
 ) -> Agent:
@@ -347,6 +425,29 @@ def _turns(greeting: str, messages: list[ChatTurn]) -> list[ChatTurn]:
     return turns
 
 
+def _say_which_language(turns: list[ChatTurn], languages: Sequence[str]) -> list[ChatTurn]:
+    """Every caller message says which language to answer in, decided in code as on a call.
+    A message always gets the same line, so earlier turns stay in the model's prompt cache."""
+    if len(languages) < 2:
+        return turns
+    current, out = languages[0], []
+    for turn in turns:
+        if turn.role == "user" and is_caller_text(turn.content):
+            current = reply_language(turn.content, languages, current)
+            out.append(ChatTurn("user", f"{turn.content}\n{reply_note(current)}"))
+        else:
+            out.append(turn)
+    return out
+
+
+def _token_items(reply: ChatReply, source: str) -> list[UsageItem]:
+    return [
+        UsageItem("llm_input_tokens", Decimal(reply.input_tokens), source),
+        UsageItem("llm_output_tokens", Decimal(reply.output_tokens), source),
+        UsageItem("llm_cache_read_tokens", Decimal(reply.cache_read_tokens), source),
+    ]
+
+
 async def test_chat(
     session: AsyncSession,
     ctx: OrgContext,
@@ -378,11 +479,20 @@ async def test_chat(
     # {{name}} -> a sample name, as a real caller would hear it (agents/personalize.py).
     system, personal = personalize(system, {"greeting": config.greeting}, TEST_NAME)
     config = config.model_copy(update={"greeting": personal["greeting"]})
+    # The hours in the text may be old; on a call the agent looks in the real calendar.
+    system += await calendar_note(session, await load_org(session, ctx.organization_id))
     llm = (await platform_providers(session)).llm
     # Some models only run in the voice engine; the text console then uses the default one.
     model = llm.model if llm.provider in TEST_CHAT_PROVIDERS else DEFAULT_LLM[1]
 
-    query = body.messages[-1].content
+    asked = [ChatTurn(m.role, m.content) for m in body.messages]
+    query, searching = asked[-1].content, None
+    queries = [query]
+    if search_words.needed(query, config.languages) and await has_documents(
+        session, ctx.organization_id, agent.id
+    ):
+        words, searching = await search_words.english_search_words(chat, asked)
+        queries.append(words)
     retrieval_error: str | None = None
     try:
         found = await retrieve(
@@ -390,7 +500,7 @@ async def test_chat(
             embedder,
             organization_id=ctx.organization_id,
             agent_id=agent.id,
-            query=query,
+            queries=queries,
             k=settings.knowledge_top_k,
         )
     except EmbeddingError as e:
@@ -398,7 +508,8 @@ async def test_chat(
     used = relevant(found, settings.knowledge_min_score)
     used_ids = {c.chunk_id for c in used}
 
-    turns = _turns(config.greeting, [ChatTurn(m.role, m.content) for m in body.messages])
+    turns = _turns(config.greeting, asked)
+    turns = _say_which_language(turns, config.languages)
     block = knowledge_block([KnowledgeSnippet(c.document_title, c.content) for c in used])
     if block:
         turns[-1] = ChatTurn("user", f"{block}\n\n{turns[-1].content}")
@@ -412,16 +523,11 @@ async def test_chat(
         raise AppError("llm_error", str(e), 503 if e.retryable else 502) from e
     latency_ms = round((time.perf_counter() - started) * 1000)
     source = f"{llm.provider if llm.provider in TEST_CHAT_PROVIDERS else DEFAULT_LLM[0]}:{model}"
+    used_tokens = _token_items(reply, source)
+    if searching is not None:
+        used_tokens += _token_items(searching, ":".join(DEFAULT_LLM))
     credits = await billing.charge_usage(
-        session,
-        settings,
-        ctx.organization_id,
-        [
-            UsageItem("llm_input_tokens", Decimal(reply.input_tokens), source),
-            UsageItem("llm_output_tokens", Decimal(reply.output_tokens), source),
-            UsageItem("llm_cache_read_tokens", Decimal(reply.cache_read_tokens), source),
-        ],
-        "test_chat",
+        session, settings, ctx.organization_id, used_tokens, "test_chat"
     )
     await session.commit()
     text = reply.text

@@ -18,12 +18,14 @@ import {
   LoadingBlock,
   Notice,
   PageHeader,
+  PlanLink,
   StatusPill,
   Stepper,
   type Column,
 } from "../../components/kit";
 import { newAgentConfig, withoutBlankLines, withVoices } from "../../lib/agentDraft";
 import { dateTime } from "../../lib/format";
+import { PlanFull, useAgentRoom } from "../home/PlanFull";
 import { BasicsSection, ComplianceSection, PersonaSection, RulesSection, useLanguageName, VoiceSection } from "./sections";
 
 export function AgentsPage() {
@@ -71,7 +73,7 @@ export function AgentsPage() {
       cell: (a) =>
         a.status === "published" ? (
           <span className="flex flex-wrap gap-1.5">
-            <StatusPill tone="ok">v{a.current_version_no}</StatusPill>
+            <StatusPill tone="ok">{t("home.live")}</StatusPill>
             {a.has_unpublished_changes && <StatusPill tone="warn">{t("agents.unpublished")}</StatusPill>}
           </span>
         ) : (
@@ -133,31 +135,35 @@ function Wizard({ catalog }: { catalog: Catalog }) {
     <div className="flex flex-col gap-5">
       <Stepper steps={STEPS.map((s) => t(`agent.tabs.${s}`))} current={step} onStep={setStep} />
       <Card title={t(`agent.tabs.${key}`)}>
-        {key === "basics" && <BasicsSection {...props} name={name} setName={setName} />}
-        {key === "persona" && <PersonaSection {...props} />}
-        {key === "voice" && <VoiceSection {...props} />}
-        {key === "rules" && <RulesSection {...props} />}
-        {key === "compliance" && <ComplianceSection {...props} />}
-        {key === "review" && (
-          <div className="flex flex-col gap-4">
-            <DetailList
-              layout="rows"
-              items={[
-                { label: t("agent.f.name"), value: name || "—" },
-                { label: t("agent.f.objective"), value: config.primary_objective || "—" },
-                { label: t("agents.languages"), value: config.languages.map(lang).join(", ") },
-                { label: t("agent.f.greeting"), value: config.greeting || "—" },
-                {
-                  label: t("agent.f.rules"),
-                  value: t("agents.rulesCount", { rules: config.conversation_rules.length, objections: config.objection_handling.length }),
-                },
-              ]}
-            />
-            <Notice tone="info" lines={[t("agents.reviewNext")]} />
-          </div>
-        )}
+        <div className="flex flex-col gap-5">
+          {key === "basics" && <BasicsSection {...props} name={name} setName={setName} />}
+          {key === "persona" && <PersonaSection {...props} />}
+          {key === "voice" && <VoiceSection {...props} />}
+          {key === "rules" && <RulesSection {...props} />}
+          {key === "compliance" && <ComplianceSection {...props} />}
+          {key === "review" && (
+            <div className="flex flex-col gap-4">
+              <DetailList
+                layout="rows"
+                items={[
+                  { label: t("agent.f.name"), value: name || "—" },
+                  { label: t("agent.f.objective"), value: config.primary_objective || "—" },
+                  { label: t("agents.languages"), value: config.languages.map(lang).join(", ") },
+                  { label: t("agent.f.greeting"), value: config.greeting || "—" },
+                  {
+                    label: t("agent.f.rules"),
+                    value: t("agents.rulesCount", { rules: config.conversation_rules.length, objections: config.objection_handling.length }),
+                  },
+                ]}
+              />
+              <Notice tone="info" lines={[t("agents.reviewNext")]} />
+            </div>
+          )}
+        </div>
       </Card>
-      <Notice tone="bad" title={create.isError ? t("agents.notCreated") : undefined} lines={create.isError ? errorLines(create.error) : []} />
+      <Notice tone="bad" title={create.isError ? t("agents.notCreated") : undefined} lines={create.isError ? errorLines(create.error) : []}>
+        {create.isError && <PlanLink error={create.error} />}
+      </Notice>
       <div className="flex justify-between gap-3">
         {step > 0 ? (
           <Button variant="secondary" onClick={() => setStep(step - 1)}>
@@ -185,11 +191,14 @@ function Wizard({ catalog }: { catalog: Catalog }) {
 export function AgentWizardPage() {
   const { t } = useTranslation();
   const catalog = useQuery({ queryKey: ["agent-catalog"], queryFn: getCatalog, staleTime: Infinity });
+  const room = useAgentRoom();
   return (
     <div className="max-w-3xl">
       <PageHeader title={t("agents.new")} subtitle={t("agents.newSubtitle")} />
-      {catalog.isPending ? (
+      {catalog.isPending || room.asking ? (
         <LoadingBlock rows={5} />
+      ) : room.full ? (
+        <PlanFull limit={room.limit} />
       ) : catalog.isError ? (
         <ErrorState error={catalog.error} onRetry={() => void catalog.refetch()} />
       ) : (

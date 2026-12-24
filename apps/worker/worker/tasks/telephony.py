@@ -4,7 +4,8 @@ loop, a database connection as `app_user` (tenant from the task arguments) and a
 - telephony.process_webhook: apply one stored provider callback, then enqueue follow-ups.
 - telephony.start_recording: start Plivo recording on an answered call.
 - telephony.fetch_recording: copy a finished recording into S3 (retries with backoff).
-- telephony.retention (beat, hourly): delete recordings and transcripts past their days.
+- telephony.retention (beat, hourly): delete recordings and transcripts past their days, copies
+  of erased recordings that are left, and contact files that are no longer needed.
 - telephony.purge_recordings: delete stored files after a DPDP erasure.
 - telephony.reconcile: beat, every 60 s: settle calls with no provider news.
 - telephony.repair: beat, every 5 min: redo work whose task message was lost (unprocessed
@@ -32,6 +33,7 @@ from app.database import models as _models  # noqa: F401  (every table, so forei
 from app.database.session import create_engine, create_sessionmaker
 from app.database.tenant import set_tenant
 from app.modules.calls.models import Recording
+from app.modules.contacts.import_files import delete_files
 from app.modules.organizations.models import Organization
 from app.modules.telephony.base import ProviderError, TelephonyProvider
 from app.modules.telephony.processing import FollowUp, process_webhook
@@ -45,6 +47,7 @@ from app.modules.telephony.recordings import (
 from app.modules.telephony.repair import (
     RepairStats,
     repair_webhook,
+    stale_imports,
     stale_recordings_and_orphans,
     unprocessed_webhooks,
 )
@@ -171,12 +174,17 @@ def fetch_recording_task(self: Task[Any, Any], organization_id: str, recording_i
 
 async def run_purge(settings: ApiSettings, organization_id: str, recording_ids: list[str]) -> int:
     storage = ObjectStorage.from_settings(settings)
+    provider = make_provider(settings)
     done = 0
-    async with database(settings) as sm, sm() as s:
-        await set_tenant(s, org_id=uuid.UUID(organization_id))
-        for rid in recording_ids:
-            done += int(await purge_recording(s, storage, uuid.UUID(rid)))
-        await s.commit()
+    try:
+        async with database(settings) as sm, sm() as s:
+            await set_tenant(s, org_id=uuid.UUID(organization_id))
+            for rid in recording_ids:  # one by one: what is gone stays noted if the next fails
+                done += int(await purge_recording(s, storage, uuid.UUID(rid), provider))
+                await s.commit()
+                await set_tenant(s, org_id=uuid.UUID(organization_id))
+    finally:
+        await close_provider(provider)
     return done
 
 
@@ -221,14 +229,19 @@ def reconcile() -> dict[str, int]:
 
 async def run_retention(settings: ApiSettings, now: datetime | None = None) -> dict[str, int]:
     provider = make_provider(settings)
+    storage, at = ObjectStorage.from_settings(settings), now or datetime.now(UTC)
     try:
         async with database(settings) as sm:
-            stats = await delete_old(
-                sm, ObjectStorage.from_settings(settings), provider, now or datetime.now(UTC)
-            )
+            stats = await delete_old(sm, storage, provider, at)
+            files = await delete_files(sm, storage, at)
     finally:
         await close_provider(provider)
-    return dict(stats.__dict__)
+    return {
+        **stats.__dict__,
+        "import_files": files.files,
+        "import_reports": files.reports,
+        "import_files_failed": files.failed,
+    }
 
 
 @celery_app.task(name="telephony.retention", acks_late=True, soft_time_limit=900, time_limit=960)
@@ -255,6 +268,7 @@ async def run_repair(settings: ApiSettings, now: datetime | None = None) -> dict
                     await set_tenant(s, org_id=org_id)
                     event_ids = await unprocessed_webhooks(s, at)
                     await stale_recordings_and_orphans(s, settings, org_id, at, stats)
+                    await stale_imports(s, org_id, at, stats)
                     await s.commit()
                 for event_id in event_ids:  # one transaction each, like the normal task
                     async with sm() as s:
@@ -269,6 +283,7 @@ async def run_repair(settings: ApiSettings, now: datetime | None = None) -> dict
         "webhooks": stats.webhooks,
         "recordings": stats.recordings,
         "orphan_calls": stats.orphan_calls,
+        "imports": stats.imports,
         "errors": errors,
     }
 

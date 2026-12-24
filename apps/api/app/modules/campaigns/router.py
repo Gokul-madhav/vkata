@@ -4,6 +4,7 @@ dispatcher places the calls."""
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
@@ -15,6 +16,7 @@ from app.common import idempotency
 from app.common.pagination import Page, PageParams, apply_keyset, page_params, split_page
 from app.modules.campaigns import service
 from app.modules.campaigns.models import Campaign
+from app.modules.campaigns.results import CampaignResults, campaign_results, overview
 from app.modules.campaigns.schemas import (
     CampaignCreate,
     CampaignOut,
@@ -22,9 +24,11 @@ from app.modules.campaigns.schemas import (
     CampaignUpdate,
     LaunchResult,
     Preflight,
+    Result,
     ScheduleRequest,
     StopRequest,
 )
+from app.modules.campaigns.waiting import why_waiting
 from app.modules.compliance.dnd import DndChecker, FailClosedDnd
 
 router = APIRouter(prefix="/campaigns", tags=["campaigns"])
@@ -74,10 +78,32 @@ async def create_campaign(
 
 
 @router.get("/{campaign_id}", response_model=CampaignOut)
-async def get_campaign(campaign_id: uuid.UUID, ctx: Viewer, session: SessionDep) -> CampaignOut:
-    return await service.campaign_out(
-        session, await service.get_campaign(session, ctx, campaign_id)
+async def get_campaign(
+    campaign_id: uuid.UUID, ctx: Viewer, session: SessionDep, settings: SettingsDep
+) -> CampaignOut:
+    c = await service.get_campaign(session, ctx, campaign_id)
+    out = await service.campaign_out(session, c)
+    out.results, jobs = await overview(session, c.id)
+    out.progress = out.progress.model_copy(
+        update={"total": sum(jobs.values())}
+        | {k: jobs.get(k, 0) for k in ("queued", "active", "done", "blocked", "cancelled")}
     )
+    out.waiting = await why_waiting(session, settings, c, datetime.now(UTC))
+    return out
+
+
+@router.get("/{campaign_id}/results", response_model=CampaignResults)
+async def get_results(
+    campaign_id: uuid.UUID,
+    ctx: Viewer,
+    session: SessionDep,
+    result: Result | None = None,
+    page: Annotated[int, Query(ge=1, le=10_000)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 25,
+) -> CampaignResults:
+    """What came of it, person by person."""
+    c = await service.get_campaign(session, ctx, campaign_id)
+    return await campaign_results(session, c.id, result, page, page_size)
 
 
 @router.patch("/{campaign_id}", response_model=CampaignOut)

@@ -14,13 +14,30 @@ END_REASON = "vendor_credits"
 # Lower-case phrases of an exhausted or unpaid account (Sarvam's wording first).
 _CREDITS = re.compile(
     r"credits? (?:are |have been )?exhausted|insufficient (?:credits?|balance|funds)"
-    r"|out of credits?|payment required|\b402\b"
+    r"|out of credits?|no credits? (?:available|left)|insufficient[_ ]quota"
+    r"|payment required|\b402\b"
 )
+_SIGNIN = re.compile(
+    r"\b40[13]\b|unauthori[sz]ed|authentication|(?:invalid|incorrect).{0,12}api.?key"
+)
+_ALARMS = {"sarvam": "sarvam", "anthropic": "claude"}  # names in platform_admin/alarms.py
 _VENDORS = {"sarvam": "Sarvam", "anthropic": "Anthropic", "openai": "OpenAI"}
 
 
 def credits_exhausted(message: str) -> bool:
     return bool(_CREDITS.search(message.lower()))
+
+
+def account_problem(processor: str, message: str) -> str | None:
+    """What the api needs to alarm the operator ("sarvam:credits", "claude:signin"); None when
+    the error is not about our account."""
+    vendor = next((v for k, v in _ALARMS.items() if k in processor.lower()), None)
+    if vendor is None:
+        return None
+    text = message.lower()
+    if credits_exhausted(text) or "credit balance" in text:
+        return f"{vendor}:credits"
+    return f"{vendor}:signin" if _SIGNIN.search(text) else None
 
 
 def vendor_of(processor: str) -> str:

@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from voice_engine.speech.normalize import (
-    HINDI,
+    DANDA,
     Normalizer,
     Protected,
     script_language,
@@ -165,7 +165,7 @@ def split_long_sentences(text: str, max_chars: int, language: str) -> tuple[str,
     if not candidates:
         return text, 0
     at = min(candidates, key=lambda i: abs(i - middle))
-    end = "।" if language == HINDI else "."
+    end = "।" if language in DANDA else "."
     left, n1 = split_long_sentences(text[:at].rstrip() + end, max_chars, language)
     right, n2 = split_long_sentences(text[at + 1 :].lstrip(), max_chars, language)
     return f"{left} {right}", 1 + n1 + n2

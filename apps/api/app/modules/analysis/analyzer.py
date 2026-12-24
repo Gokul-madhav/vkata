@@ -107,8 +107,11 @@ class AnthropicAnalyzer:
         except anthropic.APIConnectionError as e:
             raise AnalysisError("Couldn't reach the model provider.", retryable=True) from e
         except anthropic.APIStatusError as e:
+            empty = "credit balance" in str(e.message).lower()
             raise AnalysisError(
-                f"The model provider returned HTTP {e.status_code}.",
+                "The Anthropic credit balance is too low."
+                if empty
+                else f"The model provider returned HTTP {e.status_code}.",
                 retryable=e.status_code >= 500,
             ) from e
         if msg.stop_reason == "refusal":

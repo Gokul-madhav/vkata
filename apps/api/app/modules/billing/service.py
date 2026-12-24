@@ -20,10 +20,11 @@ import logging
 import math
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import ROUND_UP, Decimal
+from zoneinfo import ZoneInfo
 
-from sqlalchemy import Date, cast, delete, func, select
+from sqlalchemy import Date, case, cast, delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
@@ -54,6 +55,7 @@ TELEPHONY_COST = "telephony_cost"
 # the same monthly minutes as calls do.
 CREDITS_SPENT = "credits_spent"
 ADMIN_SET = "admin_set"  # the platform admin set the credits left
+REFUND = "refund"  # unused credits of a refunded pack, taken back (below 0)
 
 log = logging.getLogger(__name__)
 
@@ -173,7 +175,14 @@ async def plan_state(
 
 
 def billed_seconds() -> ColumnElement[int]:
-    return func.coalesce(Call.billed_duration_s, Call.duration_s, 0)
+    """Talk time the business pays for. Nothing when our side failed: the voice never started
+    or broke down, the voice vendor had no credits, or we lost track of the call. (What the
+    phone company charged us stays on the call, in `billed_duration_s` and `cost_amount`.)"""
+    our_fault = or_(
+        func.coalesce(Call.end_reason, "").in_(("vendor_credits", "technical")),
+        func.coalesce(Call.error["no_charge"].astext, "") == "true",
+    )
+    return case((our_fault, 0), else_=func.coalesce(Call.billed_duration_s, Call.duration_s, 0))
 
 
 async def minutes_used(
@@ -224,19 +233,19 @@ async def credits_left(
     return Decimal(await period_allowance(session, org_id, st)) - used
 
 
+async def _lock_credits(session: AsyncSession, org_id: uuid.UUID) -> None:
+    await session.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"credits:{org_id}"))))
+
+
 async def charge_credits(
     session: AsyncSession, org_id: uuid.UUID, amount: int, source: str, now: datetime | None = None
 ) -> None:
-    """Spend `amount` credits now, or refuse (402) when fewer are left. In the caller's
-    transaction, so a failed action that rolls back is not charged."""
+    """Spend `amount` credits now, or refuse (402) when fewer are left. Credits held by calls
+    that are running are not free, and nobody else can spend them until the caller commits. In
+    the caller's transaction, so a failed action that rolls back is not charged."""
     at = now or datetime.now(UTC)
-    if await credits_left(session, org_id, at) < amount:
-        raise AppError(
-            "plan_credits_exhausted",
-            f"This needs {amount} credits and fewer are left this month.",
-            402,
-            {"needed": amount},
-        )
+    await _lock_credits(session, org_id)
+    await require_free_credits(session, org_id, amount, at)
     session.add(
         UsageRecord(
             organization_id=org_id,
@@ -248,6 +257,23 @@ async def charge_credits(
             usage_date=at.date(),
         )
     )
+
+
+async def require_free_credits(
+    session: AsyncSession, org_id: uuid.UUID, amount: int, now: datetime | None = None
+) -> None:
+    """Refuse (402) when fewer than `amount` credits are left, or a running call holds them."""
+    left = await credits_left(session, org_id, now)
+    held = Decimal(await reserved_seconds(session, org_id)) / 60
+    if left - held < amount <= left:
+        raise AppError("plan_credits_held", BLOCK_MESSAGES["credits_held"], 402, {"needed": amount})
+    if left < amount:
+        raise AppError(
+            "plan_credits_exhausted",
+            f"This needs {amount} credits and fewer are left this month.",
+            402,
+            {"needed": amount},
+        )
 
 
 async def credit_value_inr(
@@ -336,7 +362,7 @@ async def reserve_call(
     is left. The call may last no longer than what it holds. False = under a minute is free.
     One at a time per business (advisory lock until the caller commits)."""
     org_id = call.organization_id
-    await session.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"credits:{org_id}"))))
+    await _lock_credits(session, org_id)
     free = await free_call_seconds(session, org_id, now or datetime.now(UTC), call.id)
     if free < MIN_CALL_S:
         return False
@@ -561,23 +587,25 @@ async def period_usage(
 async def daily_minutes(
     session: AsyncSession, org_id: uuid.UUID, start: datetime, end: datetime
 ) -> list[dict[str, object]]:
-    rows = dict(
-        (
-            await session.execute(
-                select(UsageDaily.usage_date, UsageDaily.quantity).where(
-                    UsageDaily.organization_id == org_id,
-                    UsageDaily.metric == CALL_MINUTES,
-                    UsageDaily.usage_date >= start.date(),
-                    UsageDaily.usage_date < end.date(),
-                )
-            )
-        ).all()
+    """For the chart: call minutes per day as the business lives it (its own time zone). Always
+    whole days, also the first and the last: a billing month that starts at midnight UTC starts
+    at 5:30 in the morning in India, and the calls before that belong to the same day."""
+    name = await session.scalar(select(Organization.timezone).where(Organization.id == org_id))
+    zone = ZoneInfo(name or "Asia/Kolkata")
+    day = cast(func.timezone(zone.key, Call.ended_at), Date)
+    d = start.astimezone(zone).date()
+    last = min(end - timedelta(seconds=1), datetime.now(UTC)).astimezone(zone).date()
+    since = datetime.combine(d, time.min, zone)
+    until = datetime.combine(last + timedelta(days=1), time.min, zone)
+    rows = await session.execute(
+        select(day, func.sum(billed_seconds()))
+        .where(Call.organization_id == org_id, Call.ended_at >= since, Call.ended_at < until)
+        .group_by(day)
     )
-    today = datetime.now(UTC).date()
-    out = []
-    d = start.date()
-    while d < end.date() and d <= today:
-        out.append({"day": d.isoformat(), "minutes": float(rows.get(d, 0))})
+    minutes = {on: int(seconds or 0) / 60 for on, seconds in rows.all()}
+    out: list[dict[str, object]] = []
+    while d <= last:
+        out.append({"day": d.isoformat(), "minutes": round(minutes.get(d, 0), 3)})
         d += timedelta(days=1)
     return out
 
@@ -604,10 +632,23 @@ async def last_aggregated(session: AsyncSession, org_id: uuid.UUID) -> datetime 
 ADDONS = {"inbound": "Incoming calls"}
 
 
+async def lock_billing(session: AsyncSession, org_id: uuid.UUID) -> None:
+    """One paid change at a time per business, until the caller commits. What this session had
+    read of the subscription may be old by now: read it again."""
+    await session.get(Organization, org_id, with_for_update=True)
+    await session.scalar(
+        select(Subscription)
+        .where(Subscription.organization_id == org_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
 async def start_plan_period(session: AsyncSession, purchase: CreditPurchase, now: datetime) -> None:
     """A month of a plan was paid. The same plan bought again adds a month at its end. Another
     plan starts now, with a fresh month; bought credits that are not used yet move along."""
     org_id = purchase.organization_id
+    await lock_billing(session, org_id)
     plan = await session.scalar(select(Plan).where(Plan.code == purchase.pack))
     if plan is None:  # plans are hidden, never deleted
         raise AppError("plan_not_found", "There is no such plan.", 404)
@@ -618,14 +659,22 @@ async def start_plan_period(session: AsyncSession, purchase: CreditPurchase, now
         sub.paid_until = add_month(sub.paid_until)
         purchase.ends_at = sub.paid_until
         return
+    await fresh_month(session, org_id, st, sub, now)
+    sub.plan_id, sub.status, sub.cancel_at_period_end = plan.id, "active", False
+    sub.paid_until = sub.current_period_end
+    purchase.starts_at, purchase.ends_at = now, sub.paid_until
+
+
+async def fresh_month(
+    session: AsyncSession, org_id: uuid.UUID, st: PlanState, sub: Subscription, now: datetime
+) -> None:
+    """A new plan starts now with its full credits: what was used, or taken away by the platform
+    admin, belongs to the old plan. Bought credits that are not used yet move along."""
     bought = await bought_credits(session, org_id, st.period_start, st.period_end)
     used = await minutes_used(session, org_id, st.period_start, st.period_end)
     # The plan's own credits are used first.
     keep = int(min(Decimal(bought), max(Decimal(0), st.plan_credits + bought - used)))
-    sub.plan_id, sub.status, sub.cancel_at_period_end = plan.id, "active", False
     sub.current_period_start, sub.current_period_end = now, add_month(now)
-    sub.paid_until = sub.current_period_end
-    purchase.starts_at, purchase.ends_at = now, sub.paid_until
     if keep > 0:
         session.add(
             CreditPurchase(
@@ -639,6 +688,48 @@ async def start_plan_period(session: AsyncSession, purchase: CreditPurchase, now
                 paid_at=now,
             )
         )
+
+
+async def take_back_refunded(session: AsyncSession, purchase: CreditPurchase, now: datetime) -> int:
+    """A credit pack was refunded in full: take away what is not used of it, once. The credits
+    left never go below 0, and a pack from an earlier month has nothing left to take."""
+    org_id = purchase.organization_id
+    await lock_billing(session, org_id)
+    st = await plan_state(session, org_id, now)
+    if purchase.paid_at is None:
+        return 0
+    there = purchase.credits
+    if purchase.paid_at < st.period_start:
+        # Gone with its month, unless a plan bought in that month moved it along.
+        there = 0
+        if month_start(purchase.paid_at) == month_start(st.period_start):
+            moved = await session.scalar(
+                select(func.coalesce(func.sum(CreditPurchase.credits), 0)).where(
+                    CreditPurchase.organization_id == org_id,
+                    CreditPurchase.pack == "carried_over",
+                    CreditPurchase.paid_at >= st.period_start,
+                )
+            )
+            there = min(purchase.credits, int(moved or 0))
+    take = min(there, max(0, math.floor(await credits_left(session, org_id, now))))
+    if take > 0:
+        session.add(
+            CreditPurchase(
+                organization_id=org_id,
+                pack=REFUND,
+                credits=-take,
+                amount_paise=0,
+                currency=purchase.currency,
+                provider_order_id=refund_ref(purchase.id),  # unique: a second one can't be saved
+                status="paid",
+                paid_at=now,
+            )
+        )
+    return take
+
+
+def refund_ref(purchase_id: uuid.UUID) -> str:
+    return f"refund_{purchase_id.hex}"
 
 
 def addon_kind(code: str) -> str:
@@ -685,6 +776,7 @@ async def start_addon_period(
 ) -> None:
     """A paid add-on purchase covers `days` from the later of now and the current end."""
     code = purchase.kind.removeprefix("addon_")
+    await lock_billing(session, purchase.organization_id)
     end = await addon_until(session, purchase.organization_id, code)
     start = end if end is not None and end > now else now
     purchase.starts_at = start

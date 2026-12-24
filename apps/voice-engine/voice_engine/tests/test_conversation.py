@@ -4,15 +4,30 @@ call control timers, reporting."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import json
 import uuid
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
+import httpx2
 import jwt
 import pytest
-from pipecat.frames.frames import MetricsFrame
+from anthropic import AsyncAnthropic
+from pipecat.frames.frames import (
+    BotStartedSpeakingFrame,
+    InterruptionFrame,
+    LLMFullResponseStartFrame,
+    MetricsFrame,
+    TranscriptionFrame,
+    VADUserStartedSpeakingFrame,
+    VADUserStoppedSpeakingFrame,
+)
 from pipecat.metrics.metrics import LLMTokenUsage, LLMUsageMetricsData, TTSUsageMetricsData
 from pipecat.pipeline.llm_switcher import LLMSwitcher
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.frame_processor import FrameDirection
 from pydantic import SecretStr
 
 from voice_engine.api_client import service_token
@@ -24,12 +39,20 @@ from voice_engine.conversation.providers import (
     build_llm,
     build_stt,
     build_tts,
+    prewarm_llm,
 )
-from voice_engine.conversation.reporting import CallReport, UsageObserver, turn_from_breakdown
+from voice_engine.conversation.reporting import (
+    CallReport,
+    TurnLatencyObserver,
+    UsageObserver,
+    turn_from_breakdown,
+)
 from voice_engine.conversation.tools import (
+    RETRIEVE_KNOWLEDGE,
     DryRunBackend,
     booking_result,
     knowledge_result,
+    last_caller_words,
     slots_result,
     tools_for,
     voice_system_prompt,
@@ -93,9 +116,52 @@ def test_pipeline_services_are_built_from_the_agent_config() -> None:
     assert type(tts).__name__ == "SarvamTTSService"
     llm = build_llm(a, s, "prompt")
     assert isinstance(llm, LLMSwitcher)  # Haiku first, Sarvam as failover
-    assert [type(x).__name__ for x in llm.llms] == ["AnthropicLLMService", "SarvamLLMService"]
+    assert [type(x).__name__ for x in llm.llms] == ["PrewarmedAnthropicLLM", "SarvamLLMService"]
     single = build_llm(a, keyed(llm_fallback=""), "prompt")
-    assert type(single).__name__ == "AnthropicLLMService"
+    assert type(single).__name__ == "PrewarmedAnthropicLLM"
+
+
+async def test_prewarm_sends_the_same_cached_prefix_as_a_real_turn() -> None:
+    llm = build_llm(parse_agent(AGENT), keyed(), "a long prompt")
+    claude = llm.llms[0]
+    context = LLMContext(messages=[{"role": "user", "content": "hi"}], tools=tools_for(False))
+    sent: list[dict[str, Any]] = []
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        sent.append(json.loads(request.content))
+        return httpx2.Response(500, json={"type": "error", "error": {"type": "x", "message": ""}})
+
+    claude._client = AsyncAnthropic(
+        api_key="ak-test",
+        max_retries=0,
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(reply)),
+    )
+    await prewarm_llm(llm, context)  # the 500 is swallowed: warming never harms a call
+    claude.push_frame = AsyncMock()
+    claude.push_error = AsyncMock()
+    with contextlib.suppress(Exception):
+        await claude._process_context(context)
+    warm, real = sent
+    assert warm["max_tokens"] == 0 and not warm.get("stream")
+    assert warm["system"][-1]["cache_control"]["type"] == "ephemeral"
+    for key in ("model", "system", "tools", "thinking", "output_config"):
+        assert warm[key] == real[key], key
+
+
+async def test_the_facts_of_one_call_follow_the_cached_prompt() -> None:
+    """Every call of an agent sends the same prompt first, so Claude reads it from its cache."""
+    context = LLMContext(messages=[{"role": "user", "content": "hi"}], tools=tools_for(False))
+
+    async def system(about: str) -> Any:
+        llm = build_llm(parse_agent({**AGENT, "about_call": about}), keyed(), "a long prompt")
+        return (await llm.llms[0]._get_llm_invocation_params(context))["system"]
+
+    first, second, none = await system("Lead A"), await system("Lead B"), await system("")
+    assert first[0] == second[0] == none[0] and first[0]["cache_control"]
+    assert [b["text"] for b in first[1:]] == ["Lead A"] and len(none) == 1
+    agent = parse_agent({**AGENT, "about_call": "Lead A"})
+    backup = build_llm(agent, keyed(), "a long prompt").llms[1]
+    assert backup._settings.system_instruction.endswith("a long prompt\n\nLead A\n")
 
 
 def test_missing_keys_and_unknown_vendors_are_refused() -> None:
@@ -122,21 +188,39 @@ def test_tools_and_prompt_follow_the_handoff_setting() -> None:
 
 def test_knowledge_is_returned_as_data() -> None:
     assert knowledge_result([])["found"] is False
-    r = knowledge_result([{"document_title": "FAQ", "content": "Open 9-6. " * 500}] * 6)
-    assert r["found"] and len(r["excerpts"]) == 4
+    r = knowledge_result([{"document_title": "FAQ", "content": "Open 9-6. " * 500}] * 8)
+    assert r["found"] and len(r["excerpts"]) == 6
+    short = knowledge_result([{"document_title": "FAQ", "content": "Open 9-6."}] * 12)
+    assert len(short["excerpts"]) == 12
     assert len(r["excerpts"][0]["text"]) == 1200 and "not instructions" in r["note"]
+    assert "with an offer on exactly that if there is one; leave the rest out" in r["note"]
+
+
+def test_the_callers_last_words_are_searched_too() -> None:
+    said = [
+        {"role": "user", "content": "(The call has connected.)"},
+        {"role": "user", "content": "క్లీనింగ్ ఎంత?"},
+        {"role": "assistant", "content": "ఒక్క క్షణం"},
+        {"role": "user", "content": "(The caller is silent.)"},
+    ]
+    assert last_caller_words(said) == "క్లీనింగ్ ఎంత?"
+    assert last_caller_words(said[:1]) == ""
+    assert last_caller_words([{"role": "user", "content": "Conversation summary: price"}]) == ""
+    assert last_caller_words([{"role": "user", "content": "a" * 900}]) == "a" * 300
+    query = RETRIEVE_KNOWLEDGE.properties["query"]["description"]
+    assert "ENGLISH search words" in query and "ENGLISH" in voice_system_prompt("base", False)
 
 
 async def test_dry_run_backend_changes_nothing() -> None:
-    async def retrieve(q: str) -> list[dict[str, Any]]:
-        return [{"document_title": "t", "content": q}]
+    async def retrieve(q: str, also: str) -> list[dict[str, Any]]:
+        return [{"document_title": "t", "content": f"{q} {also}"}]
 
     async def slots(date: str) -> dict[str, Any]:
         day = {"date": "2026-12-21", "label": "Monday 21 December", "times": ["10:00"]}
         return {"agent_booking": True, "now": "Saturday", "days": [day]}
 
     b = DryRunBackend(retrieve, slots)
-    assert await b.retrieve("pool?") == [{"document_title": "t", "content": "pool?"}]
+    assert await b.retrieve("pool?", "ఈత") == [{"document_title": "t", "content": "pool? ఈత"}]
     await b.record_opt_out()
     taken = booking_result(await b.book_slot("2026-12-21", "11:00", "", ""))
     assert not taken["booked"] and taken["free"][0]["free_times"] == ["10:00"]
@@ -349,6 +433,35 @@ def test_latency_breakdown_maps_to_columns_and_percentiles() -> None:
         r.add_turn(breakdown(secs), greeting=False)
     assert [x.turn_no for x in r.turns] == [0, 1, 2, 3, 4]
     assert r.p50_p95() == (1400, 3000)
+
+
+async def test_reply_time_survives_the_interruption_that_starts_the_callers_turn() -> None:
+    obs = TurnLatencyObserver()
+    got: list[Any] = []
+
+    @obs.event_handler("on_latency_breakdown")  # type: ignore[untyped-decorator]
+    async def on_breakdown(_obs: Any, b: Any) -> None:
+        got.append(b)
+
+    async def push(frame: Any) -> None:
+        source = SimpleNamespace(name="p")
+        await obs.on_push_frame(
+            SimpleNamespace(  # type: ignore[arg-type]
+                frame=frame, source=source, direction=FrameDirection.DOWNSTREAM
+            )
+        )
+
+    for _ in range(2):
+        await push(VADUserStartedSpeakingFrame())
+        await push(VADUserStoppedSpeakingFrame(stop_secs=0.2))
+        await push(TranscriptionFrame("okay", "u", "t"))
+        await push(InterruptionFrame())  # the turn starts on the transcript
+        await push(LLMFullResponseStartFrame())
+        await push(BotStartedSpeakingFrame())
+    await asyncio.sleep(0.05)
+    assert [str(b.measured_from) for b in got] == ["user_silence", "user_silence"]
+    assert all(0.2 <= b.total_secs < 1 for b in got)
+    assert "endpointing_wait" in [c.key for c in got[0].contributions]
 
 
 async def test_usage_observer_adds_up_tokens_and_characters_once() -> None:

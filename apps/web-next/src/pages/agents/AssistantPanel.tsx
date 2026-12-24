@@ -8,6 +8,7 @@ import { updateAgent, type Agent, type AgentConfig } from "../../api/agents";
 import { ApiError, errorLines } from "../../api/client";
 import { Button, Drawer, IconButton, Notice, cn } from "../../components/kit";
 import { useDictation } from "../../lib/dictation";
+import { changedLines, show } from "./changedLines";
 import { speechLang, uiLanguage } from "../home/builderBrief";
 
 type Status = "pending" | "applied" | "discarded" | "undone";
@@ -23,28 +24,33 @@ interface Message {
 
 const SUGGESTIONS = ["shorterGreeting", "addStep", "collectCity", "formal", "objection"] as const;
 
-/** A value from the agent config, as short readable text for the before/after view. */
-function show(value: unknown): string {
-  if (value == null || value === "") return "—";
-  if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
-  if (Array.isArray(value)) {
-    if (value.length === 0) return "—";
-    return value
-      .map((v, i) => {
-        if (typeof v === "string") return `• ${v}`;
-        const o = v as Record<string, unknown>;
-        const head = o.label ?? o.objection ?? `#${i + 1}`;
-        const tail = o.instructions ?? o.response ?? o.hint ?? "";
-        return `• ${String(head)}${tail ? `: ${String(tail)}` : ""}`;
-      })
-      .join("\n");
-  }
-  return JSON.stringify(value, null, 1);
-}
-
 function Change({ field, before, after }: { field: string; before: unknown; after: unknown }) {
   const { t } = useTranslation();
+  /** Languages by name, not by code. */
+  const named = (v: unknown) => (field === "languages" && Array.isArray(v) ? v.map((c) => t(`languages.${String(c)}`, { defaultValue: String(c) })) : v);
+  const list = Array.isArray(before) && Array.isArray(after);
+  const diff = changedLines(named(before), named(after));
+  if (list && diff.removed.length + diff.added.length > 0)
+    return (
+      <div className="rounded-control border border-line">
+        <div className="border-b border-line bg-surface-2 px-3 py-1.5 text-xs font-semibold">{t(`builder.assistant.fields.${field}`, { defaultValue: field })}</div>
+        <div className="space-y-2 p-2.5 text-[13px]">
+          {diff.removed.length > 0 && (
+            <div>
+              <div className="mb-1 text-[11px] font-semibold text-muted uppercase">{t("builder.assistant.removed")}</div>
+              <p className="whitespace-pre-wrap text-muted line-through decoration-bad/40">{diff.removed.join("\n")}</p>
+            </div>
+          )}
+          {diff.added.length > 0 && (
+            <div className="rounded-control bg-ok-bg/40 p-2">
+              <div className="mb-1 text-[11px] font-semibold text-ok uppercase">{t("builder.assistant.added")}</div>
+              <p className="whitespace-pre-wrap">{diff.added.join("\n")}</p>
+            </div>
+          )}
+          <p className="text-xs text-muted">{t("builder.assistant.restSame")}</p>
+        </div>
+      </div>
+    );
   return (
     <div className="rounded-control border border-line">
       <div className="border-b border-line bg-surface-2 px-3 py-1.5 text-xs font-semibold">
@@ -53,11 +59,11 @@ function Change({ field, before, after }: { field: string; before: unknown; afte
       <div className="grid gap-px bg-line sm:grid-cols-2">
         <div className="bg-surface p-2.5">
           <div className="mb-1 text-[11px] font-semibold text-muted uppercase">{t("builder.assistant.before")}</div>
-          <p className="text-[13px] whitespace-pre-wrap text-muted line-through decoration-bad/40">{show(before)}</p>
+          <p className="text-[13px] whitespace-pre-wrap text-muted line-through decoration-bad/40">{show(named(before))}</p>
         </div>
         <div className="bg-ok-bg/40 p-2.5">
           <div className="mb-1 text-[11px] font-semibold text-ok uppercase">{t("builder.assistant.after")}</div>
-          <p className="text-[13px] whitespace-pre-wrap">{show(after)}</p>
+          <p className="text-[13px] whitespace-pre-wrap">{show(named(after))}</p>
         </div>
       </div>
     </div>
@@ -65,11 +71,17 @@ function Change({ field, before, after }: { field: string; before: unknown; afte
 }
 
 /** Change the agent by chat: the reply comes with a proposal you apply (saved as the draft) or discard. */
-export function AssistantPanel({ agent, dirty, open, onClose }: { agent: Agent; dirty: boolean; open: boolean; onClose: () => void }) {
+export function AssistantPanel({ agent, dirty, request = "", open, onClose }: { agent: Agent; dirty: boolean; request?: string; open: boolean; onClose: () => void }) {
   const { t, i18n } = useTranslation();
   const qc = useQueryClient();
   const id = useId();
   const [text, setText] = useState("");
+  // A request another tab typed for the owner: they still press Send.
+  const [asked, setAsked] = useState("");
+  if (open && request !== asked) {
+    setAsked(request);
+    if (request) setText(request);
+  }
   const [messages, setMessages] = useState<Message[]>([]);
   const nextId = useRef(1);
   const end = useRef<HTMLDivElement>(null);
@@ -141,6 +153,7 @@ export function AssistantPanel({ agent, dirty, open, onClose }: { agent: Agent; 
                 {t("builder.assistant.intro")}
               </p>
               <p className="mt-1 text-muted">{t("builder.assistant.introBody")}</p>
+              <p className="mt-1 text-xs text-muted">{t("builder.usesCredits")}</p>
               <div className="mt-3 flex flex-wrap gap-2">
                 {SUGGESTIONS.map((s) => (
                   <button

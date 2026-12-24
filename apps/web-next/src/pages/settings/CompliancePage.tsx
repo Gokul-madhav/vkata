@@ -19,10 +19,11 @@ import {
   type KycStatus,
   type PhoneNumber,
 } from "../../api/compliance";
-import { addSuppression, listSuppressions, removeSuppression } from "../../api/contacts";
+import { addSuppression, eraseByPhone, listSuppressions, removeSuppression } from "../../api/contacts";
 import { useAuth } from "../../auth/AuthProvider";
 import {
   Button,
+  Checkbox,
   cn,
   ConfirmDialog,
   ErrorState,
@@ -38,9 +39,10 @@ import {
   useToast,
   type Tone,
 } from "../../components/kit";
-import { dateOnly, dateTime } from "../../lib/format";
+import { clockTime, dateOnly, dateTime } from "../../lib/format";
 import { needsDlt, numberProblems, stepsLeft } from "../../lib/readiness";
 
+const spoken = (w: { start: string; end: string }) => ({ start: clockTime(w.start), end: clockTime(w.end) });
 const hhmm = (v: string | null | undefined) => (v ? v.slice(0, 5) : "");
 const orNull = (s: string | null | undefined) => (s?.trim() ? s.trim() : null);
 const KYC: KycStatus[] = ["not_started", "submitted", "approved", "rejected"];
@@ -124,7 +126,7 @@ function RowForm({
   children,
 }: {
   label: string;
-  hint?: string;
+  hint?: ReactNode;
   onSubmit: () => void;
   onCancel: () => void;
   saving: boolean;
@@ -204,13 +206,15 @@ function KycForm({ profile, onDone, platformReview }: PartProps & { platformRevi
   const [doc, setDoc] = useState(profile.kyc_document_type ?? "");
   const [ref, setRef] = useState(profile.kyc_reference ?? "");
   const [status, setStatus] = useState(profile.kyc_status);
+  // A GST number has a fixed shape: 2 digits, the 10-letter PAN, then 3 more characters.
+  const badGst = doc === "gst" && ref.trim() !== "" && !/^\d{2}[A-Z]{5}\d{4}[A-Z][0-9A-Z]Z[0-9A-Z]$/i.test(ref.trim());
   const changed = doc !== (profile.kyc_document_type ?? "") || ref.trim() !== (profile.kyc_reference ?? "");
   return (
     <RowForm
       label={t("compliance.kycTitle")}
       hint={platformReview ? t("compliance.reviewedByVakta") : undefined}
       submit={platformReview ? t("compliance.sendForCheck") : t("common.save")}
-      disabled={platformReview && (!doc || !ref.trim() || (!changed && profile.kyc_status !== "not_started"))}
+      disabled={(badGst && changed) || (platformReview && (!doc || !ref.trim() || (!changed && profile.kyc_status !== "not_started")))}
       saving={save.isPending}
       error={save.error}
       onCancel={onDone}
@@ -236,7 +240,7 @@ function KycForm({ profile, onDone, platformReview }: PartProps & { platformRevi
             </Select>
           )}
         </Field>
-        <Field label={t("compliance.f.kyc_reference")}>{(p) => <Input {...p} value={ref} maxLength={100} onChange={(e) => setRef(e.target.value)} />}</Field>
+        <Field label={t("compliance.f.kyc_reference")} error={badGst ? t("compliance.badGst") : undefined}>{(p) => <Input {...p} value={ref} maxLength={100} onChange={(e) => setRef(e.target.value)} />}</Field>
         {!platformReview && (
           <Field label={t("compliance.f.kyc_status")}>
             {(p) => (
@@ -424,6 +428,7 @@ function NumberRow({
                 {t(`compliance.problem.${p}`)}
               </span>
             ))}
+            {n.dlt_header_status === "rejected" && n.reject_reason && <span className="block">{t("compliance.rejectedWhy", { reason: n.reject_reason })}</span>}
           </span>
         )
       }
@@ -499,7 +504,14 @@ function AddNumber({ onDone }: { onDone: () => void }) {
     <div className="vk-rise py-5">
       <RowForm
         label={t("compliance.addNumber")}
-        hint={t("compliance.numbersKinds")}
+        hint={
+          <>
+            {t("compliance.numbersKinds")}{" "}
+            <a href="/contact" target="_blank" rel="noreferrer" className="font-medium text-accent hover:underline">
+              {t("compliance.needNumber")}
+            </a>
+          </>
+        }
         submit={t("compliance.addNumberShort")}
         disabled={!number.trim()}
         saving={add.isPending}
@@ -523,19 +535,24 @@ function AddNumber({ onDone }: { onDone: () => void }) {
 
 // ---- do-not-call list ----
 
-function AddDnc({ onDone }: { onDone: () => void }) {
+function AddDnc({ isAdmin, onDone }: { isAdmin: boolean; onDone: () => void }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const toast = useToast();
   const [phone, setPhone] = useState("");
   const [reason, setReason] = useState<"opt_out" | "complaint" | "manual">("manual");
   const [note, setNote] = useState("");
+  const [erase, setErase] = useState(false);
   const add = useMutation({
-    mutationFn: () => addSuppression({ phone, reason, note }),
-    onSuccess: (r) => {
+    mutationFn: async () => {
+      if (erase) return t((await eraseByPhone(phone)).found ? "compliance.erased" : "compliance.nothingHeld");
+      const r = await addSuppression({ phone, reason, note });
+      return t("compliance.added", { consents: r.consents_revoked, calls: r.calls_cancelled });
+    },
+    onSuccess: (message) => {
       void qc.invalidateQueries({ queryKey: ["suppressions"] });
       void qc.invalidateQueries({ queryKey: ["contacts"] });
-      toast(t("compliance.added", { consents: r.consents_revoked, calls: r.calls_cancelled }), "ok");
+      toast(message, "ok");
       onDone();
     },
   });
@@ -543,7 +560,7 @@ function AddDnc({ onDone }: { onDone: () => void }) {
     <div className="vk-rise py-5">
       <RowForm
         label={t("compliance.addDnc")}
-        submit={t("compliance.addNumberShort")}
+        submit={t(erase ? "compliance.eraseSubmit" : "compliance.addNumberShort")}
         disabled={!phone.trim()}
         saving={add.isPending}
         error={add.error}
@@ -554,7 +571,7 @@ function AddDnc({ onDone }: { onDone: () => void }) {
           <Field label={t("contacts.phone")}>{(p) => <Input {...p} value={phone} required autoFocus inputMode="tel" onChange={(e) => setPhone(e.target.value)} />}</Field>
           <Field label={t("compliance.reason")}>
             {(p) => (
-              <Select {...p} value={reason} onChange={(e) => setReason(e.target.value as typeof reason)}>
+              <Select {...p} value={reason} disabled={erase} onChange={(e) => setReason(e.target.value as typeof reason)}>
                 {(["manual", "opt_out", "complaint"] as const).map((r) => (
                   <option key={r} value={r}>
                     {t(`compliance.reasons.${r}`)}
@@ -564,9 +581,15 @@ function AddDnc({ onDone }: { onDone: () => void }) {
             )}
           </Field>
           <Field label={t("compliance.note")} hint={t("compliance.ifAny")}>
-            {(p) => <Input {...p} value={note} onChange={(e) => setNote(e.target.value)} />}
+            {(p) => <Input {...p} value={note} disabled={erase} onChange={(e) => setNote(e.target.value)} />}
           </Field>
         </div>
+        {isAdmin && (
+          <div>
+            <Checkbox label={t("compliance.eraseToo")} checked={erase} onChange={(e) => setErase(e.target.checked)} />
+            {erase && <p className="mt-1.5 text-sm text-warn">{t("compliance.eraseHint")}</p>}
+          </div>
+        )}
       </RowForm>
     </div>
   );
@@ -577,11 +600,14 @@ function DoNotCall({ canEdit, isAdmin, adding, setAdding }: { canEdit: boolean; 
   const qc = useQueryClient();
   const [search, setSearch] = useState("");
   const list = useQuery({ queryKey: ["suppressions", search], queryFn: () => listSuppressions(search) });
+  const [leaving, setLeaving] = useState<{ id: string; number: string } | null>(null);
+  const [why, setWhy] = useState("");
   const remove = useMutation({
     mutationFn: removeSuppression,
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["suppressions"] });
       void qc.invalidateQueries({ queryKey: ["contacts"] });
+      setLeaving(null);
     },
   });
   const items = list.data?.items ?? [];
@@ -598,7 +624,7 @@ function DoNotCall({ canEdit, isAdmin, adding, setAdding }: { canEdit: boolean; 
         )
       }
     >
-      {adding && <AddDnc onDone={() => setAdding(false)} />}
+      {adding && <AddDnc isAdmin={isAdmin} onDone={() => setAdding(false)} />}
       {(search || items.length > 5) && (
         <div className="my-3">
           <SearchBox label={t("compliance.searchNumbers")} placeholder={t("compliance.searchNumbers")} value={search} onSearch={setSearch} />
@@ -626,8 +652,11 @@ function DoNotCall({ canEdit, isAdmin, adding, setAdding }: { canEdit: boolean; 
                   size="sm"
                   variant="ghost"
                   aria-label={t("compliance.removeNumber", { number: s.phone_e164 })}
-                  onClick={() => remove.mutate(s.id)}
-                  disabled={remove.isPending}
+                  onClick={() => {
+                    remove.reset();
+                    setWhy("");
+                    setLeaving({ id: s.id, number: s.phone_e164 });
+                  }}
                 >
                   {t("common.remove")}
                 </Button>
@@ -636,7 +665,21 @@ function DoNotCall({ canEdit, isAdmin, adding, setAdding }: { canEdit: boolean; 
           ))}
         </ul>
       )}
-      <Notice tone="bad" className="mt-3" lines={remove.isError ? errorLines(remove.error) : []} />
+      <ConfirmDialog
+        open={leaving !== null}
+        onClose={() => setLeaving(null)}
+        onConfirm={() => leaving && remove.mutate({ id: leaving.id, reason: why })}
+        title={t("compliance.removeTitle", { number: leaving?.number })}
+        confirmLabel={t("common.remove")}
+        danger
+        busy={remove.isPending || why.trim().length < 3}
+        error={remove.error}
+      >
+        <p className="mb-4">{t("compliance.removeBody")}</p>
+        <Field label={t("compliance.removeWhy")} hint={t("compliance.removeWhyHint")}>
+          {(p) => <Input {...p} value={why} required maxLength={300} onChange={(e) => setWhy(e.target.value)} />}
+        </Field>
+      </ConfirmDialog>
     </Block>
   );
 }
@@ -662,7 +705,7 @@ function Readiness({ left, waiting }: { left: number; waiting: boolean }) {
 function Rules({ r }: { r: ComplianceReference }) {
   const { t } = useTranslation();
   const rules = [
-    { icon: Clock, title: t("compliance.rule.hours", r.platform_window), body: t("compliance.rule.hoursBody") },
+    { icon: Clock, title: t("compliance.rule.hours", spoken(r.platform_window)), body: t("compliance.rule.hoursBody") },
     {
       icon: CalendarCheck,
       title: t("compliance.rule.consent"),
@@ -733,6 +776,13 @@ function Content({
                     {t(p.kyc_status === "not_started" ? "compliance.toDo" : p.kyc_status === "submitted" && review ? "compliance.checking" : `compliance.kyc.${p.kyc_status}`)}
                   </StatusPill>
                 }
+                extra={
+                  p.kyc_status === "rejected" && (
+                    <span className="mt-1.5 block text-sm">
+                      {p.kyc_reject_reason ? t("compliance.rejectedWhy", { reason: p.kyc_reject_reason }) : t("compliance.rejectedNoWhy")}
+                    </span>
+                  )
+                }
                 open={open === "kyc"}
                 onToggle={toggle("kyc")}
               >
@@ -797,9 +847,9 @@ function Content({
                 title={t("compliance.hoursTitle")}
                 line={
                   hours
-                    ? t("compliance.hoursLine", { start: hhmm(p.calling_window_start), end: hhmm(p.calling_window_end) })
+                    ? t("compliance.hoursLine", { start: clockTime(p.calling_window_start ?? ""), end: clockTime(p.calling_window_end ?? "") })
                     : r
-                      ? t("compliance.hoursFull", r.platform_window)
+                      ? t("compliance.hoursFull", spoken(r.platform_window))
                       : undefined
                 }
                 open={open === "hours"}

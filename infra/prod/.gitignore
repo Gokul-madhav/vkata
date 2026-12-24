@@ -1,0 +1,3 @@
+# The repo ignores every .env.*; the example has no real values and must be committed.
+!.env.production.example
+.env.production

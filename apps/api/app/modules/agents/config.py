@@ -124,7 +124,7 @@ class AgentConfig(_Strict):
     primary_objective: LongText = ""
     system_instructions: LongText = ""
     # Language and voice. The first language is the one the call starts in.
-    languages: list[LanguageCode] = Field(default_factory=_default_languages, max_length=6)
+    languages: list[LanguageCode] = Field(default_factory=_default_languages, max_length=11)
     voices: dict[LanguageCode, str] = Field(default_factory=dict)
     speaking_speed: float = Field(default=1.0, ge=0.5, le=2.0)
     audio_format: AudioFormat = "mulaw_8k"

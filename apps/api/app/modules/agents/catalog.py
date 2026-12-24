@@ -10,7 +10,20 @@ from typing import Literal
 
 from app.modules.agents.sarvam_voices import RECOMMENDED, voice_library
 
-LanguageCode = Literal["en-IN", "hi-IN", "te-IN", "ta-IN", "kn-IN", "ml-IN"]
+# Every language Sarvam's voices speak (bulbul:v4-flash). Odia is "od-IN", as in Sarvam's TTS.
+LanguageCode = Literal[
+    "en-IN",
+    "hi-IN",
+    "te-IN",
+    "ta-IN",
+    "kn-IN",
+    "ml-IN",
+    "bn-IN",
+    "mr-IN",
+    "gu-IN",
+    "pa-IN",
+    "od-IN",
+]
 LANGUAGES: dict[str, str] = {
     "en-IN": "English",
     "hi-IN": "Hindi",
@@ -18,6 +31,11 @@ LANGUAGES: dict[str, str] = {
     "ta-IN": "Tamil",
     "kn-IN": "Kannada",
     "ml-IN": "Malayalam",
+    "bn-IN": "Bengali",
+    "mr-IN": "Marathi",
+    "gu-IN": "Gujarati",
+    "pa-IN": "Punjabi",
+    "od-IN": "Odia",
 }
 
 AmbientSound = Literal[
@@ -64,13 +82,19 @@ TTS_MODELS: dict[str, dict[str, str]] = {
 # agent whatever its languages are (ids, styles and recommendations: sarvam_voices.py).
 VOICE_LIBRARY: dict[str, dict[str, object]] = voice_library()
 # The default voice per language (first in its list): en/hi/te picked in the spike by listening.
+# The others are Sarvam's own voices for that language, not yet checked by a native listener.
 _DEFAULT_VOICE: dict[str, str] = {
     "en-IN": "simran_en_conversation",
     "hi-IN": "ritu_hi_conversation",
     "te-IN": "kavitha_te_conversation",
-    "ta-IN": "kavitha_te_conversation",
+    "ta-IN": "nila_ta_customer",
     "kn-IN": "chaitra_kn_conversation",
-    "ml-IN": "kavitha_te_conversation",
+    "ml-IN": "nimisha_ml_companion",
+    "bn-IN": "roopa_bn_conversational",
+    "mr-IN": "ishita_mr_conversational",
+    "gu-IN": "pooja_gu_conversational",
+    "pa-IN": "anand_pa_conversation",
+    "od-IN": "ipsita_or_customer",
 }
 
 

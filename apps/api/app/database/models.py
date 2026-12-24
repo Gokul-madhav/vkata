@@ -3,7 +3,7 @@
 from app.common.idempotency import IdempotencyKey
 from app.modules.agents.models import Agent, AgentVersion
 from app.modules.analysis.models import AnalysisCorrection, AnalysisQueue, CallAnalysis
-from app.modules.appointments.models import Appointment
+from app.modules.appointments.models import Appointment, BookingLink
 from app.modules.audit.models import AuditLog
 from app.modules.auth.models import RefreshToken, User
 from app.modules.billing.models import Plan, Subscription, UsageDaily
@@ -43,6 +43,7 @@ __all__ = [
     "AnalysisQueue",
     "Appointment",
     "AuditLog",
+    "BookingLink",
     "Call",
     "CallAnalysis",
     "CallEvent",

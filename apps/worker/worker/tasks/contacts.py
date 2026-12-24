@@ -10,15 +10,37 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from datetime import UTC, datetime
 
 from app.common.storage import ObjectStorage
 from app.core.settings import ApiSettings
 from app.database import models as _models  # noqa: F401  (every table, so foreign keys resolve)
 from app.database.session import create_engine, create_sessionmaker
+from app.modules.contacts.import_files import delete_files
 from app.modules.contacts.imports import run_import
 from worker.celery_app import celery_app
 
 log = logging.getLogger(__name__)
+
+
+async def run_clean(settings: ApiSettings, organization_id: str) -> int:
+    engine = create_engine(settings, pooled=False)
+    try:
+        stats = await delete_files(
+            create_sessionmaker(engine),
+            ObjectStorage.from_settings(settings),
+            datetime.now(UTC),
+            uuid.UUID(organization_id),
+        )
+        return stats.files + stats.reports
+    finally:
+        await engine.dispose()
+
+
+@celery_app.task(name="contacts.clean_files", acks_late=True, soft_time_limit=600, time_limit=660)
+def clean_files(organization_id: str) -> int:
+    """After an erasure: contact files that name this person go now, not within the hour."""
+    return asyncio.run(run_clean(ApiSettings(), organization_id))
 
 
 async def run(settings: ApiSettings, organization_id: str, import_id: str) -> str:

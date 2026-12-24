@@ -185,11 +185,19 @@ export function saveBlob(blob: Blob, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** What the api writes over deleted personal data, in words. */
+const MARKS: Record<string, string> = { "[erased]": "common.erasedText", "[deleted: too old]": "common.expiredText" };
+const inWords = (_key: string, value: unknown) =>
+  typeof value === "string" && Object.hasOwn(MARKS, value) ? i18n.t(MARKS[value] as string) : value;
+
 export async function apiRequest<T>(method: string, path: string, options: ApiRequestOptions = {}): Promise<T> {
   const requestId = newRequestId();
   const response = await sendWithRefresh(method, path, options, requestId);
   if (response.status === 204) return undefined as T;
-  const body: unknown = await response.json().catch(() => null);
+  const body: unknown = await response
+    .text()
+    .then((text) => JSON.parse(text, inWords) as unknown)
+    .catch(() => null);
   if (response.ok || options.acceptStatuses?.includes(response.status)) {
     return body as T;
   }
@@ -226,8 +234,11 @@ export function errorLines(error: unknown): string[] {
     return [error.message, ...reasons.map((r) => r.message ?? "Blocked")];
   }
   if (Array.isArray(d)) {
-    return (d as { loc?: unknown[]; msg?: string }[]).map((x) => {
-      const field = x.loc?.filter((p) => p !== "body").join(".");
+    return (d as { loc?: unknown[]; msg?: string; type?: string }[]).map((x) => {
+      // Our own sentences ("Not a valid Indian phone number") say what is wrong by themselves.
+      if (x.type === "value_error" && x.msg) return x.msg;
+      const name = x.loc?.filter((p) => typeof p === "string" && p !== "body").at(-1) as string | undefined;
+      const field = name && `${name.charAt(0).toUpperCase()}${name.slice(1).replaceAll("_", " ")}`;
       return field ? `${field}: ${x.msg ?? "invalid"}` : (x.msg ?? "Invalid value");
     });
   }

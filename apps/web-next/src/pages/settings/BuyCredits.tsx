@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Coins, Lock, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 
 import { createCreditOrder, listCreditPacks, verifyCreditPayment, type CreditPack } from "../../api/billing";
 import { errorLines } from "../../api/client";
@@ -60,7 +61,12 @@ export function BuyCredits({ canBuy }: { canBuy: boolean }) {
       }
     >
       <p className="mb-4 text-sm text-muted">{t("buy.subtitle")}</p>
-      {!packs.data.enabled && <Notice tone="info" title={t("buy.offTitle")} lines={[t("buy.off")]} />}
+      {!packs.data.enabled && <Notice tone="info" title={t("buy.offTitle")}>
+          {t("buy.off")}{" "}
+          <Link to="/contact" className="font-medium text-accent hover:underline">
+            {t("buy.contact")}
+          </Link>
+        </Notice>}
       {msg && <Notice tone={msg.tone === "ok" ? "ok" : "bad"} lines={[msg.text]} />}
       <div className="mt-3 grid gap-3 sm:grid-cols-3">
         {packs.data.packs.map((p) => {
@@ -92,24 +98,29 @@ export function BuyCredits({ canBuy }: { canBuy: boolean }) {
                 ₹{inr(p.rupees)}
                 <span className="ml-1.5 text-xs font-normal text-muted">{t("buy.perCredit", { v: (p.rupees / p.credits).toFixed(2) })}</span>
               </p>
-              <Button
-                variant={featured ? "primary" : "secondary"}
-                disabled={!canBuy || !packs.data.enabled || buy.isPending || verify.isPending}
-                onClick={() => {
-                  setMsg(null);
-                  buy.mutate(p);
-                }}
-              >
-                {buy.isPending && buy.variables?.code === p.code ? t("buy.opening") : t("buy.buy")}
-              </Button>
+              {canBuy && (
+                <Button
+                  variant={featured ? "primary" : "secondary"}
+                  disabled={!packs.data.enabled || buy.isPending || verify.isPending}
+                  onClick={() => {
+                    setMsg(null);
+                    buy.mutate(p);
+                  }}
+                >
+                  {buy.isPending && buy.variables?.code === p.code ? t("buy.opening") : t("buy.buy")}
+                </Button>
+              )}
             </div>
           );
         })}
       </div>
-      <div className="mt-4">
-        <AgreeLine k="buy.agree" />
-      </div>
-      {!canBuy && <p className="mt-3 text-xs text-muted">{t("buy.adminsOnly")}</p>}
+      {canBuy ? (
+        <div className="mt-4">
+          <AgreeLine k="buy.agree" />
+        </div>
+      ) : (
+        <p className="mt-4 text-sm text-muted">{t("buy.adminsOnly")}</p>
+      )}
       {verify.isPending && <p className="mt-3 text-sm text-muted">{t("buy.verifying")}</p>}
     </Card>
   );

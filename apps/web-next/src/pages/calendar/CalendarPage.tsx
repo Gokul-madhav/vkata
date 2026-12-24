@@ -1,8 +1,8 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, Bot, ChevronLeft, ChevronRight, Clock, Phone, Plus } from "lucide-react";
+import { Ban, Bot, ChevronLeft, ChevronRight, Clock, Globe, Phone, Plus, Share2 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 
 import { atLeast } from "../../api/auth";
 import { getCalendar, getFreeSlots, updateBooking, type Booking, type CalendarData } from "../../api/calendar";
@@ -10,6 +10,7 @@ import { errorLines } from "../../api/client";
 import { useAuth } from "../../auth/AuthProvider";
 import { Badge, Button, Card, ErrorState, IconButton, LoadingBlock, Notice, PageHeader, StatusPill, cn } from "../../components/kit";
 import { addMonths, formatDay, formatTime, monthGrid } from "../../lib/days";
+import { BookingLinkDialog } from "./BookingLinkDialog";
 import { BookingDialog, HoursDrawer, type BookingDraft } from "./dialogs";
 
 /** Agents book during live calls, so the page keeps itself fresh. */
@@ -58,7 +59,7 @@ function Month({
               className={cn(
                 "flex min-h-16 min-w-0 flex-col gap-1 border-r border-b border-line p-1.5 text-left transition-colors hover:bg-surface-2 sm:min-h-26 [&:nth-child(7n)]:border-r-0",
                 closed && "bg-surface-2/50",
-                d.slice(0, 7) !== month.slice(0, 7) && "opacity-45",
+                d.slice(0, 7) !== month.slice(0, 7) && "bg-surface-2/60 text-muted",
                 d === selected && "bg-accent-soft ring-2 ring-accent ring-inset",
               )}
             >
@@ -118,6 +119,12 @@ function BookingRow({ b, canEdit, onEdit }: { b: Booking; canEdit: boolean; onEd
           <Badge>
             <Bot className="mr-1 size-3" aria-hidden />
             {t("calendar.byAgent")}
+          </Badge>
+        )}
+        {b.source === "booking_page" && (
+          <Badge>
+            <Globe className="mr-1 size-3" aria-hidden />
+            {t("calendar.byCustomer")}
           </Badge>
         )}
         {b.status === "completed" && <StatusPill tone="ok">{t("calendar.status.completed")}</StatusPill>}
@@ -208,7 +215,10 @@ export function CalendarPage() {
   const [month, setMonth] = useState(browserDay);
   const [picked, setPicked] = useState<string | null>(null);
   const [draft, setDraft] = useState<BookingDraft | null>(null);
-  const [hoursOpen, setHoursOpen] = useState(false);
+  const [params] = useSearchParams();
+  // "?hours=1": a link from elsewhere straight to the booking hours.
+  const [hoursOpen, setHoursOpen] = useState(canSetHours && params.has("hours"));
+  const [linkOpen, setLinkOpen] = useState(false);
 
   const days = monthGrid(month);
   const from = days[0] ?? month;
@@ -237,6 +247,9 @@ export function CalendarPage() {
         subtitle={t("calendar.subtitle")}
         actions={
           <>
+            <Button variant="secondary" icon={<Share2 className="size-4" aria-hidden />} onClick={() => setLinkOpen(true)}>
+              {t("calendar.link.share")}
+            </Button>
             {canSetHours && (
               <Button variant="secondary" icon={<Clock className="size-4" aria-hidden />} disabled={!q.data} onClick={() => setHoursOpen(true)}>
                 {t("calendar.hours")}
@@ -309,6 +322,7 @@ export function CalendarPage() {
           }}
         />
       )}
+      {linkOpen && <BookingLinkDialog business={org?.organization_name ?? ""} canManage={canSetHours} onClose={() => setLinkOpen(false)} />}
       {hoursOpen && q.data && <HoursDrawer settings={q.data.settings} onClose={() => setHoursOpen(false)} />}
     </>
   );

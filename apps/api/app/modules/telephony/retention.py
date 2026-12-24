@@ -2,6 +2,8 @@
 
 - Recordings: `organizations.recording_retention_days` (15) after the call was recorded: our file
   and the phone company's copy. The row stays, marked `deleted`, so the call still shows it had one.
+- Erased people: recordings marked `deleted` whose file or phone-company copy is still there
+  (the queue, S3 or the phone company was down).
 - Transcripts: `organizations.transcript_retention_days` (180) after the call ended: the words are
   replaced, as when a contact is erased. The short summary stays.
 
@@ -14,9 +16,9 @@ import asyncio
 import logging
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.common.storage import ObjectStorage
@@ -42,13 +44,15 @@ async def _recording(
     s: AsyncSession, storage: ObjectStorage, provider: TelephonyProvider, rec_id: uuid.UUID
 ) -> None:
     rec = await s.get(Recording, rec_id, with_for_update=True)
-    if rec is None or rec.status == "deleted":
+    if rec is None or rec.files_deleted_at is not None:
         return
     if rec.provider == provider.name and rec.provider_recording_id:
         await provider.delete_recording(rec.provider_recording_id)
     if rec.s3_key:
         await asyncio.to_thread(storage.delete, rec.s3_key)
     rec.status, rec.s3_key, rec.size_bytes, rec.source_url = "deleted", None, None, None
+    if rec.provider == provider.name:
+        rec.files_deleted_at = datetime.now(UTC)
 
 
 async def delete_old(
@@ -77,8 +81,21 @@ async def delete_old(
                         select(Recording.id)
                         .where(
                             Recording.organization_id == org_id,
-                            Recording.status != "deleted",
-                            Recording.created_at < now - timedelta(days=recording_days),
+                            or_(
+                                and_(
+                                    Recording.status != "deleted",
+                                    Recording.created_at < now - timedelta(days=recording_days),
+                                ),
+                                # Erased, but a copy could not be deleted at that moment.
+                                and_(
+                                    Recording.status == "deleted",
+                                    Recording.files_deleted_at.is_(None),
+                                    or_(
+                                        Recording.provider == provider.name,
+                                        Recording.s3_key.is_not(None),
+                                    ),
+                                ),
+                            ),
                         )
                         .order_by(Recording.created_at)
                         .limit(BATCH)

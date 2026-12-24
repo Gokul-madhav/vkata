@@ -33,7 +33,9 @@ class EmailMessage:
 
 
 class EmailSender(Protocol):
-    async def send(self, message: EmailMessage) -> None: ...
+    async def send(self, message: EmailMessage) -> bool:
+        """False: the mail server did not take it (already logged)."""
+        ...
 
 
 def mask_email(email: str) -> str:
@@ -44,13 +46,14 @@ def mask_email(email: str) -> str:
 class ConsoleEmailSender:
     """Dev only. Logs the full body (it contains the one-time link) with a masked recipient."""
 
-    async def send(self, message: EmailMessage) -> None:
+    async def send(self, message: EmailMessage) -> bool:
         log.info(
             "DEV EMAIL (not sent)\nTo: %s\nSubject: %s\n\n%s",
             mask_email(message.to),
             message.subject,
             message.text,
         )
+        return True
 
 
 class SmtpEmailSender:
@@ -76,11 +79,13 @@ class SmtpEmailSender:
                 server.login(s.smtp_user, s.smtp_password.get_secret_value())
             server.send_message(mime)
 
-    async def send(self, message: EmailMessage) -> None:
+    async def send(self, message: EmailMessage) -> bool:
         try:
             await asyncio.to_thread(self.deliver, message)
         except (smtplib.SMTPException, OSError) as e:
             log.error("email not sent", extra={"reason": type(e).__name__})
+            return False
+        return True
 
 
 def create_email_sender(settings: ApiSettings) -> EmailSender:

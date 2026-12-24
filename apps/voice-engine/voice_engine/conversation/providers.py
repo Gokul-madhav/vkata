@@ -7,12 +7,16 @@ vendor is a catalog entry in the api plus a branch here. Unknown choices raise
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 import aiohttp
+import httpx2
+from anthropic import AsyncAnthropic, DefaultAsyncHttpxClient, omit
 from pipecat.pipeline.llm_switcher import LLMSwitcher
 from pipecat.pipeline.service_switcher import ServiceSwitcherStrategyFailover
+from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.services.anthropic.llm import AnthropicLLMService
 from pipecat.services.openai.llm import OpenAILLMService
 from pipecat.services.sarvam.llm import SarvamLLMService
@@ -26,6 +30,8 @@ from voice_engine.conversation.keyterms import stt_keyterms
 from voice_engine.delivery.aggregation import DeliveryTextAggregator
 from voice_engine.settings import VoiceSettings
 
+log = logging.getLogger(__name__)
+
 SARVAM_LANGUAGE = {
     "en-IN": Language.EN_IN,
     "hi-IN": Language.HI_IN,
@@ -33,6 +39,11 @@ SARVAM_LANGUAGE = {
     "ta-IN": Language.TA_IN,
     "kn-IN": Language.KN_IN,
     "ml-IN": Language.ML_IN,
+    "bn-IN": Language.BN_IN,
+    "mr-IN": Language.MR_IN,
+    "gu-IN": Language.GU_IN,
+    "pa-IN": Language.PA_IN,
+    "od-IN": Language.OR_IN,  # Pipecat sends it to Sarvam as "od-IN"
 }
 # Haiku 5.5 accepts thinking "disabled" (ADR 0001); Sonnet 5.5 rejects it and uses
 # "between_tools" (no thinking before the first spoken word).
@@ -42,10 +53,15 @@ ANTHROPIC_THINKING = {"claude-haiku-5-5": "disabled", "claude-sonnet-5-5": "betw
 OPENAI_REASONING = {"gpt-5.4-mini": "none"}
 # Telugu, Tamil, Kannada and Malayalam pack many syllables into one long word. Sarvam's pace
 # speeds every syllable up evenly, so at 1.25x these words come out rushed while English and
-# Hindi still sound fine. For these languages only part of a speed-up is passed on
-# (1.25 -> 1.15, 1.5 -> 1.3, 2.0 -> 1.6). Slowing down is passed on unchanged.
+# Hindi still sound fine. But at Sarvam's own 1.0 the Telugu voice drags on a phone call (owner's
+# test call, 2026-12-23). So "natural" is 1.1 for these languages and half of a speed-up is
+# added on top (1.25 -> 1.23, 1.5 -> 1.35, 2.0 -> 1.6). Slowing down scales from 1.1.
 LONG_WORD_LANGUAGES = frozenset({"te-IN", "ta-IN", "kn-IN", "ml-IN"})
-LONG_WORD_SPEEDUP_SHARE = 0.6
+LONG_WORD_BASE_PACE = 1.1
+LONG_WORD_SPEEDUP_SHARE = 0.5
+# The gap between two replies (agent talks, caller answers) is often longer than the SDK's 5 s
+# keep-alive, so nearly every turn opened a new connection to Claude first.
+LLM_KEEPALIVE_S = 60.0
 LLM_MAX_TOKENS = 400  # a spoken reply is one or two sentences; tool calls need some room
 
 
@@ -83,11 +99,13 @@ def build_stt(agent: AgentRuntime, settings: VoiceSettings, sample_rate: int) ->
 def tts_pace(agent: AgentRuntime) -> float:
     """The pace sent to Sarvam for the agent's chosen speaking speed (see LONG_WORD_LANGUAGES).
     One pace serves the whole call, so a mixed agent that speaks any long-word language gets
-    the gentler speed-up."""
+    these paces."""
     speed = agent.speaking_speed
-    if speed <= 1.0 or not LONG_WORD_LANGUAGES.intersection(agent.languages):
+    if not LONG_WORD_LANGUAGES.intersection(agent.languages):
         return speed
-    return round(1.0 + (speed - 1.0) * LONG_WORD_SPEEDUP_SHARE, 2)
+    if speed <= 1.0:
+        return round(speed * LONG_WORD_BASE_PACE, 2)
+    return round(LONG_WORD_BASE_PACE + (speed - 1.0) * LONG_WORD_SPEEDUP_SHARE + 1e-9, 2)
 
 
 def build_tts(
@@ -176,14 +194,67 @@ class _SarvamHttpTTS(SarvamHttpTTSService):
             await session.close()
 
 
-def _llm(choice: ProviderChoice, system_prompt: str, settings: VoiceSettings) -> Any:
+class PrewarmedAnthropicLLM(AnthropicLLMService):
+    """Claude with a connection kept open between turns and a way to load the prompt early."""
+
+    def __init__(self, *, api_key: str, about_call: str = "", **kwargs: Any) -> None:
+        self._about_call = about_call
+        limits = httpx2.Limits(
+            max_connections=20, max_keepalive_connections=10, keepalive_expiry=LLM_KEEPALIVE_S
+        )
+        client = AsyncAnthropic(api_key=api_key, http_client=DefaultAsyncHttpxClient(limits=limits))
+        super().__init__(api_key=api_key, client=client, **kwargs)
+
+    async def _get_llm_invocation_params(self, context: LLMContext) -> Any:
+        """This call's own facts follow the cached system prompt as a block of their own, so
+        the prompt itself is read from the cache on every call of the agent."""
+        params = await super()._get_llm_invocation_params(context)
+        if self._about_call and isinstance(params["system"], list):
+            params["system"] = [*params["system"], {"type": "text", "text": self._about_call}]
+        return params
+
+    async def prewarm(self, context: LLMContext) -> None:
+        """Have Claude read the tools and system prompt into its cache while the greeting plays,
+        so the first reply doesn't wait for it. Writes no text (max_tokens 0) and costs what the
+        first turn would have paid for the same cache write. The thinking, effort and beta values
+        must be those of the real turns, or the cache entry is never hit."""
+        prompt: Any = await self._get_llm_invocation_params(context)
+        settings: Any = self._settings
+        thinking = settings.thinking
+        await self._client.with_options(timeout=10.0, max_retries=0).beta.messages.create(
+            model=settings.model,
+            max_tokens=0,
+            system=prompt["system"],
+            tools=prompt["tools"],
+            messages=prompt["messages"],
+            thinking=thinking.model_dump(exclude_unset=True) if thinking else omit,
+            output_config=cast(Any, self._output_config()) or omit,
+            betas=["interleaved-thinking-2025-05-14"],
+        )
+
+
+async def prewarm_llm(llm: Any, context: LLMContext) -> None:
+    """Best effort: a call must never suffer because warming failed."""
+    primary = llm.llms[0] if isinstance(llm, LLMSwitcher) else llm
+    if not isinstance(primary, PrewarmedAnthropicLLM):
+        return
+    try:
+        await primary.prewarm(context)
+    except Exception as exc:
+        log.warning("llm prewarm failed", extra={"error": type(exc).__name__})
+
+
+def _llm(
+    choice: ProviderChoice, system_prompt: str, settings: VoiceSettings, about_call: str
+) -> Any:
     if choice.provider == "anthropic":
         extra: dict[str, Any] = {}
         thinking = ANTHROPIC_THINKING.get(choice.model)
         if thinking:
             extra["thinking"] = AnthropicLLMService.ThinkingConfig(type=thinking)
-        return AnthropicLLMService(
+        return PrewarmedAnthropicLLM(
             api_key=_key(settings.anthropic_api_key, "ANTHROPIC_API_KEY"),
+            about_call=about_call,
             settings=AnthropicLLMService.Settings(
                 model=choice.model,
                 system_instruction=system_prompt,
@@ -193,6 +264,8 @@ def _llm(choice: ProviderChoice, system_prompt: str, settings: VoiceSettings) ->
                 **extra,
             ),
         )
+    if about_call:
+        system_prompt = f"{system_prompt.rstrip()}\n\n{about_call}\n"
     if choice.provider == "sarvam":
         return SarvamLLMService(
             api_key=_key(settings.sarvam_api_key, "SARVAM_API_KEY"),
@@ -238,12 +311,12 @@ def fallback_choice(agent: AgentRuntime, settings: VoiceSettings) -> ProviderCho
 def build_llm(agent: AgentRuntime, settings: VoiceSettings, system_prompt: str) -> Any:
     """The agent's LLM, behind a failover switcher when a fallback is configured: if the
     primary reports it can no longer work, the next turn goes to the fallback."""
-    primary = _llm(agent.llm, system_prompt, settings)
+    primary = _llm(agent.llm, system_prompt, settings, agent.about_call)
     backup = fallback_choice(agent, settings)
     if backup is None:
         return primary
     return LLMSwitcher(
-        llms=[primary, _llm(backup, system_prompt, settings)],
+        llms=[primary, _llm(backup, system_prompt, settings, agent.about_call)],
         strategy_type=ServiceSwitcherStrategyFailover,
     )
 

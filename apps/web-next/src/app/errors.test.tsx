@@ -70,7 +70,7 @@ describe("error pages", () => {
 
     mockApi({ "GET /api/v1/agents/catalog": () => json({}) });
     renderApp("/agents/gone");
-    expect(await screen.findByRole("heading", { name: "Page not found" }, { timeout: 4000 })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Page not found" }, { timeout: 10_000 })).toBeInTheDocument();
   });
 
   it("shows the plan limit and a link to billing on a 402", () => {
@@ -87,5 +87,11 @@ describe("error pages", () => {
     expect(errorLines(new ApiError(0, "network_error", "Cannot reach the API", null))[0]).toMatch(/internet connection/);
     expect(errorLines(new ApiError(502, "http_error", "Request failed (502)", null))[0]).toMatch(/went wrong on our side/);
     expect(errorLines(new ApiError(409, "conflict", "Already published", null))).toEqual(["Already published"]);
+  });
+
+  it("never shows a raw field name for a mistake in a form", () => {
+    const invalid = (loc: unknown[], msg: string, type: string) => new ApiError(422, "validation_error", "Request is invalid", null, [{ loc, msg, type }]);
+    expect(errorLines(invalid(["body", "phone"], "Not a valid Indian phone number", "value_error"))).toEqual(["Not a valid Indian phone number"]);
+    expect(errorLines(invalid(["body", "hours", 2, "slot_minutes"], "Field required", "missing"))).toEqual(["Slot minutes: Field required"]);
   });
 });

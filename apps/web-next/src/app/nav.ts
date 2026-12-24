@@ -18,13 +18,6 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-/** The old app (port 5173) during the transition. Phase 15 removes it. */
-export const OLD_APP_URL: string = (import.meta.env.VITE_OLD_APP_URL ?? "http://localhost:5173").replace(/\/+$/, "");
-
-export function oldAppUrl(path: string): string {
-  return `${OLD_APP_URL}${path.startsWith("/") ? path : `/${path}`}`;
-}
-
 export interface NavItem {
   to: string;
   /** i18n key under nav.* */

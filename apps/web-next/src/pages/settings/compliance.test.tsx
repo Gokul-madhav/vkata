@@ -5,7 +5,7 @@ import type { ComplianceProfile, ComplianceReference, PhoneNumber } from "../../
 import { numberProblems, stepsLeft } from "../../lib/readiness";
 import { json, makeMe, mockApi, renderApp } from "../../test/app";
 
-const LAZY = { timeout: 4000 };
+const LAZY = { timeout: 10_000 };
 const EMPTY: ComplianceProfile = {
   kyc_status: "not_started", kyc_document_type: null, kyc_reference: null, a2p_declaration_status: "not_declared", a2p_declared_at: null,
   a2p_declaration_ref: null, dlt_pe_id: null, dlt_tm_id: null, is_bfsi: false, bfsi_regulator: null, calling_window_start: "10:00:00",
@@ -22,7 +22,7 @@ const REF: ComplianceReference = {
   require_dlt_consent_registration: false, dnd_mode: "off", platform_review: true,
 };
 
-function open(profile: ComplianceProfile, numbers: PhoneNumber[], role: "owner" | "viewer" = "owner") {
+function open(profile: ComplianceProfile, numbers: PhoneNumber[], role: "owner" | "viewer" = "owner", listed: string[] = []) {
   const sent: unknown[] = [];
   mockApi(
     {
@@ -37,7 +37,16 @@ function open(profile: ComplianceProfile, numbers: PhoneNumber[], role: "owner" 
         sent.push(body);
         return json({ ...numbers[0], ...(body as object) });
       },
-      "GET /api/v1/suppressions": () => json({ items: [], next_cursor: null }),
+      "GET /api/v1/suppressions": () =>
+        json({ items: listed.map((reason, i) => ({ id: `s${i}`, phone_e164: `+91984802233${i}`, reason, source: "manual", note: "", created_at: "2026-12-01T00:00:00Z" })), next_cursor: null }),
+      "POST /api/v1/suppressions/s0/remove": ({ body }) => {
+        sent.push(body);
+        return new Response(null, { status: 204 });
+      },
+      "POST /api/v1/contacts/erase-by-phone": ({ body }) => {
+        sent.push(body);
+        return json({ found: true });
+      },
     },
     { me: makeMe(role) },
   );
@@ -46,6 +55,15 @@ function open(profile: ComplianceProfile, numbers: PhoneNumber[], role: "owner" 
 }
 
 describe("compliance page", () => {
+  it("shows why the documents and a number were rejected", async () => {
+    open({ ...DONE, kyc_status: "rejected", kyc_reject_reason: "The GST number has a wrong digit." }, [
+      num({ series: "landline", e164: "+914023456789", dlt_header_status: "rejected", reject_reason: "Not connected yet." }),
+    ]);
+    expect(await screen.findByText("Why it was rejected: The GST number has a wrong digit.", {}, LAZY)).toBeInTheDocument();
+    expect(screen.getByText("Why it was rejected: Not connected yet.")).toBeInTheDocument();
+    expect(screen.getByText(/could not confirm that this number is yours/)).toBeInTheDocument();
+  });
+
   // jsdom has no scrollIntoView (the dropdown uses it).
   beforeAll(() => {
     Element.prototype.scrollIntoView = () => undefined;
@@ -56,22 +74,45 @@ describe("compliance page", () => {
     expect(await screen.findByText("3 things left before you can call", {}, LAZY)).toBeInTheDocument();
     const main = within(screen.getByRole("main"));
     expect(main.queryAllByRole("textbox")).toHaveLength(0);
-    expect(main.getByText("10:00 to 18:00")).toBeInTheDocument();
-    expect(main.getByText("Only 09:00 to 21:00")).toBeInTheDocument();
+    expect(main.getByText("10:00 AM to 6:00 PM")).toBeInTheDocument();
+    expect(main.getByText("Only 9:00 AM to 9:00 PM")).toBeInTheDocument();
+  });
+
+  it("erases a person by phone number, also when the contact is gone", async () => {
+    const sent = open(EMPTY, []);
+    fireEvent.click((await screen.findAllByRole("button", { name: "Add number" }, LAZY)).at(-1) as HTMLElement);
+    const form = within(screen.getByRole("form", { name: "Add to the do-not-call list" }));
+    fireEvent.change(form.getByLabelText("Phone number"), { target: { value: "98480 22338" } });
+    fireEvent.click(form.getByLabelText(/Also erase everything/));
+    expect(form.getByText(/can't be undone/)).toBeInTheDocument();
+    fireEvent.click(form.getByRole("button", { name: "Erase and add" }));
+    await waitFor(() => expect(sent).toEqual([{ phone: "98480 22338" }]));
+    expect(await screen.findByText(/^Erased\./)).toBeInTheDocument();
+  });
+
+  it("asks why before a number leaves the do-not-call list, and never offers it for an erased person", async () => {
+    const sent = open(EMPTY, [], "owner", ["manual", "erasure"]);
+    fireEvent.click(await screen.findByRole("button", { name: /\+919848022330/ }, LAZY));
+    expect(screen.queryByRole("button", { name: /\+919848022331/ })).not.toBeInTheDocument();
+    const dialog = within(screen.getByRole("dialog", { name: /Take \+919848022330 off the list/ }));
+    expect(dialog.getByRole("button", { name: "Remove" })).toBeDisabled();
+    fireEvent.change(dialog.getByLabelText(/Why are you removing it/), { target: { value: "She asked on WhatsApp" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(sent).toEqual([{ reason: "She asked on WhatsApp" }]));
   });
 
   it("sends documents for checking and leaves the rest of the profile alone", async () => {
     const sent = open({ ...EMPTY, dlt_pe_id: "PE9" }, []);
-    fireEvent.click(await screen.findByRole("button", { name: /Business documents/ }, LAZY));
-    const form = within(screen.getByRole("form", { name: "Business documents" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Business document number/ }, LAZY));
+    const form = within(screen.getByRole("form", { name: "Business document number" }));
     expect(form.getByRole("button", { name: "Send for checking" })).toBeDisabled();
     fireEvent.click(form.getByLabelText("Which document"));
     fireEvent.click(screen.getByRole("option", { name: "GST certificate", hidden: true }));
-    fireEvent.change(form.getByLabelText("Document number"), { target: { value: " 36ABCDE " } });
+    fireEvent.change(form.getByLabelText("Document number"), { target: { value: " 36ABCDE1234F1Z5 " } });
     fireEvent.click(form.getByRole("button", { name: "Send for checking" }));
     expect(await screen.findByText("Being checked")).toBeInTheDocument();
     expect(sent).toEqual([
-      expect.objectContaining({ kyc_status: "submitted", kyc_document_type: "gst", kyc_reference: "36ABCDE", dlt_pe_id: "PE9", calling_window_start: "10:00", calling_window_end: "18:00" }),
+      expect.objectContaining({ kyc_status: "submitted", kyc_document_type: "gst", kyc_reference: "36ABCDE1234F1Z5", dlt_pe_id: "PE9", calling_window_start: "10:00", calling_window_end: "18:00" }),
     ]);
     expect(screen.queryByRole("form")).not.toBeInTheDocument();
   });
@@ -87,7 +128,7 @@ describe("compliance page", () => {
   it("is read-only for a viewer", async () => {
     open(DONE, [num({ a2p_declared: false })], "viewer");
     expect(await screen.findByText("Not ready", {}, LAZY)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Business documents|Add number|\+9116/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Business document number|Add number|\+9116/ })).not.toBeInTheDocument();
   });
 
   it("works out readiness the way the api's gate does", () => {

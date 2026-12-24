@@ -118,6 +118,7 @@ class ContactImport(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
     error_report_s3_key: Mapped[str | None] = mapped_column(String(600))
     error: Mapped[str | None] = mapped_column(Text)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    file_deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL")
     )
@@ -136,6 +137,7 @@ class Suppression(UUIDPrimaryKeyMixin, TenantMixin, Base):
         ForeignKey("calls.id", ondelete="SET NULL", use_alter=True)
     )
     note: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    erased_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL")
     )

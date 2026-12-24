@@ -13,12 +13,12 @@
 | 7 | Call intelligence | ✅ Built; real call analysed | 2026-12-02 | [ADR 0008](decisions/0008-call-intelligence.md). Structured-output analysis, corrections, follow-up rules, dataset + eval script. Runs on **Sonnet 5.5** here: Opus 5.5 is blocked by a 0 RPM workspace limit |
 | 8 | Dashboard and analytics | ✅ Built; checked on real data | 2026-12-02 | [ADR 0009](decisions/0009-dashboard-and-analytics.md). Overview, Analytics, call history filters, synced transcript, follow-ups + callbacks, live campaign WebSocket |
 | 9 | Usage, billing, first integration | ✅ Built; checked on real data | 2026-12-02 | [ADR 0010](decisions/0010-usage-billing-integrations.md). Plans + limits, usage totals, signed webhooks with retries/replay, Google Sheets. Razorpay waits for approval |
-| — | Local release gate | Not started | — | |
-| 10 | Hardening and AWS | Not started | — | Requires explicit approval |
-| 11 | Benchmark audit + new UI shell | 🟠 Built, waiting for approval: Step 4 done, every screen runs in web-next (:5174). Gap table (Step 1) still waiting for your approval | 2026-12-08 | [gap-analysis.md](benchmark/gap-analysis.md). Prompts: [PHASE_PROMPTS_UI_AND_PERFORMANCE.md](PHASE_PROMPTS_UI_AND_PERFORMANCE.md) |
+| — | Local release gate | ✅ Done, with open points; final version loaded on the local app | 2026-12-24 | [local-release-report.md](local-release-report.md): go for a small supervised pilot once the owner's list is done. Reply time 1.30 s (target 1.0 s); a spoken call through a voice-engine restart not tested |
+| 10 | Hardening and AWS | 🟠 Hardening done; deployment files ready and rehearsed locally, **nothing created on AWS** | 2026-12-23 | One-server pilot, [ADR 0003](decisions/0003-pilot-single-server.md); steps in [runbooks/deploy.md](runbooks/deploy.md). Needs your AWS account, domain and yes to the monthly cost |
+| 11 | Benchmark audit + new UI shell | ✅ New web app in use (your go-ahead, 2026-12-23). Gap table (Step 1) still waiting for your approval | 2026-12-23 | [gap-analysis.md](benchmark/gap-analysis.md). Prompts: [PHASE_PROMPTS_UI_AND_PERFORMANCE.md](PHASE_PROMPTS_UI_AND_PERFORMANCE.md) |
 | 12 | Feature parity (+ surpass) | Not started | — | |
 | 13 | Tone and performance engine | Not started | — | Tone analysis OFF by default until legal position confirmed |
 | 14 | Tone and performance screens + coaching | Not started | — | |
-| 15 | Switch to new UI + deploy app.vakta | Not started | — | Needs Phase 10 |
+| 15 | Switch to new UI + deploy app.vakta | 🟠 Switch done: the new app is the only website, the old one is a backup (`make web-legacy`). Going online waits for Phase 10 | 2026-12-23 | [switch-checklist.md](ui/switch-checklist.md) |
 
 Detailed per-phase logs: [progress-log.md](progress-log.md) (read only when needed).

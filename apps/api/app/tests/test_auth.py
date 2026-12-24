@@ -95,16 +95,33 @@ async def test_verify_email_is_single_purpose_and_idempotent(
     assert (
         await client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
     ).status_code == 401
-    bad = await client.post("/api/v1/auth/verify-email", json={"token": r.json()["access_token"]})
+    bad = await client.post(
+        "/api/v1/auth/verify-email", json={"token": r.json()["access_token"]}, headers=bearer(r)
+    )
     assert bad.status_code == 400
 
     assert (
-        await client.post("/api/v1/auth/verify-email", json={"token": token})
+        await client.post("/api/v1/auth/verify-email", json={"token": token}, headers=bearer(r))
     ).status_code == 204
     assert (await client.get("/api/v1/auth/me", headers=bearer(r))).json()["user"]["email_verified"]
     assert (
-        await client.post("/api/v1/auth/verify-email", json={"token": token})
+        await client.post("/api/v1/auth/verify-email", json={"token": token}, headers=bearer(r))
     ).status_code == 204
+
+
+async def test_only_the_accounts_own_user_can_confirm_its_email(
+    client: httpx.AsyncClient, factory: Factory, outbox: MemoryEmailSender
+) -> None:
+    r = await register(client)  # somebody typed an address that is not theirs
+    body = {"token": outbox.link_token("priya@example.com")}
+    url = "/api/v1/auth/verify-email"
+    client.cookies.clear()
+    assert (await client.post(url, json=body)).status_code == 401  # the address's owner clicks
+    other = await factory.user("other@example.com")
+    no = await client.post(url, json=body, headers=factory.headers(other))
+    assert no.status_code == 403 and no.json()["error"]["code"] == "link_for_another_account"
+    me = (await client.get("/api/v1/auth/me", headers=bearer(r))).json()
+    assert me["user"]["email_verified"] is False
 
 
 async def test_login_success_and_generic_failure(

@@ -131,14 +131,15 @@ def test_browser_test_refuses_foreign_origins_and_bad_tickets(
         ):
             ws.receive_text()
         assert e.value.code == WS_POLICY
-    with (
-        client.websocket_connect(
-            "/ws/browser-test?ticket=" + "t" * 40, headers={"origin": "http://localhost:5173"}
-        ) as ws,
-        pytest.raises(WebSocketDisconnect) as e,
-    ):
-        ws.receive_text()
-    assert e.value.code == WS_POLICY
+    for origin in ("http://localhost:5173", "http://localhost:5174"):  # both web apps connect
+        with (
+            client.websocket_connect(
+                "/ws/browser-test?ticket=" + "t" * 40, headers={"origin": origin}
+            ) as ws,
+            pytest.raises(WebSocketDisconnect) as e,
+        ):
+            ws.receive_text()
+        assert e.value.code == WS_POLICY
 
 
 def test_ws_plivo_refused_session_closes(

@@ -13,6 +13,8 @@ const SETTINGS = {
   capacity: 1,
   notice_minutes: 60,
   max_days_ahead: 30,
+  public_phone: "",
+  public_address: "",
 };
 const BOOKED = {
   id: "a1", kind: "appointment", status: "booked", source: "voice_agent", date: TODAY, time: "11:00", minutes: 30,
@@ -49,5 +51,27 @@ describe("calendar", () => {
       expect(sent).toEqual({ kind: "appointment", date: TODAY, time: "10:30", minutes: 30, name: "Ravi", phone: "", details: "" }),
     );
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Book a slot" })).not.toBeInTheDocument());
+  });
+
+  it("switches on the booking link and shows it to share", async () => {
+    const url = "https://api.example.com/book/abc123";
+    let sent: unknown;
+    mockApi({
+      "GET /api/v1/calendar": () => json({ timezone: "Asia/Kolkata", today: TODAY, settings: SETTINGS, items: [{ ...BOOKED, source: "booking_page" }] }),
+      "GET /api/v1/calendar/slots": () => json({ date: TODAY, label: "Today", times: [] }),
+      "GET /api/v1/calendar/link": () => json({ enabled: false, url: null }),
+      "PUT /api/v1/calendar/link": ({ body }) => {
+        sent = body;
+        return json({ enabled: true, url });
+      },
+    });
+    renderApp("/calendar");
+    expect(await screen.findByText("Booked by the customer", {}, LAZY)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Share booking link" }));
+    const dialog = screen.getByRole("dialog", { name: "Booking link" });
+    fireEvent.click(await within(dialog).findByRole("switch", { name: "Customers can book with the link" }));
+    expect(await within(dialog).findByLabelText("Your booking link")).toHaveValue(url);
+    expect(sent).toEqual({ enabled: true });
+    expect(within(dialog).getByRole("link", { name: "Share on WhatsApp" }).getAttribute("href")).toContain(encodeURIComponent(url));
   });
 });

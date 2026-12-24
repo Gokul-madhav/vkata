@@ -24,6 +24,7 @@ import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 
 NO_ANSWER = {"noanswer", "ringtimeoutreached", "requesttimeout"}
@@ -50,6 +51,7 @@ class PlivoEvent:
     recording_id: str | None = None
     recording_url: str | None = None
     recording_duration_s: int | None = None
+    ended_at: datetime | None = None  # hangup: the provider's own end time
 
 
 def _norm(value: str | None) -> str:
@@ -80,6 +82,16 @@ def _decimal(value: str | None) -> Decimal | None:
         return Decimal(value)
     except InvalidOperation:
         return None
+
+
+def provider_time(value: object) -> datetime | None:
+    """Plivo times: "2026-12-22 18:25:31" in UTC (checked on real callbacks), or with an offset
+    in the call record API."""
+    try:
+        at = datetime.fromisoformat(str(value or "").strip())
+    except ValueError:
+        return None
+    return at.replace(tzinfo=UTC) if at.tzinfo is None else at.astimezone(UTC)
 
 
 def _fallback_key(kind: str, payload: Mapping[str, str]) -> str:
@@ -145,6 +157,7 @@ def parse(kind: str, payload: Mapping[str, str]) -> PlivoEvent:
             duration_s=_int(_get(payload, "Duration")),
             billed_duration_s=billed,
             cost=_decimal(_get(payload, "TotalCost")),
+            ended_at=provider_time(_get(payload, "EndTime")),
         )
     if kind == "recording":
         rec_id = _get(payload, "RecordingID", "recording_id")

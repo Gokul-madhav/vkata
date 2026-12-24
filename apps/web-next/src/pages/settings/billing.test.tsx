@@ -1,10 +1,10 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import type { Billing, BillingDetails, Payment, Plan } from "../../api/billing";
 import { json, makeMe, mockApi, renderApp } from "../../test/app";
 
-const LAZY = { timeout: 4000 };
+const LAZY = { timeout: 10_000 };
 const plan = (code: string, name: string, agents: number, price: string): Plan => ({
   code, name, minutes_per_month: 100, max_concurrent_calls: 2, max_agents: agents, max_seats: 5, price_inr_month: price,
 });
@@ -22,16 +22,16 @@ const DETAILS: BillingDetails = {
   by_campaign: [], other: [{ key: "instant_page", name: null, credits: 2, calls: 0 }],
 };
 const PAYMENT: Payment = {
-  id: "p1", kind: "credits", pack: "mini", status: "paid", credits: 50, amount_paise: 24900, currency: "INR", free: false, at: iso(-2), payment_id: "pay_X",
+  id: "p1", kind: "credits", pack: "mini", status: "paid", credits: 50, amount_paise: 24900, currency: "INR", free: false, refunded: false, at: iso(-2), payment_id: "pay_X",
   bought_by: "Priya", starts_at: null, ends_at: null,
 };
 
-function open(path = "/billing", role: "owner" | "manager" = "owner", change: Partial<Billing> = {}) {
+function open(path = "/billing", role: "owner" | "manager" = "owner", change: Partial<Billing> = {}, more: Partial<BillingDetails> = {}) {
   const switched: unknown[] = [];
   mockApi(
     {
       "GET /api/v1/billing": () => json({ ...BILLING, ...change }),
-      "GET /api/v1/billing/details": () => json(DETAILS),
+      "GET /api/v1/billing/details": () => json({ ...DETAILS, ...more }),
       "GET /api/v1/billing/plans": () => json([plan("trial", "Free", 1, "0"), BILLING.plan, plan("scale", "Scale", 20, "9999")]),
       "GET /api/v1/billing/credits/packs": () => json({ enabled: false, key_id: "", packs: [] }),
       "GET /api/v1/billing/addons": () => json([]),
@@ -62,6 +62,14 @@ describe("billing page", () => {
     const where = screen.getByRole("table", { name: "Where your credits went" });
     expect(within(where).getByRole("row", { name: /Campaign calls.*30.*88.*98%/ })).toBeInTheDocument();
     expect(within(where).getByText("Building lead pages")).toBeInTheDocument();
+  });
+
+  it("counts the pace from the first use, not from the start of the month", async () => {
+    open("/billing", "owner", {}, { first_use_at: iso(-5) });
+    expect(await screen.findByText("18.00 credits a day", {}, LAZY)).toBeInTheDocument(); // 90 in 5 days
+    cleanup();
+    open("/billing", "owner", {}, { first_use_at: iso(-1) });
+    expect(await screen.findByText("Shown after the first few days of use.", {}, LAZY)).toBeInTheDocument();
   });
 
   it("asks before switching plan, and says what will be over the limit", async () => {

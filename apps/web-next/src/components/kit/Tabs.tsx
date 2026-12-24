@@ -1,4 +1,4 @@
-import { useId, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from "react";
 
 import { cn } from "./cn";
 
@@ -20,6 +20,11 @@ export function Tabs<T extends string>({
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const index = tabs.findIndex((t) => t.value === value);
 
+  // On a narrow screen the row scrolls sideways: keep the open tab in sight.
+  useEffect(() => {
+    refs.current[index]?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [index]);
+
   function onKey(e: KeyboardEvent) {
     const last = tabs.length - 1;
     const next =
@@ -39,7 +44,7 @@ export function Tabs<T extends string>({
 
   return (
     <div>
-      <div role="tablist" aria-label={label} className="vk-noscroll -mx-1 flex gap-1 overflow-x-auto border-b border-line px-1" onKeyDown={onKey}>
+      <div role="tablist" aria-label={label} className="vk-noscroll -mx-1 flex gap-1 overflow-x-auto border-b border-line px-1 lg:flex-wrap lg:overflow-visible" onKeyDown={onKey}>
         {tabs.map((t, i) => {
           const selected = t.value === value;
           return (

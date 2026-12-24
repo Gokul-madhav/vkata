@@ -10,7 +10,7 @@ const TONES: Record<CampaignStatus, Tone> = {
   paused: "warn",
   stopping: "warn",
   stopped: "bad",
-  completed: "ok",
+  completed: "neutral", // only finished: the results say whether it went well
 };
 
 export function CampaignStatusPill({ status }: { status: CampaignStatus }) {

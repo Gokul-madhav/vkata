@@ -61,6 +61,8 @@ async def builder_questions(
     llm: BuilderDep,
 ) -> QuestionsOut:
     """Options for the quick questions, tailored to the brief. Nothing is stored."""
+    # A full plan is told now, not after five questions and a paid model call.
+    await billing.require_agent_room(session, ctx.organization_id)
     await billing.require_credits(session, ctx.organization_id)
     await _limit(redis, settings, ctx.user.id)
     metered = MeteredBuilder(llm)
@@ -85,9 +87,10 @@ async def builder_build(
     await _limit(redis, settings, ctx.user.id)
     metered = MeteredBuilder(llm)
     agent, model = await service.build(session, ctx, metered, body, request)
+    hours = await service.take_over_hours(session, ctx, agent, body, request)
     await _charge(session, settings, ctx, metered)  # commits the new agent too
     await session.refresh(agent)
-    return BuildOut(agent=await agents.agent_out(session, agent), model=model)
+    return BuildOut(agent=await agents.agent_out(session, agent), model=model, calendar_hours=hours)
 
 
 @router.post("/agents/{agent_id}/assistant", response_model=AssistOut)

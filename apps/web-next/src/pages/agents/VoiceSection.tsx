@@ -24,9 +24,10 @@ import type {
   Catalog,
   LanguageCode,
 } from "../../api/agents";
-import { cn, Select, Switch, Textarea } from "../../components/kit";
+import { Button, cn, Select, Switch, Textarea } from "../../components/kit";
 import { ambientSampleUrl } from "./samples";
 import { chosenVoice, PreviewButton, VoiceLibrary } from "./VoiceLibrary";
+import { GreetingWarning } from "./GreetingWarning";
 
 const AMBIENT: { code: AmbientSound; icon: LucideIcon }[] = [
   { code: "none", icon: VolumeX },
@@ -47,6 +48,11 @@ const NATIVE: Partial<Record<LanguageCode, string>> = {
   "ta-IN": "தமிழ்",
   "kn-IN": "ಕನ್ನಡ",
   "ml-IN": "മലയാളം",
+  "bn-IN": "বাংলা",
+  "mr-IN": "मराठी",
+  "gu-IN": "ગુજરાતી",
+  "pa-IN": "ਪੰਜਾਬੀ",
+  "od-IN": "ଓଡ଼ିଆ",
 };
 const NAME_TOKEN = "{{name}}";
 const GREETING_MAX = 1000;
@@ -105,7 +111,14 @@ function Group({
   );
 }
 
-export function VoiceSection({ config, set, catalog, disabled }: Props) {
+export function VoiceSection({
+  config,
+  set,
+  catalog,
+  disabled,
+  onRewrite,
+  dirty,
+}: Props & { onRewrite?: (request: string) => void; dirty?: boolean }) {
   const { t } = useTranslation();
   const lang = (code: string) => t(`languages.${code}`, { defaultValue: code });
   const first = config.languages[0] ?? "en-IN";
@@ -156,6 +169,7 @@ export function VoiceSection({ config, set, catalog, disabled }: Props) {
             <p className="mt-1.5 text-xs text-muted">
               {t("agent.f.opensIn", { lang: lang(first) })}
             </p>
+            <GreetingWarning className="mt-3" greeting={config.greeting} language={first} />
           </div>
           <div>
             <p className="mb-2 text-[13px] font-medium">{t("agent.f.alsoSpeaks")}</p>
@@ -203,6 +217,22 @@ export function VoiceSection({ config, set, catalog, disabled }: Props) {
           disabled={disabled}
           onChange={(greeting) => set({ greeting })}
         />
+        <GreetingWarning className="mt-3" greeting={config.greeting} language={first}>
+          {onRewrite && (
+            <>
+              <Button
+                size="sm"
+                variant="secondary"
+                className="mt-2"
+                disabled={dirty}
+                onClick={() => onRewrite(t("agent.f.rewriteRequest", { lang: lang(first) }))}
+              >
+                {t("agent.f.rewrite", { lang: lang(first) })}
+              </Button>
+              {dirty && <p className="mt-1.5 text-xs">{t("agent.saveFirst")}</p>}
+            </>
+          )}
+        </GreetingWarning>
       </Group>
 
       <Group icon={PhoneIncoming} title={t("agent.f.inboundGreeting")} hint={t("agent.f.inboundGreetingHint", { lang: lang(first) })}>
@@ -255,43 +285,6 @@ export function VoiceSection({ config, set, catalog, disabled }: Props) {
                 : undefined
             }
           />
-          <fieldset>
-            <legend className="mb-2 text-[13px] font-medium">
-              {t("agent.f.audioFormat")}
-            </legend>
-            <div className="flex flex-col gap-2">
-              {catalog.audio_formats.map((f) => {
-                const [title, note] = splitParens(f.label);
-                const on = config.audio_format === f.code;
-                return (
-                  <label
-                    key={f.code}
-                    className={cn(
-                      "flex cursor-pointer items-start gap-3 rounded-control border px-3 py-2.5 transition-colors",
-                      on
-                        ? "border-accent bg-accent-soft/40"
-                        : "border-line hover:border-muted/50",
-                    )}
-                  >
-                    <input
-                      type="radio"
-                      name="audio_format"
-                      className="mt-1 size-4 accent-[var(--vk-accent)]"
-                      checked={on}
-                      disabled={disabled}
-                      onChange={() => set({ audio_format: f.code })}
-                    />
-                    <span className="min-w-0">
-                      <span className="block text-sm font-medium">{title}</span>
-                      {note && (
-                        <span className="block text-xs text-muted">{note}</span>
-                      )}
-                    </span>
-                  </label>
-                );
-              })}
-            </div>
-          </fieldset>
         </div>
       </Group>
 
@@ -333,12 +326,6 @@ function Panel({
       <div className="p-5">{children}</div>
     </section>
   );
-}
-
-/** "μ-law 8 kHz (Plivo default, tested)" -> ["μ-law 8 kHz", "Plivo default, tested"] */
-function splitParens(label: string): [string, string] {
-  const m = /^(.*?)\s*\((.*)\)\s*$/.exec(label);
-  return m ? [m[1] ?? label, m[2] ?? ""] : [label, ""];
 }
 
 function Slider({

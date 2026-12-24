@@ -154,6 +154,12 @@ html {
   font-optical-sizing: auto;
 }
 
+/* Thin scroll bars in the theme's own colour, not the browser's grey blocks. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--vk-muted) 45%, transparent) transparent;
+}
+
 /* Headings: a touch tighter, like the rest of the Inter family's display sizes. */
 .font-display,
 h1,
@@ -169,6 +175,11 @@ h2 {
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--vk-muted);
+}
+/* Telugu and Hindi letters join: space between them breaks the words apart. */
+.vk-eyebrow:lang(te),
+.vk-eyebrow:lang(hi) {
+  letter-spacing: 0;
 }
 
 /* The dark hero card on Home: deep plum with a soft violet glow. */
@@ -206,6 +217,15 @@ html:lang(hi) {
 :focus-visible {
   outline: 2px solid var(--vk-accent);
   outline-offset: 2px;
+}
+
+/* Links inside text are thin to tap: on a phone they get at least 24 px, without moving the text. */
+@layer base {
+  @media (max-width: 767px) {
+    main :is(a, button, summary)[class*="underline"] {
+      padding-block: 0.3rem;
+    }
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -14,11 +14,13 @@ import "@fontsource/noto-sans-devanagari/400.css";
 import "@fontsource/noto-sans-devanagari/600.css";
 
 import { ApiError } from "./api/client";
+import { preload } from "./app/preload";
 import { router } from "./app/router";
 import { LookSwitch } from "./app/LookSwitch";
 import { ThemeProvider } from "./app/theme";
+import { signedInBefore } from "./auth/AuthProvider";
 import { ToastProvider } from "./components/kit/Toast";
-import "./i18n";
+import { i18nReady } from "./i18n";
 import "./styles/index.css";
 import "./styles/persimmon.css";
 import "./styles/crimson.css";
@@ -33,18 +35,24 @@ const queryClient = new QueryClient({
   },
 });
 
+preload(window.location.pathname, signedInBefore());
+
 const root = document.getElementById("root");
 if (!root) throw new Error("#root missing from index.html");
 
-createRoot(root).render(
-  <StrictMode>
-    <ThemeProvider>
-      <QueryClientProvider client={queryClient}>
-        <ToastProvider>
-          <RouterProvider router={router} />
-          <LookSwitch />
-        </ToastProvider>
-      </QueryClientProvider>
-    </ThemeProvider>
-  </StrictMode>,
+const app = createRoot(root);
+// English is built in; Hindi and Telugu arrive first, so the words don't change on screen.
+void i18nReady.finally(() =>
+  app.render(
+    <StrictMode>
+      <ThemeProvider>
+        <QueryClientProvider client={queryClient}>
+          <ToastProvider>
+            <RouterProvider router={router} />
+            <LookSwitch />
+          </ToastProvider>
+        </QueryClientProvider>
+      </ThemeProvider>
+    </StrictMode>,
+  ),
 );

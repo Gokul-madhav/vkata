@@ -3,7 +3,7 @@
  * goes to the api once and never comes back. */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ExternalLink } from "lucide-react";
-import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { errorLines } from "../../api/client";
@@ -331,6 +331,11 @@ export function AppScreen({ it, onBack, onActivity }: { it: IntegrationState; on
       refresh();
     },
   });
+  // This screen replaced the tiles, and with them the button that was pressed.
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (document.activeElement === document.body) heading.current?.focus();
+  }, []);
   const live = it.status === "connected";
   const known = it.status !== "disconnected";
   const does = t(`integrations.does.${it.kind}`, { defaultValue: it.description }).split("\n");
@@ -347,7 +352,7 @@ export function AppScreen({ it, onBack, onActivity }: { it: IntegrationState; on
           <div className="flex min-w-0 items-start gap-4">
             <AppLogo kind={it.kind} />
             <div className="min-w-0 text-sm">
-              <h2 className="flex flex-wrap items-center gap-2 text-lg font-semibold">
+              <h2 ref={heading} tabIndex={-1} className="flex flex-wrap items-center gap-2 text-lg font-semibold outline-none">
                 {it.title}
                 <StatusPill tone={live ? "ok" : known ? "bad" : "neutral"}>{t(`integrations.status.${it.status}`)}</StatusPill>
               </h2>

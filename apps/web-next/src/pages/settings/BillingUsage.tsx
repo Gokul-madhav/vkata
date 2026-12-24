@@ -4,9 +4,10 @@ import { Link } from "react-router";
 
 import type { Billing, BillingDetails, Share } from "../../api/billing";
 import { Card, ChartCard, TrendChart } from "../../components/kit";
+import { formatPeriod } from "../../lib/analyticsView";
 import { credits, dateTime, num } from "../../lib/format";
 
-const UNITS: Record<string, string> = { seconds: "s", tokens: "tokens", characters: "chars", minutes: "min", currency: "" };
+const UNITS: Record<string, string> = { seconds: "s", characters: "chars", minutes: "min", currency: "" };
 
 export function DailyChart({ b }: { b: Billing }) {
   const { t } = useTranslation();
@@ -16,12 +17,9 @@ export function DailyChart({ b }: { b: Billing }) {
         points={b.daily_minutes.map((x) => ({ day: x.day, minutes: Math.round(x.minutes * 100) / 100 }))}
         series={[{ key: "minutes", label: t("billing.callMinutes"), color: 1 }]}
         xKey="day"
-        formatX={(d) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short" })}
+        formatX={formatPeriod("day")}
       />
-      <p className="mt-3 text-xs text-muted">
-        {b.aggregated_at && `${t("billing.updated", { at: dateTime(b.aggregated_at) })} `}
-        {t("billing.utc")}
-      </p>
+      {b.aggregated_at && <p className="mt-3 text-xs text-muted">{t("billing.updated", { at: dateTime(b.aggregated_at) })}</p>}
     </ChartCard>
   );
 }
@@ -97,7 +95,8 @@ function Technical({ b }: { b: Billing }) {
               </tr>
             </thead>
             <tbody>
-              {b.usage.map((u) => (
+              {/* What the AI read and wrote is counted in its own units: no help to a customer. */}
+              {b.usage.filter((u) => u.unit !== "tokens").map((u) => (
                 <tr key={u.metric} className="border-t border-line">
                   <td className="py-2">
                     {t(`billing.metrics.${u.metric}.label`, { defaultValue: u.metric })}

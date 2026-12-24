@@ -98,10 +98,10 @@ export function SegmentedControl<T extends string>({
 }) {
   const name = useId();
   return (
-    <fieldset className="inline-flex rounded-control border border-line bg-surface-2 p-0.5">
+    <fieldset className="inline-flex max-w-full min-w-0 overflow-x-auto max-sm:flex-wrap rounded-control [scrollbar-width:none] border border-line bg-surface-2 p-0.5">
       <legend className="sr-only">{label}</legend>
       {options.map((o) => (
-        <label key={o.value} className="cursor-pointer">
+        <label key={o.value} className="relative shrink-0 cursor-pointer">
           <input
             type="radio"
             name={name}
@@ -110,7 +110,7 @@ export function SegmentedControl<T extends string>({
             onChange={() => onChange(o.value)}
             className="peer sr-only"
           />
-          <span className="block rounded-[6px] px-3 py-1 text-[13px] text-muted transition-colors peer-checked:bg-surface peer-checked:font-semibold peer-checked:text-ink peer-checked:shadow-card peer-focus-visible:outline-2 peer-focus-visible:outline-accent">
+          <span className="block rounded-[6px] px-3 py-1 whitespace-nowrap text-[13px] text-muted transition-colors peer-checked:bg-surface peer-checked:font-semibold peer-checked:text-ink peer-checked:shadow-card peer-focus-visible:outline-2 peer-focus-visible:outline-accent">
             {o.label}
           </span>
         </label>

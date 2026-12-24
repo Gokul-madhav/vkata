@@ -127,7 +127,8 @@ async def send_verification_email(settings: ApiSettings, sender: EmailSender, us
             text=(
                 f"Hi {user.full_name},\n\nConfirm your email address:\n{link}\n\n"
                 f"The link works for {settings.email_verify_ttl_h} hours. "
-                "If you didn't create an account, ignore this email."
+                "Sign in to Vakta first if you are asked to. "
+                "If you didn't create an account, ignore this email and don't open the link."
             ),
         )
     )

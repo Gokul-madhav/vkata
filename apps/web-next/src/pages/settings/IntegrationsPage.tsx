@@ -1,6 +1,7 @@
 /** Integrations: a tile for each app (opening its own screen), webhooks, and what was sent.
  * The address keeps the place: ?app=slack, ?tab=webhooks, ?tab=activity. */
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router";
 
@@ -18,7 +19,7 @@ const CALLBACK_TONE: Record<string, "ok" | "bad"> = { connected: "ok", calendar:
 const TABS = ["apps", "webhooks", "activity"] as const;
 type Tab = (typeof TABS)[number];
 
-function Tile({ it, onOpen }: { it: IntegrationState; onOpen: () => void }) {
+function Tile({ it, focus, onOpen }: { it: IntegrationState; focus: boolean; onOpen: () => void }) {
   const { t } = useTranslation();
   const connected = it.status !== "disconnected";
   const action = t(it.status === "connected" ? "integrations.manage" : connected ? "integrations.fix" : "integrations.connect");
@@ -31,21 +32,21 @@ function Tile({ it, onOpen }: { it: IntegrationState; onOpen: () => void }) {
       <h3 className="mt-4 text-base font-semibold">{it.title}</h3>
       <p className="mt-1 flex-1 text-sm text-muted">{t(`integrations.short_about.${it.kind}`, { defaultValue: it.description })}</p>
       {connected && <p className="mt-3 text-xs text-muted">{it.last_delivery_at ? t("integrations.lastSent", { at: dateTime(it.last_delivery_at) }) : t("integrations.nothingSent")}</p>}
-      <Button className="mt-4" variant={it.status === "connected" ? "secondary" : "primary"} aria-label={`${action} ${it.title}`} onClick={onOpen}>
+      <Button className="mt-4" variant={it.status === "connected" ? "secondary" : "primary"} autoFocus={focus} aria-label={`${action} ${it.title}`} onClick={onOpen}>
         {action}
       </Button>
     </li>
   );
 }
 
-function Tiles({ title, apps, onOpen }: { title: string; apps: IntegrationState[]; onOpen: (kind: string) => void }) {
+function Tiles({ title, apps, last, onOpen }: { title: string; apps: IntegrationState[]; last: string | null; onOpen: (kind: string) => void }) {
   if (apps.length === 0) return null;
   return (
     <section>
       <h2 className="mb-3 text-sm font-semibold">{title}</h2>
       <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {apps.map((it) => (
-          <Tile key={it.kind} it={it} onOpen={() => onOpen(it.kind)} />
+          <Tile key={it.kind} it={it} focus={it.kind === last} onOpen={() => onOpen(it.kind)} />
         ))}
       </ul>
     </section>
@@ -55,6 +56,7 @@ function Tiles({ title, apps, onOpen }: { title: string; apps: IntegrationState[
 function Content() {
   const { t } = useTranslation();
   const [params, setParams] = useSearchParams();
+  const [last, setLast] = useState<string | null>(null); // the app that was open: back to its button
   const apps = useQuery({ queryKey: ["integrations"], queryFn: listIntegrations });
   const endpoints = useQuery({ queryKey: ["webhook-endpoints"], queryFn: listEndpoints });
   const failed = [apps, endpoints].find((q) => q.isError);
@@ -76,7 +78,10 @@ function Content() {
     );
 
   const tab = TABS.find((x) => x === params.get("tab")) ?? "apps";
-  const openApp = (kind: string) => setParams({ app: kind });
+  const openApp = (kind: string) => {
+    setLast(kind);
+    setParams({ app: kind });
+  };
   return (
     <>
       {result}
@@ -97,8 +102,8 @@ function Content() {
           />
         ) : (
           <div className="flex flex-col gap-8">
-            <Tiles title={t("integrations.yours")} apps={apps.data.filter((a) => a.status !== "disconnected")} onOpen={openApp} />
-            <Tiles title={t("integrations.available")} apps={apps.data.filter((a) => a.status === "disconnected")} onOpen={openApp} />
+            <Tiles title={t("integrations.yours")} apps={apps.data.filter((a) => a.status !== "disconnected")} last={last} onOpen={openApp} />
+            <Tiles title={t("integrations.available")} apps={apps.data.filter((a) => a.status === "disconnected")} last={last} onOpen={openApp} />
           </div>
         )}
       </Tabs>

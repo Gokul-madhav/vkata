@@ -11,13 +11,15 @@ import time
 from dataclasses import asdict, dataclass, field
 from typing import Any, Protocol
 
-from pipecat.frames.frames import MetricsFrame
+from pipecat.frames.frames import InterruptionFrame, MetricsFrame
 from pipecat.metrics.metrics import (
     LLMUsageMetricsData,
     STTUsageMetricsData,
     TTSUsageMetricsData,
 )
 from pipecat.observers.base_observer import BaseObserver, FramePushed
+from pipecat.observers.user_bot_latency_observer import UserBotLatencyObserver
+from pipecat.processors.frame_processor import FrameDirection
 
 log = logging.getLogger(__name__)
 
@@ -173,6 +175,29 @@ class CallReport:
             return values[min(len(values) - 1, round(p * (len(values) - 1)))]
 
         return pct(0.5), pct(0.95)
+
+
+class TurnLatencyObserver(UserBotLatencyObserver):
+    """Pipecat's reply-time observer, for turns that are confirmed by their transcript.
+
+    With `barge_in_min_words` the caller's turn starts (and sends an interruption) only after
+    they stopped speaking and were transcribed. The base class clears its marks on every
+    interruption, so it lost when the caller stopped and most replies were never timed. Marks of
+    the caller's own turn are kept; those of the reply that was cut off still go.
+    """
+
+    async def on_push_frame(self, data: FramePushed) -> None:
+        if (
+            not isinstance(data.frame, InterruptionFrame)
+            or data.direction is not FrameDirection.DOWNSTREAM
+            or self._user_stopped_time is None
+        ):
+            await super().on_push_frame(data)
+            return
+        kept = [m for m in self._moments if m.kind.name in ("VAD_STOP", "TRANSCRIPT")]
+        started, turn = self._user_turn_start_time, self._user_turn
+        await super().on_push_frame(data)
+        self._moments, self._user_turn_start_time, self._user_turn = kept, started, turn
 
 
 class UsageObserver(BaseObserver):

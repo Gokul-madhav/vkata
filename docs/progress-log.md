@@ -2,6 +2,20 @@
 
 Detailed per-phase logs, newest first. The current status table is in [progress.md](progress.md). Read only when you need the history of one phase.
 
+## Final version loaded locally (2026-12-24)
+
+Fix lists 1 to 4 and the last small edits are in. Migrations 0024 to 0026 applied to the owner's local database with the same row counts before and after. Results and the open Hindi "800" fault: section 0 of [local-release-report.md](local-release-report.md). Nothing is committed yet; nothing is on AWS.
+
+## Release gate + Phase 10 preparation (2026-12-23)
+
+The owner gave full authority for both. Results and open points: [local-release-report.md](local-release-report.md).
+- **Decisions:** one-server AWS pilot (ADR 0003, option A) instead of Fargate; no paid AWS resource is created without the owner; the new web app is the only website, the old app stays in the repo behind the compose profile `legacy` (folder not renamed).
+- **Voice engine:** early reply during the end-of-turn wait (Pipecat speculation gate), fixed opt-out check in 6 languages, facts are looked up in every language before saying "I'll check".
+- **Backend:** see section 3 of the report. New tests: `test_hardening.py`, `test_hardening_calls.py`. No migration (head 0023).
+- **Analysis prompt** `call-analysis/v2`: "interested" is defined.
+- **Deployment:** `infra/prod`, `infra/terraform`, `scripts/prod`, `deploy.yml`, seven runbooks; rehearsed locally with fake outside services.
+- **Not done:** `terraform apply`, real Let's Encrypt certificates, a real phone call with this version, load test.
+
 ## Phase 11 log (2026-12-03 → 2026-12-08)
 
 **Pulled forward from Phase 12 at the owner's request (2026-12-08): agent builder + "Edit with AI".** Gap rows 9 (describe-the-agent home), 13 (build progress), 17 (script assistant) and part of 11 (templates: text cards, no photos) are built. Agent config gains `call_flow` and `capture_fields`; prompt template v3. Captured values are asked for on the call but **not yet extracted into a field per call** by the analysis (next step). Instant and inbound modes are shown as "coming later". Checks: 602 api tests, 14 web-next tests, typecheck/lint/build clean. Not yet tried against the real model.

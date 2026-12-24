@@ -1,4 +1,5 @@
 import type { Agent, AgentConfig, LanguageCode } from "./agents";
+import type { DayHours } from "./calendar";
 import { apiRequest } from "./client";
 
 export type BuildMode = "bulk" | "instant" | "inbound";
@@ -51,7 +52,7 @@ export const getBuilderQuestions = (body: Brief, signal?: AbortSignal) =>
   apiRequest<BuilderQuestions>("POST", "/api/v1/agent-builder/questions", { body, signal });
 
 export const buildAgent = (body: Brief & { answers: BuildAnswers }) =>
-  apiRequest<{ agent: Agent; model: string }>("POST", "/api/v1/agent-builder/build", { body });
+  apiRequest<{ agent: Agent; model: string; calendar_hours?: DayHours[] | null }>("POST", "/api/v1/agent-builder/build", { body });
 
 export const askAssistant = (
   agentId: string,

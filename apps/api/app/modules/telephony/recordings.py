@@ -47,7 +47,7 @@ async def start_recording(
     call = await s.get(Call, call_id)
     if call is None or call.provider_call_id is None:
         return None
-    if call.status not in ("answered", "in_progress"):
+    if call.status not in ("answered", "in_progress") or call.to_e164 is None:  # None: erased
         return None
     existing = await s.scalar(select(Recording.id).where(Recording.call_id == call.id))
     if existing is not None:
@@ -170,12 +170,26 @@ def backoff_s(attempts: int) -> int:
     return BACKOFF_S[min(max(attempts - 1, 0), len(BACKOFF_S) - 1)]
 
 
-async def purge_recording(s: AsyncSession, storage: ObjectStorage, recording_id: uuid.UUID) -> bool:
-    """Delete the stored file of a recording marked `deleted` (DPDP erasure). Caller commits.
-    Raises on storage errors so the task retries."""
+async def purge_recording(
+    s: AsyncSession,
+    storage: ObjectStorage,
+    recording_id: uuid.UUID,
+    provider: TelephonyProvider | None = None,
+) -> bool:
+    """Delete the stored file of a recording marked `deleted` (DPDP erasure), and the phone
+    company's copy when `provider` is given. Caller commits. Raises on errors so it is tried
+    again (the task's retry, then every hour in retention.py until both copies are gone)."""
     rec = await s.get(Recording, recording_id, with_for_update=True)
-    if rec is None or rec.status != "deleted" or not rec.s3_key:
+    if rec is None or rec.status != "deleted":
         return False
-    await asyncio.to_thread(storage.delete, rec.s3_key)
-    rec.s3_key, rec.size_bytes = None, None
-    return True
+    if rec.files_deleted_at is not None:
+        return False
+    had_file = bool(rec.s3_key)
+    if provider is not None and rec.provider == provider.name:
+        await provider.delete_recording(rec.provider_recording_id)
+    if rec.s3_key:
+        await asyncio.to_thread(storage.delete, rec.s3_key)
+        rec.s3_key, rec.size_bytes = None, None
+    if provider is not None and rec.provider == provider.name:
+        rec.files_deleted_at = datetime.now(UTC)
+    return had_file

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Request, Response
 from sqlalchemy import select
 
-from app.api.deps import Admin, SessionDep, SettingsDep, Viewer
+from app.api.deps import Admin, EmailDep, SessionDep, SettingsDep, Viewer
 from app.modules.compliance import service
 from app.modules.compliance.dnd import CONTENT_CATEGORIES
 from app.modules.compliance.gate import MESSAGES, SERIES_CATEGORIES
@@ -21,6 +22,7 @@ from app.modules.compliance.schemas import (
     ProfileOut,
     ProfileUpdate,
 )
+from app.modules.platform_admin.emails import documents_wait, number_waits, tell_admins
 
 router = APIRouter(tags=["compliance"])
 
@@ -33,14 +35,26 @@ async def get_profile(ctx: Viewer, session: SessionDep) -> ProfileOut:
 
 @router.put("/compliance/profile", response_model=ProfileOut)
 async def put_profile(
-    body: ProfileUpdate, ctx: Admin, session: SessionDep, settings: SettingsDep, request: Request
+    body: ProfileUpdate,
+    ctx: Admin,
+    session: SessionDep,
+    settings: SettingsDep,
+    sender: EmailDep,
+    request: Request,
 ) -> ProfileOut:
     row = await service.put_profile(
         session, ctx, body, request, reviewed_by_platform=bool(settings.platform_admin_set)
     )
+    # One email per round: until the admins answer, more changes don't send another.
+    news = None
+    if row.kyc_status == "submitted" and row.admins_told_at is None:
+        row.admins_told_at = datetime.now(UTC)
+        news = await documents_wait(session, ctx.organization_id)
     await session.commit()
     await session.refresh(row)
-    return ProfileOut.model_validate(row)
+    out = ProfileOut.model_validate(row)
+    await tell_admins(sender, settings, news)
+    return out
 
 
 @router.get("/compliance/reference")
@@ -84,14 +98,23 @@ async def list_numbers(ctx: Viewer, session: SessionDep) -> list[NumberOut]:
 
 @router.post("/phone-numbers", response_model=NumberOut, status_code=201)
 async def create_number(
-    body: NumberCreate, ctx: Admin, session: SessionDep, settings: SettingsDep, request: Request
+    body: NumberCreate,
+    ctx: Admin,
+    session: SessionDep,
+    settings: SettingsDep,
+    sender: EmailDep,
+    request: Request,
 ) -> NumberOut:
     row = await service.create_number(
         session, ctx, body, settings, request,
         reviewed_by_platform=bool(settings.platform_admin_set),
     )  # fmt: skip
+    news = None
+    if row.dlt_header_status == "pending":
+        news = await number_waits(session, ctx.organization_id, row.e164)
     await session.commit()
     await session.refresh(row)
+    await tell_admins(sender, settings, news)
     return service.number_out(row)
 
 

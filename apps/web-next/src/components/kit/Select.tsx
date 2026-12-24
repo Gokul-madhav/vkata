@@ -105,6 +105,14 @@ export function Select({
     setPlace({ top: up ? r.top - 4 : r.bottom + 4, left: r.left, width: r.width, up, maxH: Math.min(320, Math.max(160, up ? above : below)) });
   }
 
+  // A panel wider than its button must not run off the right edge of the screen.
+  useLayoutEffect(() => {
+    const el = panel.current;
+    if (!open || !el || !place) return;
+    const over = place.left + el.offsetWidth + 8 - window.innerWidth;
+    if (over > 0 && place.left > 8) setPlace({ ...place, left: Math.max(8, place.left - over) });
+  }, [open, place]);
+
   function openList() {
     if (disabled) return;
     setQuery("");
@@ -163,7 +171,7 @@ export function Select({
   }, [open]);
 
   useEffect(() => {
-    if (open) panel.current?.querySelector(`[data-idx="${activeIdx}"]`)?.scrollIntoView({ block: "nearest" });
+    if (open) panel.current?.querySelector(`[data-idx="${activeIdx}"]`)?.scrollIntoView?.({ block: "nearest" });
   }, [open, activeIdx]);
 
   function step(from: number, by: number) {
@@ -263,10 +271,11 @@ export function Select({
             place
               ? {
                   position: "fixed",
-                  inset: "auto",
+                  // Every side by name: a side left out falls back to the browser's 0 for popovers.
                   left: place.left,
-                  top: place.up ? undefined : place.top,
-                  bottom: place.up ? window.innerHeight - place.top : undefined,
+                  right: "auto",
+                  top: place.up ? "auto" : place.top,
+                  bottom: place.up ? window.innerHeight - place.top : "auto",
                   minWidth: place.width,
                   maxWidth: Math.max(place.width, 360),
                   maxHeight: place.maxH,

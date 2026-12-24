@@ -23,14 +23,16 @@ help:
 	@echo "make fmt        auto-format and auto-fix lint issues"
 	@echo "make tunnel     public HTTPS/WSS URLs for Plivo via ngrok"
 	@echo "make check      lint + typecheck + test (what CI runs)"
-	@echo "make web-next-build  rebuild and restart the new web app on :5174"
-	@echo "make web-next-dev    new web app with hot reload on :5175"
+	@echo "make web-next-build  rebuild and restart the web app on :5174"
+	@echo "make web-legacy     start the old web app (backup) on :5176"
+	@echo "make web-next-dev    web app with hot reload on :5175"
 
 up:
+	-$(COMPOSE) --profile legacy rm -sf web
 	$(COMPOSE) up -d --build --wait
 
 down:
-	$(COMPOSE) --profile tools down
+	$(COMPOSE) --profile tools --profile legacy down
 
 logs:
 	$(COMPOSE) logs -f --tail 200 $(S)
@@ -69,11 +71,15 @@ lint-web-next:
 typecheck-web-next:
 	$(NEXTTOOLS) npm run typecheck
 
-# The new web app (Phase 11). Built image on :5174; dev server with hot reload on :5175.
+# The web app (web-next). Built image on :5174 and :5173; dev server with hot reload on :5175.
 web-next-build:
 	$(COMPOSE) up -d --build --wait web-next
 web-next-dev:
 	$(COMPOSE) --profile tools run --rm --no-deps --service-ports web-next-tools npm run dev
+
+# The old web app is a backup: it never starts by itself.
+web-legacy:
+	$(COMPOSE) --profile legacy up -d --build --wait web
 
 fmt:
 	$(TOOLS) sh -c "ruff check --fix . && ruff format ."

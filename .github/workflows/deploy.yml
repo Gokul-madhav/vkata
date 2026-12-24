@@ -1,0 +1,206 @@
+# Put a version of Vakta on the production server. Started by hand only: Actions -> deploy ->
+# "Run workflow". Never runs on a push. Steps for the owner: docs/runbooks/deploy.md
+#
+# 1. The same checks as CI. 2. Build the images. 3. Wait for your approval (GitHub environment
+# "production"). 4. scripts/prod/deploy.sh on the server: backup, database changes, smoke test, and
+# back to the previous version if anything fails.
+#
+# No AWS keys are stored in GitHub: it signs in with a short-lived token (infra/terraform/iam.tf).
+# Repository variables (Settings -> Secrets and variables -> Actions -> Variables) are listed in
+# docs/runbooks/deploy.md, step 6.
+name: deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "deploy = build this branch and install it; check = try it, change nothing; rollback = go back"
+        type: choice
+        options: [deploy, check, rollback]
+        default: deploy
+      tag:
+        description: "rollback only: the version to go back to (empty = the previous one)"
+        type: string
+        default: ""
+      other_branch:
+        description: "Allow a branch other than master (only for an emergency or a rehearsal)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  # What customers use comes from master, where every change was looked at and tested.
+  branch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - env:
+          ACTION: ${{ inputs.action }}
+          ALLOWED: ${{ inputs.other_branch }}
+        run: |
+          if [ "$ACTION" != rollback ] && [ "$GITHUB_REF" != refs/heads/master ] && [ "$ALLOWED" != true ]; then
+            echo "::error::This is the branch $GITHUB_REF_NAME. Choose master under 'Use workflow from', or tick 'Allow a branch other than master'"
+            exit 1
+          fi
+
+  ci:
+    needs: branch
+    if: inputs.action != 'rollback'
+    uses: ./.github/workflows/ci.yml
+
+  # Built before the approval, on real arm64 machines (the server is arm64). Kept as a file, not
+  # pushed: only the approved job may sign in to AWS.
+  build:
+    if: inputs.action != 'rollback'
+    needs: ci
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        include:
+          - { name: api, file: python, package: vkata-api, dir: api }
+          - { name: worker, file: python, package: vkata-worker, dir: worker }
+          - { name: voice-engine, file: python, package: vkata-voice-engine, dir: voice-engine }
+          - { name: web, file: web-next, package: "", dir: "" }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - name: The website needs to know the api's address
+        if: matrix.name == 'web'
+        env:
+          API_HOST: ${{ vars.API_HOST }}
+          APP_HOST: ${{ vars.APP_HOST }}
+        run: |
+          if [ -z "$API_HOST" ] || [ -z "$APP_HOST" ]; then
+            echo "::error::Set the repository variables APP_HOST and API_HOST (docs/runbooks/deploy.md, step 6)"
+            exit 1
+          fi
+      - name: Customers need a way to reach you
+        if: matrix.name == 'web'
+        run: |
+          if grep -E '^  (legalName|address|phone|email|grievanceName|courtCity): ""' apps/web-next/src/pages/legal/company.ts; then
+            echo "::error::Fill in these company details in apps/web-next/src/pages/legal/company.ts: they are printed on the contact, refund and privacy pages"
+            exit 1
+          fi
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/docker/${{ matrix.file }}.Dockerfile
+          target: runtime
+          platforms: linux/arm64
+          provenance: false
+          tags: vakta-${{ matrix.name }}:build
+          outputs: type=docker,dest=${{ runner.temp }}/${{ matrix.name }}.tar
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,scope=${{ matrix.name }},mode=max
+          build-args: |
+            PACKAGE=${{ matrix.package }}
+            APP_DIR=${{ matrix.dir }}
+            VITE_API_BASE_URL=https://${{ vars.API_HOST }}
+            VITE_FIREBASE_API_KEY=${{ vars.FIREBASE_WEB_API_KEY }}
+            VITE_FIREBASE_AUTH_DOMAIN=${{ vars.FIREBASE_AUTH_DOMAIN }}
+            VITE_FIREBASE_PROJECT_ID=${{ vars.FIREBASE_PROJECT_ID }}
+            VITE_FIREBASE_APP_ID=${{ vars.FIREBASE_WEB_APP_ID }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image-${{ matrix.name }}
+          path: ${{ runner.temp }}/${{ matrix.name }}.tar
+          retention-days: 1
+          compression-level: 1
+
+  production:
+    needs: [branch, ci, build]
+    # Also runs for a rollback, where the two jobs above are skipped.
+    if: ${{ !cancelled() && needs.branch.result == 'success' && (inputs.action == 'rollback' || needs.build.result == 'success') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    # Add yourself as a "required reviewer" of this environment: that is the approval step.
+    environment:
+      name: production
+      url: https://${{ vars.APP_HOST }}
+    permissions:
+      contents: read
+      id-token: write # the short-lived AWS sign-in
+    env:
+      ACTION: ${{ inputs.action }}
+      REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
+      BUCKET: ${{ vars.AWS_DEPLOY_BUCKET }}
+      DOCUMENT: ${{ vars.AWS_DEPLOY_DOCUMENT }}
+      INSTANCE: ${{ vars.AWS_INSTANCE_ID }}
+    steps:
+      - name: Name the version
+        env:
+          ROLLBACK_TAG: ${{ inputs.tag }}
+        run: |
+          if [ "$ACTION" = rollback ]; then tag="$ROLLBACK_TAG"
+          else tag="${GITHUB_SHA::12}-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"; fi
+          if ! [[ "$tag" =~ ^[A-Za-z0-9_.-]{0,128}$ ]]; then
+            echo "::error::That is not a version name"; exit 1
+          fi
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "Version: ${tag:-the previous one} ($ACTION)" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@v5
+        if: inputs.action != 'rollback'
+      - uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'ap-south-1' }}
+          role-duration-seconds: 7200
+      - uses: actions/download-artifact@v5
+        if: inputs.action != 'rollback'
+        with:
+          pattern: image-*
+          path: images
+          merge-multiple: true
+      - name: Store the images in AWS
+        if: inputs.action != 'rollback'
+        run: |
+          account="$(aws sts get-caller-identity --query Account --output text)"
+          registry="$account.dkr.ecr.$REGION.amazonaws.com"
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
+          for name in api worker voice-engine web; do
+            docker load --input "images/$name.tar"
+            docker tag "vakta-$name:build" "$registry/vakta-$name:$TAG"
+            docker push --quiet "$registry/vakta-$name:$TAG"
+          done
+      - name: Send the server its files
+        if: inputs.action != 'rollback'
+        run: |
+          chmod +x scripts/prod/*.sh # files committed from Windows lose this
+          tar -czf bundle.tgz --exclude=infra/prod/test infra/prod scripts/prod
+          aws s3 cp --only-show-errors bundle.tgz "s3://$BUCKET/deploy/$TAG.tgz"
+      - name: Run it on the server and wait
+        run: |
+          id="$(aws ssm send-command --document-name "$DOCUMENT" --instance-ids "$INSTANCE" \
+            --parameters "Action=$ACTION,Tag=$TAG" --comment "GitHub run $GITHUB_RUN_ID" \
+            --query Command.CommandId --output text)"
+          echo "Command $id"
+          status=Pending
+          while [ "$status" = Pending ] || [ "$status" = InProgress ] || [ "$status" = Delayed ]; do
+            sleep 10
+            status="$(aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE" \
+              --query Status --output text 2>/dev/null || echo Pending)"
+          done
+          aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE" \
+            --query '[StandardOutputContent,StandardErrorContent]' --output text
+          echo "Result: $status" >> "$GITHUB_STEP_SUMMARY"
+          [ "$status" = Success ]
+      - name: Is it reachable from the internet?
+        if: inputs.action != 'check'
+        env:
+          APP_HOST: ${{ vars.APP_HOST }}
+          API_HOST: ${{ vars.API_HOST }}
+          VOICE_HOST: ${{ vars.VOICE_HOST }}
+        run: |
+          for url in "https://$APP_HOST/" "https://$API_HOST/ready" "https://$VOICE_HOST/health"; do
+            curl --fail --silent --show-error --max-time 20 --retry 5 --retry-all-errors --output /dev/null "$url"
+            echo "ok $url"
+          done
+          code="$(curl --silent --output /dev/null --write-out '%{http_code}' "https://$API_HOST/internal/v1/voice-sessions")"
+          [ "$code" = 404 ] || { echo "::error::the private routes answer $code from the internet"; exit 1; }

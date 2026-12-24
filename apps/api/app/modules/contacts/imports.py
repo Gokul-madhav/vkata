@@ -14,13 +14,14 @@ import io
 import logging
 import re
 import uuid
-from collections.abc import Iterator, Sequence
+import zipfile
+from collections.abc import Container, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.common.phones import InvalidPhone, normalize_in
@@ -33,6 +34,7 @@ from app.modules.contacts.models import ConsentRecord, Contact, ContactImport
 from app.modules.contacts.schemas import (
     FIELD_KEY_RE,
     ConsentSource,
+    Evidence,
     Purpose,
     check_timezone,
     clean_custom_fields,
@@ -40,6 +42,7 @@ from app.modules.contacts.schemas import (
 )
 from app.modules.contacts.service import (
     consent_expiry,
+    erased_phones,
     set_tags,
     suppressed_phones,
     tags_for,
@@ -52,6 +55,7 @@ _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _LANG = re.compile(r"^[a-z]{2}-IN$")
 PREVIEW_ROWS = 50
 BATCH = 500
+MAX_XLSX_UNPACKED = 200 * 1024 * 1024
 
 
 class ImportError_(Exception):
@@ -68,7 +72,7 @@ class ImportConsent(BaseModel):
 
     purpose: Purpose
     source: ConsentSource
-    evidence_ref: str = Field(min_length=1, max_length=400)
+    evidence_ref: Evidence = Field(max_length=400)
     dlt_registered: bool = False
 
 
@@ -133,6 +137,12 @@ def _cell(value: Any) -> str:
     return str(value).strip()
 
 
+class Line(list[str]):
+    """The cells of one row, with its row number in the file as Excel shows it."""
+
+    number = 0
+
+
 def read_table(data: bytes, file_format: str, max_rows: int) -> tuple[list[str], list[list[str]]]:
     """Header and rows as strings. Raises ImportError_ for unreadable or oversized files."""
     rows = _read_xlsx(data) if file_format == "xlsx" else _read_csv(data)
@@ -148,22 +158,40 @@ def read_table(data: bytes, file_format: str, max_rows: int) -> tuple[list[str],
     if len(set(columns)) != len(columns):
         raise ImportError_("Two columns have the same name. Rename one and upload again.")
     body: list[list[str]] = []
-    for row in rows:
+    for number, row in enumerate(rows, start=2):
         if not any(cell.strip() for cell in row):
             continue  # blank lines
         if len(body) >= max_rows:
             raise ImportError_(f"The file has more than {max_rows:,} rows. Split it and retry.")
-        body.append([*row[: len(columns)], *[""] * (len(columns) - len(row))])
+        line = Line([*row[: len(columns)], *[""] * (len(columns) - len(row))])
+        line.number = number
+        body.append(line)
     if not body:
         raise ImportError_("The file has a header but no rows.")
     return columns, body
 
 
-def _read_csv(data: bytes) -> Iterator[list[str]]:
+def _decode(data: bytes) -> str:
+    # Excel's "Unicode Text" and Notepad's "Unicode" are UTF-16: with a mark at the start, or
+    # with a zero byte beside every plain letter.
+    encoding = ""
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        encoding = "utf-16"
+    elif len(data) > 1 and b"\x00" in data[:2]:
+        encoding = "utf-16-be" if data[0] == 0 else "utf-16-le"
+    if encoding:
+        try:
+            return data.decode(encoding)
+        except UnicodeDecodeError as e:
+            raise ImportError_("The CSV file couldn't be read. Save it as CSV UTF-8.") from e
     try:
-        text = data.decode("utf-8-sig")
+        return data.decode("utf-8-sig")
     except UnicodeDecodeError:
-        text = data.decode("cp1252", errors="replace")  # Excel "CSV" on Windows
+        return data.decode("cp1252", errors="replace")  # Excel "CSV" on Windows
+
+
+def _read_csv(data: bytes) -> Iterator[list[str]]:
+    text = _decode(data).replace("\x00", "")
     sample = text[:4096]
     try:
         dialect: Any = csv.Sniffer().sniff(sample, delimiters=",;\t|")
@@ -183,8 +211,11 @@ def _read_xlsx(data: bytes) -> Iterator[list[str]]:
     )
 
     try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:  # XLSX is a ZIP: refuse zip bombs
+            if sum(i.file_size for i in zf.infolist()) > MAX_XLSX_UNPACKED:
+                raise ImportError_("The Excel file is too large once opened. Save it as CSV.")
         wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
-    except (InvalidFileException, OSError, KeyError, ValueError) as e:
+    except (InvalidFileException, zipfile.BadZipFile, OSError, KeyError, ValueError) as e:
         raise ImportError_("The Excel file couldn't be opened.") from e
     try:
         sheet = wb.worksheets[0]
@@ -224,7 +255,7 @@ def suggest_mapping(columns: Sequence[str]) -> ColumnMapping | None:
 
 @dataclass
 class Row:
-    number: int  # 1-based data row (the header is row 0)
+    number: int  # as Excel shows it: the header is row 1
     values: dict[str, Any] = field(default_factory=dict)
     custom: dict[str, Any] = field(default_factory=dict)
     tags: list[str] = field(default_factory=list)
@@ -243,8 +274,8 @@ def validate_rows(
         raise ImportError_(f"Columns not in the file: {', '.join(missing)}")
     seen: dict[str, int] = {}
     out: list[Row] = []
-    for n, raw in enumerate(rows, start=1):
-        row = Row(number=n)
+    for n, raw in enumerate(rows, start=2):
+        row = Row(number=raw.number if isinstance(raw, Line) else n)
         get = {t: raw[index[c]].strip() for t, c in mapping.fields.items()}
         _check_phone(row, get["phone"], seen)
         row.values["name"] = get.get("name", "")[:200]
@@ -283,7 +314,10 @@ def _check_optional(row: Row, get: dict[str, str]) -> None:  # noqa: PLR0912  (o
         if lang := _normalise_language(lang_raw):
             row.values["language"] = lang
         else:
-            row.errors.append("Language must look like hi-IN")
+            row.errors.append(
+                "We don't know this language. Write English, Hindi, Telugu, Tamil, Kannada, "
+                "Malayalam, Bengali, Marathi, Gujarati, Punjabi or Odia"
+            )
     if tz := get.get("timezone"):
         try:
             row.values["timezone"] = check_timezone(tz)
@@ -296,11 +330,22 @@ def _check_optional(row: Row, get: dict[str, str]) -> None:  # noqa: PLR0912  (o
             row.errors.append(str(e))
     if captured := get.get("consent_captured_at"):
         try:
-            at = datetime.fromisoformat(captured)
+            at = _date(captured)
         except ValueError:
-            row.errors.append("Consent date must be like 2026-11-29 or 2026-11-29T10:30")
+            row.errors.append("Consent date must be like 29-11-2026, 29/11/2026 or 2026-11-29")
         else:
             row.values["consent_captured_at"] = at if at.tzinfo else at.replace(tzinfo=UTC)
+
+
+def _date(text: str) -> datetime:
+    """2026-11-29 (with or without a time), or the Indian way: day, month, year."""
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError:
+        day_first = text.replace("/", "-")
+        return datetime.strptime(  # the caller sets the zone
+            day_first, "%d-%m-%Y %H:%M" if ":" in day_first else "%d-%m-%Y"
+        )
 
 
 _LANG_NAMES = {
@@ -308,6 +353,8 @@ _LANG_NAMES = {
     "te": "te-IN", "tamil": "ta-IN", "ta": "ta-IN", "kannada": "kn-IN", "kn": "kn-IN",
     "malayalam": "ml-IN", "ml": "ml-IN", "marathi": "mr-IN", "mr": "mr-IN", "bengali": "bn-IN",
     "bn": "bn-IN", "gujarati": "gu-IN", "gu": "gu-IN",
+    "bangla": "bn-IN", "punjabi": "pa-IN", "panjabi": "pa-IN", "pa": "pa-IN",
+    "odia": "od-IN", "oriya": "od-IN", "od": "od-IN", "or": "od-IN",
 }  # fmt: skip
 
 
@@ -383,16 +430,20 @@ def _safe(cell: str) -> str:
 
 
 def error_report(
-    columns: Sequence[str], raw: Sequence[Sequence[str]], rows: Sequence[Row]
+    columns: Sequence[str],
+    raw: Sequence[Sequence[str]],
+    rows: Sequence[Row],
+    erased: Container[str] = (),
 ) -> bytes:
+    """`erased`: numbers of people whose data was deleted; their cells stay out of the report."""
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(["row", "result", "problem", *columns])
-    for r in rows:
-        if r.errors:
-            writer.writerow(
-                [r.number, r.action, "; ".join(r.errors), *[_safe(c) for c in raw[r.number - 1]]]
-            )
+    for r, cells in zip(rows, raw, strict=True):
+        if r.errors and r.values.get("phone") in erased:
+            writer.writerow([r.number, r.action, "This person's data was deleted"])
+        elif r.errors:
+            writer.writerow([r.number, r.action, "; ".join(r.errors), *[_safe(c) for c in cells]])
     return ("﻿" + buf.getvalue()).encode("utf-8")  # BOM so Excel reads UTF-8
 
 
@@ -419,6 +470,7 @@ async def run_import(
         if imp is None or imp.status not in ("importing",):
             return "skipped"
         key, fmt, options_raw, actor = imp.s3_key, imp.file_format, imp.options, imp.created_by
+        await _touch(session, import_id)
         await session.commit()
 
     try:
@@ -427,8 +479,10 @@ async def run_import(
         columns, raw = read_table(data, fmt, settings.contact_import_max_rows)
         rows = validate_rows(columns, raw, options.mapping)
     except (ImportError_, ValidationError, StorageError) as e:
-        message = str(e) if isinstance(e, ImportError_) else "The file couldn't be read."
-        return await _finish(sessionmaker, organization_id, import_id, failed=message)
+        message = (
+            str(e) if isinstance(e, ImportError_) else "The file couldn't be read. Upload it again."
+        )
+        return await _finish(sessionmaker, storage, organization_id, import_id, failed=message)
 
     async with sessionmaker() as session:
         await set_tenant(session, org_id=organization_id)
@@ -446,16 +500,20 @@ async def run_import(
                 options=options,
                 settings=settings,
             )
+            await _touch(session, import_id)  # still working: the repair pass leaves it alone
             await session.commit()
 
-    report = error_report(columns, raw, rows)
+    async with sessionmaker() as session:
+        await set_tenant(session, org_id=organization_id)
+        erased = await erased_phones(session, organization_id)
+    report = error_report(columns, raw, rows, erased)
     counts = summarise(rows)
     report_key = None
     if counts["error"] or counts["skip"]:
         report_key = f"orgs/{organization_id}/contact-imports/{import_id}/errors.csv"
         await asyncio.to_thread(storage.put_bytes, report_key, report, "text/csv; charset=utf-8")
     return await _finish(
-        sessionmaker, organization_id, import_id, counts=counts, report_key=report_key
+        sessionmaker, storage, organization_id, import_id, counts=counts, report_key=report_key
     )
 
 
@@ -591,8 +649,18 @@ async def _add_import_consents(
         )
 
 
+async def _touch(session: AsyncSession, import_id: uuid.UUID) -> None:
+    await session.execute(
+        update(ContactImport)
+        .where(ContactImport.id == import_id)
+        .values(updated_at=datetime.now(UTC))
+        .execution_options(synchronize_session=False)
+    )
+
+
 async def _finish(
     sessionmaker: async_sessionmaker[AsyncSession],
+    storage: ObjectStorage,
     organization_id: uuid.UUID,
     import_id: uuid.UUID,
     *,
@@ -603,8 +671,8 @@ async def _finish(
     async with sessionmaker() as session:
         await set_tenant(session, org_id=organization_id)
         imp = await session.get(ContactImport, import_id, with_for_update=True)
-        if imp is None:
-            return "skipped"
+        if imp is None or imp.status != "importing":
+            return "skipped"  # another worker finished the same import
         imp.completed_at = datetime.now(UTC)
         if failed is not None:
             imp.status, imp.error = "failed", failed
@@ -624,5 +692,19 @@ async def _finish(
             actor_user_id=imp.created_by,
             after={"status": imp.status, **(counts or {}), "error": failed},
         )
+        status = imp.status
         await session.commit()
-        return imp.status
+    try:
+        await asyncio.to_thread(storage.delete, imp.s3_key)
+    except Exception:  # the hourly clean-up (import_files.py) tries again
+        log.warning("import file not deleted yet", extra={"import_id": str(import_id)})
+        return status
+    async with sessionmaker() as session:
+        await set_tenant(session, org_id=organization_id)
+        await session.execute(
+            update(ContactImport)
+            .where(ContactImport.id == import_id)
+            .values(file_deleted_at=datetime.now(UTC))
+        )
+        await session.commit()
+    return status

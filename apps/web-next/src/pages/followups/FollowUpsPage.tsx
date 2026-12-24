@@ -27,6 +27,7 @@ import {
 } from "../../components/kit";
 import { dateTime } from "../../lib/format";
 import { useValueLabel } from "../../lib/labels";
+import { PhoneLink } from "./AddFollowUp";
 
 /** <input type="datetime-local"> value (local time) <-> ISO with offset. */
 function toLocalInput(iso: string | null): string {
@@ -64,7 +65,13 @@ function Who({ f }: { f: FollowUpItem }) {
   const { t } = useTranslation();
   return (
     <>
-      {f.contact_name ?? f.to_masked ?? t("followups.unknown")}
+      {f.contact_name ?? (f.phone ? null : (f.to_masked ?? t("followups.unknown")))}
+      {f.phone && (
+        <>
+          {f.contact_name && " · "}
+          <PhoneLink phone={f.phone} />
+        </>
+      )}
       {f.campaign_name && ` · ${f.campaign_name}`}
       {f.requested_time && ` · ${t("followups.askedFor", { time: f.requested_time })}`}
     </>
@@ -85,7 +92,6 @@ function Editor({ f, canEdit, canSchedule }: { f: FollowUpItem; canEdit: boolean
   });
   return (
     <div className="flex flex-col gap-4 border-t border-dashed border-line px-5 py-4 text-sm">
-      {f.details && <p className="whitespace-pre-line">{f.details}</p>}
       {f.call_id && (
         <Link to={`/calls/${f.call_id}`} className="inline-flex items-center gap-1 font-medium text-accent hover:underline">
           {t("followups.openCall")}
@@ -170,11 +176,12 @@ function Row({ f, canEdit, canSchedule }: { f: FollowUpItem; canEdit: boolean; c
             {t(`followups.kinds.${f.kind}`, { defaultValue: label(f.kind) })}
             <Pills f={f} />
           </p>
-          <p className="mt-0.5 truncate text-sm text-muted">
+          <p className="mt-0.5 text-sm text-muted">
             <Who f={f} />
           </p>
+          {f.details && <p className={cn("mt-1 text-sm whitespace-pre-line", !open && "sm:line-clamp-2")}>{f.details}</p>}
         </div>
-        <div className="text-right text-xs text-muted tabular-nums">
+        <div className="text-xs text-muted tabular-nums max-sm:basis-full sm:text-right">
           <p>{f.assignee_name ? t("followups.assignedName", { name: f.assignee_name }) : t("followups.unassigned")}</p>
           <p>{f.due_at ? t("followups.dueAt", { at: dateTime(f.due_at) }) : t("followups.noDue")}</p>
           {f.callback_at && (
@@ -205,6 +212,7 @@ function BoardCard({ f, canEdit }: { f: FollowUpItem; canEdit: boolean }) {
       <p className="text-xs text-muted">
         <Who f={f} />
       </p>
+      {f.details && <p className="line-clamp-4 whitespace-pre-line">{f.details}</p>}
       {f.due_at && <p className="text-xs text-muted tabular-nums">{t("followups.dueAt", { at: dateTime(f.due_at) })}</p>}
       <div className="flex flex-wrap gap-2">
         {f.call_id && (

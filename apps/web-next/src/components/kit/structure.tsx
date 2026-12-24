@@ -242,8 +242,8 @@ export function Combobox({
     else if (e.key === "Enter" && open && active >= 0 && shown[active]) {
       onChange(shown[active].value);
       setOpen(false);
-    } else if (e.key === "Escape") setOpen(false);
-    else return;
+    } else if (e.key === "Escape" && open && shown.length > 0) setOpen(false);
+    else return; // with nothing to close here, Escape closes the dialog around it
     e.preventDefault();
   }
 

@@ -6,12 +6,10 @@ import { LoadingBlock } from "../components/kit";
 import { loadPage } from "../lib/loadPage";
 
 import { AuthProvider } from "../auth/AuthProvider";
-import { AnonymousOnly, RequireAuth, RequireOrg } from "../auth/guards";
-import { KitPage } from "../pages/KitPage";
+import { AnonymousOnly, RequireAuth, RequireOrg, RequireRole } from "../auth/guards";
 import { NotFoundPage } from "../pages/NotFoundPage";
-import { OverviewPage } from "../pages/OverviewPage";
 import { RouteErrorPage } from "../pages/RouteErrorPage";
-import { Shell } from "./Shell";
+import { loadHome, loadShell } from "./preload";
 
 /** Each screen is its own chunk, loaded on first visit. */
 function page<K extends string>(load: () => Promise<{ [P in K]: ComponentType }>, name: K) {
@@ -72,29 +70,34 @@ export const routes = [
             children: [
               {
                 path: "/",
-                element: <Shell />,
+                element: page(loadShell, "Shell"),
                 children: [
                   {
                     // One screen failing keeps the menu on the page.
                     errorElement: <RouteErrorPage />,
                     children: [
-                      { index: true, element: <OverviewPage /> },
-                      { path: "kit", element: <KitPage /> },
+                      { index: true, element: page(loadHome, "OverviewPage") },
+                      {
+                        element: <RequireRole minimum="manager" />,
+                        children: [
+                          { path: "agents/build", element: page(() => import("../pages/agents/BuildAgentPage"), "BuildAgentPage") },
+                          { path: "agents/new", element: page(() => import("../pages/agents/AgentsPage"), "AgentWizardPage") },
+                          { path: "agents/:agentId/test", element: page(() => import("../pages/agents/AgentTestPage"), "AgentTestPage") },
+                          { path: "contacts/import", element: page(() => import("../pages/contacts/ImportPage"), "ImportPage") },
+                          { path: "campaigns/new", element: page(() => import("../pages/campaigns/CampaignsPage"), "CampaignFormPage") },
+                          { path: "campaigns/:campaignId/edit", element: page(() => import("../pages/campaigns/CampaignsPage"), "CampaignFormPage") },
+                        ],
+                      },
+                      { path: "kit", element: page(() => import("../pages/KitPage"), "KitPage") },
                       { path: "calls", element: page(() => import("../pages/calls/CallsPage"), "CallsPage") },
                       { path: "calls/:callId", element: page(() => import("../pages/calls/CallPage"), "CallPage") },
                       { path: "agents", element: page(() => import("../pages/agents/AgentsPage"), "AgentsPage") },
-                      { path: "agents/build", element: page(() => import("../pages/agents/BuildAgentPage"), "BuildAgentPage") },
-                      { path: "agents/new", element: page(() => import("../pages/agents/AgentsPage"), "AgentWizardPage") },
                       { path: "agents/:agentId", element: page(() => import("../pages/agents/AgentPage"), "AgentPage") },
-                      { path: "agents/:agentId/test", element: page(() => import("../pages/agents/AgentTestPage"), "AgentTestPage") },
                       { path: "knowledge", element: page(() => import("../pages/agents/KnowledgePage"), "KnowledgePage") },
                       { path: "contacts", element: page(() => import("../pages/contacts/ContactsPage"), "ContactsPage") },
-                      { path: "contacts/import", element: page(() => import("../pages/contacts/ImportPage"), "ImportPage") },
                       { path: "contacts/:contactId", element: page(() => import("../pages/contacts/ContactPage"), "ContactPage") },
                       { path: "campaigns", element: page(() => import("../pages/campaigns/CampaignsPage"), "CampaignsPage") },
-                      { path: "campaigns/new", element: page(() => import("../pages/campaigns/CampaignsPage"), "CampaignFormPage") },
                       { path: "campaigns/:campaignId", element: page(() => import("../pages/campaigns/CampaignPage"), "CampaignPage") },
-                      { path: "campaigns/:campaignId/edit", element: page(() => import("../pages/campaigns/CampaignsPage"), "CampaignFormPage") },
                       { path: "followups", element: page(() => import("../pages/followups/FollowUpsPage"), "FollowUpsPage") },
                       { path: "calendar", element: page(() => import("../pages/calendar/CalendarPage"), "CalendarPage") },
                       { path: "analytics", element: page(() => import("../pages/analytics/AnalyticsPage"), "AnalyticsPage") },

@@ -1,0 +1,6 @@
+# Copy to backend.hcl and put your own bucket name (docs/runbooks/deploy.md, step 3).
+bucket       = "vakta-terraform-CHANGE_ME"
+key          = "pilot/terraform.tfstate"
+region       = "ap-south-1"
+encrypt      = true
+use_lockfile = true

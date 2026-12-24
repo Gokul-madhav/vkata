@@ -455,3 +455,22 @@ async def test_tts_send_failure_reports_an_error_without_hanging() -> None:
     names = [type(f).__name__ for f in [*down, *up]]
     assert "ErrorFrame" in names
     tts._connect.assert_awaited()  # it reconnects for the next reply
+
+
+async def test_a_number_is_never_cut_off_from_the_word_it_counts() -> None:
+    # "3" alone would be read "three", then "గంటలకు": they must reach the voice together.
+    agg = DeliveryTextAggregator(mode="phrase", min_chars=5, max_wait_ms=1, clock=_ticking())
+    out = await pieces(agg, ["రేపు బుధవారం మధ్యాహ్నం ", "3 ", "గంటలకు ", "చూద్దాం అండి."])
+    assert any("3 గంటలకు" in piece for piece in out)
+    assert " ".join(out) == "రేపు బుధవారం మధ్యాహ్నం 3 గంటలకు చూద్దాం అండి."
+
+
+def _ticking() -> Any:
+    now = 0.0
+
+    def clock() -> float:
+        nonlocal now
+        now += 1.0
+        return now
+
+    return clock

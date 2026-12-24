@@ -1,6 +1,6 @@
 # India compliance checklist
 
-Status: Phase 4 · 2026-11-29. Status values: `pending` → `implemented` → `verified` (tested) → `legal-reviewed`. Nothing is `legal-reviewed` yet.
+Status: reviewed for the release gate, 2026-12-23. **Every line still needs a lawyer's review before real campaigns.** Status values: `pending` → `implemented` → `verified` (tested) → `legal-reviewed`. Nothing is `legal-reviewed` yet.
 
 > This document is engineering guidance, **not legal advice**. All rules must be reviewed by Indian telecom/privacy counsel before production campaigns are enabled (decision D10). Sources and confidence are in [decisions/0000](decisions/0000-phase0-verification-log.md) and [decisions/0007](decisions/0007-contacts-compliance-campaigns.md).
 
@@ -38,26 +38,26 @@ Read on 2026-11-29 from the gazette text: TRAI notification No. RG-25/(25)/2023-
 | # | Item | Platform behaviour | Status |
 |---|---|---|---|
 | A1 | Platform owner is an India-registered business, KYC-approved on Plivo, India data-region org | Ops prerequisite | pending |
-| A2 | Each tenant is India-registered. KYC document: GST cert, CIN, or Udyam (PAN alone is not accepted) | `org_compliance_profiles.kyc_status` must be `approved` before any campaign starts or call is dialled | implemented |
+| A2 | Each tenant is India-registered. KYC document: GST cert, CIN, or Udyam (PAN alone is not accepted) | `org_compliance_profiles.kyc_status` must be `approved` before any campaign starts or call is dialled | verified (tests) |
 | A3 | Reseller model: a separate Plivo KYC application per tenant customer | Tracked per org; see risks R3 (sub-accounts) | pending |
-| A4 | BFSI/government flag for 1600-series | `is_bfsi` / `bfsi_regulator` required to use a 1600 number | implemented |
+| A4 | BFSI/government flag for 1600-series | `is_bfsi` / `bfsi_regulator` required to use a 1600 number | verified (tests) |
 
 ### B. A2P / AI voice
 | # | Item | Platform behaviour | Status |
 |---|---|---|---|
 | B1 | AI calls are A2P calls (TCCCPR 2(ea), verified in gazette text) | All calls treated as A2P | implemented |
-| B2 | A2P declaration to the OAP with the CLI ranges, recorded on DLT (principal reg. 4, in force about 17 Nov 2026) | Gate requires `a2p_declaration_status=confirmed` **and** `phone_numbers.a2p_declared=true` for the calling number | implemented |
+| B2 | A2P declaration to the OAP with the CLI ranges, recorded on DLT (principal reg. 4, in force about 17 Nov 2026) | Gate requires `a2p_declaration_status=confirmed` **and** `phone_numbers.a2p_declared=true` for the calling number | verified (tests) |
 | B3 | Read the TCCCPR 3rd Amendment 2026 | Done 2026-11-29 (summary above) | verified |
 
 ### C. Number series by call category
 | # | Item | Platform behaviour | Status |
 |---|---|---|---|
-| C1 | 140xx → promotional only | Series `140` allows `{promotional}` | implemented |
-| C2 | 1600xx → service/transactional, BFSI and government only | Series `1600` allows `{service, transactional}` and needs org `is_bfsi` | implemented |
-| C3 | 1601xx → service/transactional, non-BFSI sectors (phased) | Series `1601` allows `{service, transactional}` | implemented |
+| C1 | 140xx → promotional only | Series `140` allows `{promotional}` | verified (tests) |
+| C2 | 1600xx → service/transactional, BFSI and government only | Series `1600` allows `{service, transactional}` and needs org `is_bfsi` | verified (tests) |
+| C3 | 1601xx → service/transactional, non-BFSI sectors (phased) | Series `1601` allows `{service, transactional}` | verified (tests) |
 | C4 | Landline (080/022…) → service/transactional only; never promotional. **Legal question:** still permitted for non-1601 sectors? | Series `landline` allows `{service, transactional}`; platform switch `ALLOW_LANDLINE_COMMERCIAL` (on by default for local testing) | implemented, legal review |
-| C5 | Mobile / other 10-digit numbers → never for commercial A2P calls | Series `other` allows nothing | implemented |
-| C6 | Wrong series = UCC regardless of consent | Gate checks the category is in the series' allowed set at start and at every dial | implemented |
+| C5 | Mobile / other 10-digit numbers → never for commercial A2P calls | Series `other` allows nothing | verified (tests) |
+| C6 | Wrong series = UCC regardless of consent | Gate checks the category is in the series' allowed set at start and at every dial | verified (tests) |
 | C7 | 140/1600/1601 header provisioning on DLT | `phone_numbers.dlt_header_status = approved` and org `dlt_pe_id` required | implemented |
 
 ### D. DLT
@@ -70,10 +70,10 @@ Read on 2026-11-29 from the gazette text: TRAI notification No. RG-25/(25)/2023-
 ### E. Consent
 | # | Item | Platform behaviour | Status |
 |---|---|---|---|
-| E1 | Explicit, documented, purpose-specific consent before commercial calls | `contact_consent_records` with purpose, channel=voice, source, captured_at, evidence_ref | implemented |
-| E2 | Explicit consent registered in the DLT Consent Register (2(y)) | `dlt_registered` + `dlt_consent_ref` on the record; required for promotional while `REQUIRE_DLT_CONSENT_REGISTRATION=true` (default) | implemented |
-| E3 | Validity per purpose: service-ongoing **7 days** (2(bh)(ii), verified); promotional platform default 180 days (D6, pending legal); transactional 30 minutes | `expires_at` set at capture from config; gate rejects expired | implemented |
-| E4 | Revocable at any time | Revoke endpoint; opt-out revokes every voice consent for the number | implemented |
+| E1 | Explicit, documented, purpose-specific consent before commercial calls | `contact_consent_records` with purpose, channel=voice, source, captured_at, evidence_ref | verified (tests) |
+| E2 | Explicit consent registered in the DLT Consent Register (2(y)) | `dlt_registered` + `dlt_consent_ref` on the record; required for promotional while `REQUIRE_DLT_CONSENT_REGISTRATION=true` (default) | verified (tests) |
+| E3 | Validity per purpose: service-ongoing **7 days** (2(bh)(ii), verified); promotional platform default 180 days (D6, pending legal); transactional 30 minutes | `expires_at` set at capture from config; gate rejects expired | verified (tests) |
+| E4 | Revocable at any time | Revoke endpoint; opt-out revokes every voice consent for the number | verified (tests) |
 | E5 | Evidence retrievable within 5 business days | `evidence_ref` + contact timeline | implemented (export in Phase 8) |
 | E6 | Service calls about a product already bought need no explicit consent (2(bh)(i)); "relationship" enquiries (2(bb)) | **Not used.** The gate requires a consent record for every category until legal review | pending |
 
@@ -81,16 +81,16 @@ Read on 2026-11-29 from the gazette text: TRAI notification No. RG-25/(25)/2023-
 | # | Item | Platform behaviour | Status |
 |---|---|---|---|
 | F1 | Honour customer preferences for promotional calls (BLOCK PROMO and content categories) | `DndChecker` interface. Promotional campaigns carry a TRAI content category. **No sender-side lookup exists in the text and none is integrated → promotional dials fail closed (`dnd_unverified`)** | implemented (fail closed) |
-| F2 | Org-level opt-out / suppression list | Gate checks `suppression_list` | implemented |
-| F3 | In-call "don't call me" suppresses instantly | `record_opt_out()` adds a suppression row, revokes consents and cancels queued jobs in one transaction; the voice tool arrives in Phase 6 | implemented (service) |
+| F2 | Org-level opt-out / suppression list | Gate checks `suppression_list` | verified (tests) |
+| F3 | In-call "don't call me" suppresses instantly | The voice agent's `record_opt_out` tool, **plus** a fixed phrase check in 11 languages (`conversation/opt_out.py`) that does not depend on the AI. One transaction adds the suppression row, revokes consents and cancels queued jobs | verified (tests; spoken test calls in Telugu, English) |
 | F4 | UCC complaint → remove the number immediately; proof within 5 business days | Suppression reason `complaint` | implemented (suppression only) |
 | F5 | Complaint risk: 3+/5+ unique complaints in 10 days → suspension; first violation 15-day bar on **all** resources; second → 1-year blacklist (TCCCPR 25(5)–(6)) | Platform-admin alerting on complaints per org | pending (Phase 8) |
 
 ### G. Calling windows
 | # | Item | Platform behaviour | Status |
 |---|---|---|---|
-| G1 | Permitted hours: **not set by the 3rd Amendment**; customers set time-band preferences that the OAP scrubs | Platform window (default 09:00–21:00, `CALLING_WINDOW_*`) ∩ org window ∩ campaign window and weekdays, in the contact's time zone; the platform window is **also** checked in IST (all numbers are +91, so a contact's time zone can't move a call outside Indian hours; audit 2026-12-11 C2) | implemented |
-| G2 | Retries respect the window | Next attempt clamped into the window | implemented |
+| G1 | Permitted hours: **not set by the 3rd Amendment**; customers set time-band preferences that the OAP scrubs | Platform window (default 09:00–21:00, `CALLING_WINDOW_*`) ∩ org window ∩ campaign window and weekdays, in the contact's time zone; the platform window is **also** checked in IST (all numbers are +91, so a contact's time zone can't move a call outside Indian hours; audit 2026-12-11 C2) | verified (tests) |
+| G2 | Retries respect the window | Next attempt clamped into the window | verified (tests) |
 
 ### H. Disclosure
 | # | Item | Platform behaviour | Status |
@@ -101,13 +101,13 @@ Read on 2026-11-29 from the gazette text: TRAI notification No. RG-25/(25)/2023-
 ### I. Data protection (DPDP Act 2023)
 | # | Item | Platform behaviour | Status |
 |---|---|---|---|
-| I1 | Purpose limitation | Consent purpose must match the campaign category | implemented |
-| I2 | Retention settings | Per-org recording/transcript retention + nightly deletion job | pending (Phase 7) |
-| I3 | Erasure workflow | `POST /contacts/{id}/erase` → PII removed, suppression kept, audited | implemented |
+| I1 | Purpose limitation | Consent purpose must match the campaign category | verified (tests) |
+| I2 | Retention settings | Per-org recording/transcript retention + nightly deletion job | implemented (nightly job; recordings kept 15 days) |
+| I3 | Erasure workflow | `POST /contacts/{id}/erase` → PII removed, suppression kept, audited | verified (tests) |
 | I4 | Access logs | Audit on contact changes, consent, suppression, imports, campaign actions | implemented (recordings: Phase 7) |
-| I5 | Encryption in transit and at rest | TLS everywhere; RDS, S3, ElastiCache encryption | pending (Phase 10) |
+| I5 | Encryption in transit and at rest | TLS everywhere; RDS, S3, ElastiCache encryption | prepared: HTTPS (Caddy), encrypted disk and S3 in `infra/terraform`; not deployed |
 | I6 | Data residency in India | All storage in ap-south-1; vendor data locations reviewed | pending |
-| I7 | PII-free logs | Phone numbers masked in logs | implemented |
+| I7 | PII-free logs | Phone numbers masked in logs | verified (tests): phone numbers and e-mails removed from logs and Sentry |
 
 ### J. Prohibited
 | # | Item | Status |

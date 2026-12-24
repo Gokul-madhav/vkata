@@ -3,12 +3,14 @@
 An agent may speak several languages, but a TTS service is built with one language and one
 voice. Without this, a Hindi or Telugu reply on an English-first agent is read by the English
 voice in English mode: understandable, but clumsy and robotic. This processor sits between the
-LLM and the TTS, reads the script of each reply (Devanagari = Hindi, Telugu, Tamil, Kannada or
-Malayalam script = that language, Latin = English) and switches the TTS language and voice
-before the reply is spoken.
+LLM and the TTS, reads the script of each reply (Devanagari = Hindi, Telugu, Tamil, Kannada,
+Malayalam, Bengali, Gujarati, Punjabi or Odia script = that language, Latin = English) and
+switches the TTS language and voice before the reply is spoken.
 
 LLM text streams in token by token, so the first tokens of a reply are held back until the
 language is clear (a few tokens, well inside the time the TTS waits for a full sentence anyway).
+Marathi is written in Devanagari like Hindi: for an agent that speaks both, a reply is in the one
+the LLM was told to use, and a fixed line is told by its words.
 Fixed lines (`TTSSpeakFrame`: disclosures, greeting, reprompts) are switched on their own text.
 """
 
@@ -29,7 +31,8 @@ from pipecat.frames.frames import (
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
-from voice_engine.speech.normalize import script_counts
+from shared_schemas.reply_language import devanagari_language
+from voice_engine.speech.normalize import HINDI, MARATHI, script_counts
 
 log = logging.getLogger(__name__)
 
@@ -42,7 +45,12 @@ ENGLISH_SENTENCE = 40
 
 
 def detect_language(
-    text: str, languages: tuple[str, ...], *, final: bool, current: str = "en-IN"
+    text: str,
+    languages: tuple[str, ...],
+    *,
+    final: bool,
+    current: str = "en-IN",
+    wanted: str | None = None,
 ) -> str | None:
     """The agent language `text` is written in, or None while it can't tell yet.
 
@@ -51,6 +59,9 @@ def detect_language(
     when it is a real English sentence; short bits stay in the current voice.
     """
     counts, latin = script_counts(text)
+    if counts[HINDI] and MARATHI in languages:
+        told = wanted if wanted in {HINDI, MARATHI} else None
+        counts[told or devanagari_language(text, languages, current)] = counts.pop(HINDI)
     # The agent language whose script has most letters (a script the agent doesn't speak is
     # ignored); ties go to the earlier script in SCRIPTS.
     spoken = [lang for lang in counts if counts[lang] and lang in languages]
@@ -76,15 +87,25 @@ class VoiceLanguageSwitcher(FrameProcessor):
         initial: str,
         make_update: Callable[[str], Any],
         on_change: Callable[[str], None] | None = None,
+        wanted: Callable[[], str] | None = None,
     ) -> None:
         super().__init__()
         self._languages = languages
         self.current = initial
         self._make_update = make_update  # language -> TTS settings delta
         self._on_change = on_change
+        self._wanted = wanted  # the language the LLM was told to answer in (reply_guide.py)
         self._deciding = False
         self._held: list[Frame] = []
         self._text = ""
+
+    def _detect(self, *, final: bool) -> str | None:
+        # Told to answer in English: then a short English reply is English, not a borrowed word.
+        wanted = self._wanted() if self._wanted is not None else None
+        current = "en-IN" if wanted == "en-IN" else self.current
+        return detect_language(
+            self._text, self._languages, final=final, current=current, wanted=wanted
+        )
 
     async def _switch(self, language: str | None) -> None:
         if language is None or language == self.current:
@@ -99,9 +120,7 @@ class VoiceLanguageSwitcher(FrameProcessor):
         if not self._deciding:
             return
         self._deciding = False
-        await self._switch(
-            detect_language(self._text, self._languages, final=final, current=self.current)
-        )
+        await self._switch(self._detect(final=final))
         held, self._held = self._held, []
         for frame in held:
             await self.push_frame(frame)
@@ -119,10 +138,7 @@ class VoiceLanguageSwitcher(FrameProcessor):
         elif isinstance(frame, LLMTextFrame) and self._deciding:
             self._held.append(frame)
             self._text += frame.text
-            if (
-                detect_language(self._text, self._languages, final=False, current=self.current)
-                is not None
-            ):
+            if self._detect(final=False) is not None:
                 await self._release(final=False)
             return
         elif isinstance(frame, TTSSpeakFrame):

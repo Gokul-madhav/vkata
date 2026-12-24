@@ -66,6 +66,48 @@ async def test_role_matrix(
         assert r.json()["error"]["code"] == "insufficient_role"
 
 
+ID = "00000000-0000-4000-8000-000000000001"
+# What each role must not do outside the member pages above (the web app hides these too).
+CLOSED = [
+    ("POST", "/billing/credits/order", Role.ADMIN),
+    ("POST", "/billing/addons/order", Role.ADMIN),
+    ("POST", "/billing/plan/order", Role.ADMIN),
+    ("GET", "/billing/payments", Role.ADMIN),
+    ("PUT", "/compliance/profile", Role.ADMIN),
+    ("POST", "/phone-numbers", Role.ADMIN),
+    ("DELETE", f"/agents/{ID}", Role.ADMIN),
+    ("POST", "/agents", Role.MANAGER),
+    ("POST", "/agent-builder/build", Role.MANAGER),
+    ("POST", f"/agents/{ID}/publish", Role.MANAGER),
+    ("POST", f"/agents/{ID}/test/chat", Role.MANAGER),
+    ("POST", "/campaigns", Role.MANAGER),
+    ("POST", f"/campaigns/{ID}/start", Role.MANAGER),
+    ("POST", "/contacts", Role.MANAGER),
+    ("POST", "/contact-imports", Role.MANAGER),
+    ("GET", f"/contact-imports/{ID}/errors.csv", Role.MANAGER),
+    ("GET", "/analysis/dataset", Role.MANAGER),
+    ("GET", f"/calls/{ID}/recordings/{ID}/url", Role.MANAGER),
+    ("POST", "/calls/test", Role.MANAGER),
+    ("PATCH", f"/followups/{ID}", Role.AGENT),
+    ("POST", "/calendar/appointments", Role.AGENT),
+]
+
+
+async def test_lower_roles_are_refused(client: httpx.AsyncClient, factory: Factory) -> None:
+    org = await factory.org(await factory.user())
+    headers = {
+        role: factory.headers((await factory.user_in(org, role))[0], org)
+        for role in (Role.VIEWER, Role.AGENT, Role.MANAGER)
+    }
+    for method, path, minimum in CLOSED:
+        for role, h in headers.items():
+            if role.at_least(minimum):
+                continue
+            r = await client.request(method, f"/api/v1{path}", headers=h)
+            assert r.status_code == 403, (role, method, path, r.status_code, r.text)
+            assert r.json()["error"]["code"] == "insufficient_role"
+
+
 def test_role_order_and_assignment_rules() -> None:
     assert [r.value for r in sorted(Role, key=lambda r: r.rank)] == [
         "viewer", "agent", "manager", "admin", "owner",

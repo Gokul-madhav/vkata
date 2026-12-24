@@ -117,7 +117,7 @@ function FieldRow({ field, callId, canCorrect }: { field: AnalysisField; callId:
           <span className="text-xs text-muted tabular-nums">{t("analysis.confidence", { pct: Math.round(field.confidence * 100) })}</span>
         )}
         {canCorrect && !editing && (
-          <button type="button" className="ml-auto text-xs font-medium text-accent hover:underline" onClick={() => setEditing(true)}>
+          <button type="button" className="-my-2 ml-auto inline-flex min-h-10 items-center px-2 text-xs font-medium text-accent hover:underline" onClick={() => setEditing(true)}>
             {t("analysis.correct")}
           </button>
         )}
@@ -211,7 +211,7 @@ export function AnalysisPanel({
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
         <StatusPill tone={a.source === "llm" ? "warn" : "neutral"}>{t(`analysis.source.${a.source ?? "llm"}`)}</StatusPill>
         {me?.platform_admin && a.model && <span>{t("analysis.model", { model: a.model })}</span>}
-        {a.prompt_version && <span>· {t("analysis.prompt", { version: a.prompt_version })}</span>}
+        {me?.platform_admin && a.prompt_version && <span>· {t("analysis.prompt", { version: a.prompt_version })}</span>}
         {a.dropped_evidence > 0 && <span>· {t("analysis.dropped", { count: a.dropped_evidence })}</span>}
         <span className="ml-auto">{rerunButton}</span>
       </div>

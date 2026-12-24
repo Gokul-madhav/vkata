@@ -3,10 +3,18 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    StringConstraints,
+    field_validator,
+)
 
 from app.common.phones import InvalidPhone, normalize_in
 
@@ -14,6 +22,16 @@ Purpose = Literal["promotional", "service", "transactional"]
 ConsentSource = Literal["web_form", "ivr", "paper", "verbal_recorded", "dlt", "import", "other"]
 ContactStatus = Literal["active", "do_not_call", "erased"]
 SuppressionReason = Literal["opt_out", "complaint", "manual", "erasure", "invalid"]
+
+
+def _said(value: str) -> str:
+    value = value.strip()
+    if not value:
+        raise ValueError("Write where this person said yes, for example the form or the date.")
+    return value
+
+
+Evidence = Annotated[str, AfterValidator(_said)]  # the proof of a consent: never only spaces
 
 TAG_RE = re.compile(r"^[\w][\w \-.:]{0,49}$", re.UNICODE)
 FIELD_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
@@ -151,7 +169,7 @@ class ConsentCreate(BaseModel):
     purpose: Purpose
     source: ConsentSource
     captured_at: datetime | None = None  # default: now; never in the future
-    evidence_ref: str = Field(min_length=1, max_length=500)
+    evidence_ref: Evidence = Field(max_length=500)
     dlt_registered: bool = False
     dlt_consent_ref: str | None = Field(default=None, max_length=100)
 
@@ -199,12 +217,10 @@ class SuppressionOut(BaseModel):
     created_at: datetime
 
 
-class SuppressionCreate(BaseModel):
+class PhoneIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     phone: str
-    reason: Literal["opt_out", "complaint", "manual"] = "manual"
-    note: str = Field(default="", max_length=500)
 
     @field_validator("phone")
     @classmethod
@@ -213,6 +229,21 @@ class SuppressionCreate(BaseModel):
             return normalize_in(v)
         except InvalidPhone as e:
             raise ValueError(str(e)) from e
+
+
+class SuppressionCreate(PhoneIn):
+    reason: Literal["opt_out", "complaint", "manual"] = "manual"
+    note: str = Field(default="", max_length=500)
+
+
+class SuppressionRemove(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=300)]
+
+
+class EraseResult(BaseModel):
+    found: bool  # False: nothing was held about this number; it is on the list now
 
 
 class OptOutRequest(BaseModel):

@@ -1,4 +1,4 @@
-import type { LanguageCode } from "../../api/agents";
+import { LANGUAGE_LABELS, type LanguageCode } from "../../api/agents";
 import type { Brief, BuildMode, UiLanguage } from "../../api/agentBuilder";
 
 const KEY = "vakta-build-brief";
@@ -22,7 +22,7 @@ export function loadBrief(): DraftBrief | null {
     if (typeof v.brief !== "string" || v.brief.trim().length < 3) return null;
     return {
       brief: v.brief,
-      language: (["en-IN", "hi-IN", "te-IN", "ta-IN", "kn-IN", "ml-IN"].includes(String(v.language)) ? v.language : "en-IN") as LanguageCode,
+      language: (Object.keys(LANGUAGE_LABELS).includes(String(v.language)) ? v.language : "en-IN") as LanguageCode,
       natural_spoken: v.natural_spoken !== false,
       mode: (["bulk", "instant", "inbound"].includes(String(v.mode)) ? v.mode : "bulk") as BuildMode,
     };

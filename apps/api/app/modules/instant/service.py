@@ -22,7 +22,7 @@ import logging
 import re
 import secrets
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
 from fastapi import Request
@@ -44,8 +44,11 @@ from app.modules.audit.service import record
 from app.modules.billing import service as billing
 from app.modules.calls.explain import why_not_called
 from app.modules.calls.models import Call
-from app.modules.calls.service import cancel_queued
-from app.modules.calls.test_numbers import require_diallable
+from app.modules.calls.service import (
+    MAX_LEAD_CALLS_PER_DAY,
+    cancel_queued,
+    lead_calls_today,
+)
 from app.modules.campaigns import checks
 from app.modules.campaigns.models import Campaign, CampaignContact, DispatchRegistry
 from app.modules.compliance import gate
@@ -66,6 +69,7 @@ DEFAULT_CONSENT = (
     "made by an AI voice assistant and may be recorded."
 )
 OPEN_JOB = ("queued", "active")
+NOT_TO_BE_CALLED = "This number asked not to be called."
 MAX_FIELDS = 20
 PHONE_KEYS = ("phone", "mobile", "phone_number", "number", "contact", "whatsapp")
 NAME_KEYS = ("name", "full_name", "fullname", "first_name")
@@ -379,13 +383,7 @@ async def build_page(
     """Write the page with AI and charge its credits (refused before the model call when too
     few are left; not charged if writing fails, because nothing is committed then)."""
     cost = settings.instant_page_credits
-    if await billing.credits_left(session, ctx.organization_id) < cost:
-        raise AppError(
-            "plan_credits_exhausted",
-            f"Building the page needs {cost} credits and fewer are left this month.",
-            402,
-            {"needed": cost},
-        )
+    await billing.require_free_credits(session, ctx.organization_id, cost)
     cfg = AgentConfig.model_validate(agent.draft_config)
     page = await pages.write_page(
         llm,
@@ -546,6 +544,8 @@ async def _drop_file(storage: ObjectStorage, setup: InstantSetup, image_id: str)
 
 async def resolve(session: AsyncSession, key: str, kind: str) -> InstantSetup | None:
     """Public request -> its setup, then everything else runs in that org's tenant context."""
+    if "\x00" in key:
+        return None
     route = (
         await session.execute(
             select(InstantRoute).where(InstantRoute.key == key, InstantRoute.kind == kind)
@@ -561,9 +561,15 @@ async def resolve(session: AsyncSession, key: str, kind: str) -> InstantSetup | 
     return setup if agent is not None and agent.deleted_at is None else None
 
 
+def _text(value: Any) -> str:
+    """Without what the database can't store (NUL, half characters): a lead must not be lost to
+    a broken form tool."""
+    return str(value).replace("\x00", "").encode("utf-8", "ignore").decode()
+
+
 def parse_payload(raw: dict[str, Any]) -> tuple[str, str, bool, str, dict[str, str]]:
     """name, phone, consent, consent text, other fields (strings, clipped)."""
-    flat = {str(k).strip().lower(): v for k, v in raw.items()}
+    flat = {_text(k).strip().lower(): _text(v) if isinstance(v, str) else v for k, v in raw.items()}
     phone = next((str(flat[k]) for k in PHONE_KEYS if flat.get(k)), "")
     name = next((str(flat[k]) for k in NAME_KEYS if flat.get(k)), "")
     consent_raw = flat.get("consent")
@@ -605,6 +611,103 @@ def _in_hours(inputs: checks.Inputs, setup: InstantSetup, t: datetime) -> bool:
     return not (set(inputs.check(_ideal(setup, t), t).reasons) & checks.TIME_REASONS)
 
 
+Slot = tuple[time, time]
+
+
+async def page_times(
+    session: AsyncSession, settings: ApiSettings, setup: InstantSetup
+) -> list[str]:
+    """The best times to call this business can keep."""
+    agent = await session.get(Agent, setup.agent_id)
+    if agent is None:
+        return [pages.ASAP]
+    inputs = await checks.load_inputs(session, _draft_campaign(setup, agent), settings)
+    start, end = inputs.window()
+    return pages.best_times((time.fromisoformat(start), time.fromisoformat(end)))
+
+
+async def promised_at(
+    session: AsyncSession,
+    settings: ApiSettings,
+    setup: InstantSetup,
+    lead: InstantLead,
+    *,
+    slot: Slot | None,
+    now: datetime,
+) -> datetime | None:
+    """The call time to tell the person who sent the form. A number that must not be called gets
+    the time everybody else would get, so the answer gives nothing away."""
+    if lead.status == "scheduled":
+        return lead.call_at
+    if lead.status == "duplicate" and lead.contact_id and setup.campaign_id:
+        due: datetime | None = await session.scalar(
+            select(CampaignContact.next_attempt_at).where(
+                CampaignContact.campaign_id == setup.campaign_id,
+                CampaignContact.contact_id == lead.contact_id,
+            )
+        )
+        return due or now
+    if lead.status == "skipped" and lead.reason == NOT_TO_BE_CALLED:
+        return await page_call_at(session, settings, setup, now, slot)
+    return None
+
+
+async def page_call_at(
+    session: AsyncSession,
+    settings: ApiSettings,
+    setup: InstantSetup,
+    now: datetime,
+    slot: Slot | None = None,
+) -> datetime | None:
+    """When somebody who leaves their number now would be called; None = no call by itself."""
+    agent = await session.get(Agent, setup.agent_id)
+    c = await session.get(Campaign, setup.campaign_id) if setup.campaign_id else None
+    if c is None or agent is None or not _calls_leads(setup, c, agent):
+        return None
+    _sync_campaign(c, setup, agent)
+    return _call_time(await checks.load_inputs(session, c, settings), setup, now, slot=slot)
+
+
+def _calls_leads(setup: InstantSetup, c: Campaign | None, agent: Agent | None) -> bool:
+    return bool(
+        setup.live
+        and c is not None
+        and agent is not None
+        and agent.deleted_at is None
+        and agent.current_version_id is not None
+        and c.status == "running"
+    )
+
+
+def _call_time(
+    inputs: checks.Inputs,
+    setup: InstantSetup,
+    at: datetime,
+    *,
+    manual: bool = False,
+    slot: Slot | None = None,
+) -> datetime | None:
+    """After the wait, or when calling hours open next (None: they never do, or the owner
+    chose not to call a lead that comes outside them). `slot`: only in this part of the day,
+    today if it is still possible, else on the next calling day."""
+    wait = timedelta(seconds=0 if manual else setup.delay_s)
+    call_at = at + wait
+    open_now = _in_hours(inputs, setup, call_at)
+    if not open_now and not manual and setup.after_hours in ("skip", "hold"):
+        return None
+    if slot is not None:
+        t, end = call_at, call_at + checks.HORIZON
+        while t <= end:
+            if slot[0] <= t.astimezone(pages.IST).time() < slot[1] and _in_hours(inputs, setup, t):
+                return t
+            t = t.replace(minute=t.minute - t.minute % 15, second=0, microsecond=0) + checks.STEP
+        # Nothing fits (the calling hours changed since the page was opened): as soon as possible.
+    if open_now:
+        return call_at
+    opens = checks.next_allowed_at(inputs, _ideal(setup, call_at), call_at)
+    return opens + wait if opens else None
+
+
 async def intake(
     session: AsyncSession,
     settings: ApiSettings,
@@ -633,8 +736,6 @@ async def intake(
         e164 = normalize_in(phone)
     except InvalidPhone as e:
         raise AppError("invalid_phone", str(e), 422, {"field": "phone"}) from e
-    if source == "test":
-        await require_diallable(session, settings, setup.organization_id, e164, field="phone")
     # One lead at a time per agent: two forms sent at once by the same person must not both
     # create the contact or the job (unique rows), nor both queue a call.
     await session.refresh(setup, with_for_update=True)
@@ -674,8 +775,22 @@ async def intake(
             evidence_ref=f"instant-lead:{lead.id} {text}"[:500],
         )
     )
-    await _schedule(session, settings, setup, lead, contact, at, manual=False)
+    if (
+        source != "test"
+        and await lead_calls_today(session, org_id, e164, at) >= MAX_LEAD_CALLS_PER_DAY
+    ):
+        lead.status = "held"
+        lead.reason = "This number was already sent several times today; waiting for you."
+        await session.flush()
+        return lead
+    slot = pages.chosen_slot(_best_time(fields))
+    await _schedule(session, settings, setup, lead, contact, at, manual=False, slot=slot)
     return lead
+
+
+def _best_time(fields: dict[str, str]) -> str:
+    """Our page saves it under its readable name, a website or API sends `best_time`."""
+    return fields.get("best_time") or fields.get(pages.FORM_FIELDS["best_time"]) or ""
 
 
 async def _schedule(  # noqa: PLR0917
@@ -687,6 +802,7 @@ async def _schedule(  # noqa: PLR0917
     at: datetime,
     *,
     manual: bool,
+    slot: Slot | None = None,
 ) -> None:
     """Queue the lead's call, or record why not. `manual` = a person pressed "Call now":
     no wait, and outside calling hours it is called when they open (never held/skipped)."""
@@ -697,14 +813,7 @@ async def _schedule(  # noqa: PLR0917
         if setup.campaign_id
         else None
     )
-    if (
-        not setup.live
-        or c is None
-        or agent is None
-        or agent.deleted_at is not None
-        or agent.current_version_id is None
-        or c.status != "running"
-    ):
+    if c is None or agent is None or not _calls_leads(setup, c, agent):
         lead.status = "waiting"
         lead.reason = (
             "Take leads is switched off, so this lead was saved without a call. Choose a calling "
@@ -717,31 +826,23 @@ async def _schedule(  # noqa: PLR0917
         or contact.phone_e164 is None
         or (contact.phone_e164 in await suppressed_phones(session, org_id, [contact.phone_e164]))
     ):
-        lead.status, lead.reason = "skipped", "This number asked not to be called."
+        lead.status, lead.reason = "skipped", NOT_TO_BE_CALLED
         await session.flush()
         return
 
     _sync_campaign(c, setup, agent)
     inputs = await checks.load_inputs(session, c, settings)
-    call_at = at + timedelta(seconds=0 if manual else setup.delay_s)
-    if not _in_hours(inputs, setup, call_at):
-        if not manual and setup.after_hours == "skip":
-            lead.status, lead.reason = "skipped", "Arrived outside calling hours; set not to call."
-            await session.flush()
-            return
-        if not manual and setup.after_hours == "hold":
-            lead.status, lead.reason = "held", "Arrived outside calling hours; waiting for you."
-            await session.flush()
-            return
-        opens = checks.next_allowed_at(inputs, _ideal(setup, call_at), call_at)
-        if opens is None:
-            lead.status, lead.reason = (
-                "held",
-                "The calling hours never open; check the calling days.",
-            )
-            await session.flush()
-            return
-        call_at = opens + timedelta(seconds=0 if manual else setup.delay_s)
+    call_at = _call_time(inputs, setup, at, manual=manual, slot=slot)
+    if call_at is None:
+        lead.status, lead.reason = (
+            ("skipped", "Arrived outside calling hours; set not to call.")
+            if not manual and setup.after_hours == "skip"
+            else ("held", "Arrived outside calling hours; waiting for you.")
+            if not manual and setup.after_hours == "hold"
+            else ("held", "The calling hours never open; check the calling days.")
+        )
+        await session.flush()
+        return
 
     job = (
         await session.execute(
@@ -835,10 +936,6 @@ async def call_now(
     contact = await session.get(Contact, lead.contact_id) if lead.contact_id else None
     if contact is None or contact.deleted_at is not None:
         raise AppError("lead_not_callable", "This person's details were removed.", 409)
-    if contact.phone_e164:
-        await require_diallable(
-            session, settings, ctx.organization_id, contact.phone_e164, field="phone"
-        )
     await _schedule(session, settings, setup, lead, contact, datetime.now(UTC), manual=True)
     if lead.status != "scheduled":
         raise AppError("lead_not_callable", lead.reason, 409)

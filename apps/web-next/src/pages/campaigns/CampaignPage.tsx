@@ -34,10 +34,11 @@ import {
   StatTile,
   StatusPill,
 } from "../../components/kit";
-import { dateTime } from "../../lib/format";
+import { clockTime, dateTime, num } from "../../lib/format";
 import { callStatusTone, useValueLabel } from "../../lib/labels";
 import { useCampaignLive } from "../../lib/useCampaignLive";
 import { WEEKDAY_KEYS } from "./CampaignsPage";
+import { CampaignResults } from "./CampaignResults";
 import { CampaignStatusPill, ProgressBar } from "./parts";
 
 const LIVE = ["scheduled", "running", "stopping"];
@@ -61,13 +62,13 @@ function Readiness({ c }: { c: Campaign }) {
             lines={[
               t("campaign.callable", { now: p.callable_now, total: p.audience_total }) +
                 (p.audience_checked < p.audience_total ? ` ${t("campaign.checkedFirst", { count: p.audience_checked })}` : "") +
-                ` ${t("campaign.hoursLine", { start: p.window.start, end: p.window.end })}`,
+                ` ${t("campaign.hoursLine", { start: clockTime(p.window.start), end: clockTime(p.window.end) })}`,
             ]}
           />
         ) : (
           <Notice tone="bad" title={t("campaign.cannotStart")} lines={p.campaign_reasons.filter((r) => !p.temporary.includes(r.code)).map((r) => r.message)} />
         )}
-        {p.campaign_reasons.some((r) => p.temporary.includes(r.code)) && <Notice tone="warn" lines={[t("campaign.outsideHours", { start: p.window.start })]} />}
+        {p.campaign_reasons.some((r) => p.temporary.includes(r.code)) && <Notice tone="warn" lines={[t("campaign.outsideHours", { start: clockTime(p.window.start) })]} />}
         {blocked.length > 0 && (
           <div>
             <p className="text-sm font-medium">{t("campaign.skipped")}</p>
@@ -92,7 +93,12 @@ function Launch({ c }: { c: Campaign }) {
   // One key per launch intent: a double click or network retry can't launch twice.
   const key = useRef(newRequestId());
   const [when, setWhen] = useState("");
+  const [asking, setAsking] = useState<"now" | "later" | null>(null);
+  const [past, setPast] = useState(false);
+  // The same facts as the check above, read again when asked.
+  const facts = useQuery({ queryKey: ["campaign-preflight", c.id, c.updated_at], queryFn: () => preflight(c.id) });
   const done = (data: { campaign: Campaign }) => {
+    setAsking(null);
     qc.setQueryData(["campaign", c.id], data.campaign);
     void qc.invalidateQueries({ queryKey: ["campaigns"] });
   };
@@ -100,26 +106,62 @@ function Launch({ c }: { c: Campaign }) {
   const schedule = useMutation({ mutationFn: () => scheduleCampaign(c.id, new Date(when).toISOString(), key.current), onSuccess: done });
   const error = start.error ?? schedule.error;
   const busy = start.isPending || schedule.isPending;
+  const ask = (what: "now" | "later") => {
+    const over = what === "later" && new Date(when).getTime() < Date.now();
+    setPast(over);
+    if (over) return;
+    start.reset();
+    schedule.reset();
+    void facts.refetch();
+    setAsking(what);
+  };
+  const p = facts.data;
   return (
     <Card title={t("campaign.launch")}>
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-end gap-3">
-          <Button disabled={busy} onClick={() => start.mutate()} icon={<Play className="size-4" aria-hidden />}>
+          <Button disabled={busy} onClick={() => ask("now")} icon={<Play className="size-4" aria-hidden />}>
             {t("campaign.startNow")}
           </Button>
           <span className="pb-2 text-sm text-muted">{t("campaign.or")}</span>
           <div className="w-56">
-            <Field label={t("campaign.startAt")}>{(p) => <Input {...p} type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />}</Field>
+            <Field label={t("campaign.startAt")}>{(p) => <Input {...p} type="datetime-local" value={when} min={localMinute(new Date())} onChange={(e) => { setWhen(e.target.value); setPast(false); }} />}</Field>
           </div>
-          <Button variant="secondary" disabled={busy || !when} onClick={() => schedule.mutate()}>
+          <Button variant="secondary" disabled={busy || !when} onClick={() => ask("later")}>
             {t("campaign.schedule")}
           </Button>
         </div>
         <p className="text-xs text-muted">{t("campaign.launchNote")}</p>
-        <Notice tone="bad" lines={error ? errorLines(error) : []} />
+        <Notice tone="bad" lines={past ? [t("campaign.startPast")] : []} />
       </div>
+      <ConfirmDialog
+        open={asking !== null}
+        onClose={() => setAsking(null)}
+        onConfirm={() => (asking === "later" ? schedule : start).mutate()}
+        busy={busy}
+        error={error}
+        title={p ? t(asking === "later" ? "campaign.ask.titleLater" : "campaign.ask.title", { count: p.will_call }) : t("campaign.launch")}
+        confirmLabel={t(asking === "later" ? "campaign.schedule" : "campaign.startNow")}
+      >
+        {!p ? (
+          <LoadingBlock rows={2} />
+        ) : (
+          <div className="flex flex-col gap-2">
+            {asking === "later" && <p>{t("campaign.ask.when", { at: dateTime(new Date(when).toISOString()) })}</p>}
+            {p.credits_usual !== null && <p>{t("campaign.ask.usual", { n: num(p.credits_usual, 1) })}</p>}
+            <p>{t("campaign.ask.max", { n: num(p.credits_max, 1), left: num(p.credits_left, 1) })}</p>
+            {p.credits_max > p.credits_left && <p>{t("campaign.ask.runOut")}</p>}
+            {p.called_last_day > 0 && <Notice tone="warn" lines={[t("campaign.ask.recent", { count: p.called_last_day })]} />}
+          </div>
+        )}
+      </ConfirmDialog>
     </Card>
   );
+}
+
+/** "2026-12-24T18:05": what a date-and-time field compares with. */
+function localMinute(d: Date): string {
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
 
 function Controls({ c }: { c: Campaign }) {
@@ -130,6 +172,7 @@ function Controls({ c }: { c: Campaign }) {
   const act = useMutation({
     mutationFn: (a: "pause" | "resume" | "stop") => campaignAction(c.id, a),
     onSuccess: (updated) => {
+      setConfirm(null);
       qc.setQueryData(["campaign", c.id], updated);
       void qc.invalidateQueries({ queryKey: ["campaigns"] });
     },
@@ -186,6 +229,8 @@ function Controls({ c }: { c: Campaign }) {
         open={confirm !== null}
         onClose={() => setConfirm(null)}
         onConfirm={() => (confirm === "stop" ? act.mutate("stop") : del.mutate())}
+        busy={act.isPending || del.isPending}
+        error={confirm === "stop" ? act.error : del.error}
         title={confirm === "stop" ? t("campaign.stopTitle") : t("campaign.deleteTitle")}
         confirmLabel={confirm === "stop" ? t("campaign.stopForGood") : t("common.delete")}
         danger
@@ -212,9 +257,22 @@ function Results({ c }: { c: Campaign }) {
           <StatTile label={t("campaign.skippedCompliance")} value={p.blocked} />
           <StatTile label={t("campaign.cancelled")} value={p.cancelled} />
         </div>
+        {(c.waiting ?? []).length > 0 && (
+          <div>
+            <p className="text-sm font-medium">{t("campaign.whyWaiting")}</p>
+            <ul className="mt-1 space-y-0.5 text-sm text-muted">
+              {c.waiting?.map((w) => (
+                <li key={w.why}>
+                  {t("campaign.waitingPeople", { count: w.people })} {t(`campaign.waitingWhy.${w.why}`)}
+                  {w.at && ` ${t("campaign.waitingFrom", { at: dateTime(w.at) })}`}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {outcomes.length > 0 && (
           <div>
-            <p className="text-sm font-medium">{t("campaign.results")}</p>
+            <p className="text-sm font-medium">{t("campaign.callsMade")}</p>
             <div className="mt-2 flex flex-wrap gap-2">
               {outcomes.map(([k, v]) => (
                 <span key={k} className="rounded-full border border-line px-3 py-1 text-sm">
@@ -287,6 +345,7 @@ function LivePanel({ c }: { c: Campaign }) {
 
 function Settings({ c }: { c: Campaign }) {
   const { t } = useTranslation();
+  const label = useValueLabel();
   return (
     <Card title={t("campaign.settings")}>
       <DetailList
@@ -298,14 +357,14 @@ function Settings({ c }: { c: Campaign }) {
           { label: t("campaignForm.audience"), value: c.audience.all ? t("campaignForm.allContacts") : t("campaign.tagged", { tags: c.audience.tags.join(", ") }) },
           {
             label: t("campaign.hours"),
-            value: `${c.window_start.slice(0, 5)}–${c.window_end.slice(0, 5)} ${c.timezone}, ${c.weekdays.map((d) => t(`weekdays.${WEEKDAY_KEYS[d] ?? "mon"}`)).join(" ")}`,
+            value: `${clockTime(c.window_start)} – ${clockTime(c.window_end)} ${c.timezone}, ${c.weekdays.map((d) => t(`weekdays.${WEEKDAY_KEYS[d] ?? "mon"}`)).join(" ")}`,
           },
           { label: t("campaignForm.max_concurrent"), value: c.max_concurrent },
           {
             label: t("campaignForm.max_attempts"),
             value:
               c.max_attempts > 1
-                ? t("campaign.attemptsLine", { n: c.max_attempts, min: c.retry_interval_min, on: c.retry_on.join(", ") || "—" })
+                ? t("campaign.attemptsLine", { n: c.max_attempts, min: c.retry_interval_min, on: c.retry_on.map((r) => label(r).toLowerCase()).join(", ") || "—" })
                 : String(c.max_attempts),
           },
           { label: t("campaign.scheduledFor"), value: dateTime(c.start_at) },
@@ -349,6 +408,7 @@ export function CampaignPage() {
               <Launch c={c} />
             </>
           )}
+          {c.status !== "draft" && c.progress.total > 0 && <CampaignResults c={c} live={LIVE.includes(c.status)} />}
           {c.status !== "draft" && <Results c={c} />}
           {LIVE.includes(c.status) && <LivePanel c={c} />}
           {c.status === "draft" && !canEdit && (

@@ -1,6 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Upload } from "lucide-react";
-import { useRef, useState, type DragEvent } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -18,6 +17,7 @@ import {
   Button,
   Card,
   ConfirmDialog,
+  DropArea,
   EmptyState,
   ErrorState,
   Field,
@@ -26,7 +26,6 @@ import {
   Notice,
   StatusPill,
   Textarea,
-  cn,
   type Tone,
 } from "../../components/kit";
 import { dateTime } from "../../lib/format";
@@ -43,8 +42,6 @@ function size(bytes: number | null) {
 function Uploader({ agentId }: { agentId: string }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const input = useRef<HTMLInputElement>(null);
-  const [over, setOver] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
   const upload = useMutation({
     mutationFn: async (files: File[]) => {
@@ -67,45 +64,18 @@ function Uploader({ agentId }: { agentId: string }) {
       await qc.invalidateQueries({ queryKey: ["knowledge", agentId] });
     },
   });
-  const pick = (list: FileList | null) => {
-    if (list?.length) upload.mutate(Array.from(list));
-  };
   return (
     <div className="flex flex-col gap-2">
-      <div
-        onDragOver={(e) => {
-          e.preventDefault();
-          setOver(true);
-        }}
-        onDragLeave={() => setOver(false)}
-        onDrop={(e: DragEvent) => {
-          e.preventDefault();
-          setOver(false);
-          pick(e.dataTransfer.files);
-        }}
-        className={cn(
-          "flex flex-col items-center gap-2 rounded-card border-2 border-dashed px-4 py-6 text-center",
-          over ? "border-accent bg-accent-soft" : "border-line bg-surface-2/40",
-        )}
-      >
-        <p className="text-sm font-medium">{t("knowledge.drop")}</p>
-        <p className="text-xs text-muted">{t("knowledge.dropHint", { mb: MAX_MB })}</p>
-        <input
-          ref={input}
-          type="file"
-          accept={ACCEPT}
-          multiple
-          className="sr-only"
-          aria-label={t("knowledge.choose")}
-          onChange={(e) => {
-            pick(e.target.files);
-            e.target.value = "";
-          }}
-        />
-        <Button variant="secondary" icon={<Upload className="size-4" aria-hidden />} onClick={() => input.current?.click()} disabled={upload.isPending}>
-          {upload.isPending ? t("knowledge.uploading") : t("knowledge.choose")}
-        </Button>
-      </div>
+      <DropArea
+        title={t("knowledge.drop")}
+        hint={t("knowledge.dropHint", { mb: MAX_MB })}
+        choose={t("knowledge.choose")}
+        busy={upload.isPending}
+        busyLabel={t("knowledge.uploading")}
+        accept={ACCEPT}
+        multiple
+        onFiles={(files) => upload.mutate(files)}
+      />
       <Notice tone="bad" title={errors.length ? t("knowledge.someFailed") : undefined} lines={errors} />
     </div>
   );
@@ -168,7 +138,7 @@ function DocRow({ doc, canEdit }: { doc: KnowledgeDoc; canEdit: boolean }) {
         <StatusPill tone={TONE[doc.status]}>{t(`knowledge.status.${doc.status}`)}</StatusPill>
       </div>
       <p className="text-xs text-muted">
-        {[size(doc.size_bytes), doc.status === "ready" ? t("knowledge.chunks", { count: doc.chunk_count }) : "", dateTime(doc.created_at)]
+        {[size(doc.size_bytes), dateTime(doc.created_at)]
           .filter(Boolean)
           .join(" · ")}
       </p>
@@ -186,11 +156,13 @@ function DocRow({ doc, canEdit }: { doc: KnowledgeDoc; canEdit: boolean }) {
           </Button>
         </div>
       )}
-      <Notice tone="bad" lines={reprocess.isError || remove.isError ? errorLines(reprocess.error ?? remove.error) : []} />
+      <Notice tone="bad" lines={reprocess.isError ? errorLines(reprocess.error) : []} />
       <ConfirmDialog
         open={confirm}
         onClose={() => setConfirm(false)}
         onConfirm={() => remove.mutate()}
+        busy={remove.isPending}
+        error={remove.error}
         title={t("knowledge.deleteTitle")}
         confirmLabel={t("common.delete")}
         danger

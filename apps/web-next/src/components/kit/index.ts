@@ -7,13 +7,14 @@ export { Checkbox, Field, Input, SegmentedControl, Select, Switch, Textarea } fr
 export { ConfirmDialog, Dialog, Drawer } from "./Overlay";
 export { ErrorPage, errorKind, type ErrorKind } from "./ErrorPage";
 export { PageHeader } from "./PageHeader";
-export { EmptyState, ErrorState, LoadingBlock, Skeleton } from "./states";
+export { DropArea } from "./DropArea";
+export { EmptyState, ErrorState, LoadingBlock, PlanLink, Skeleton } from "./states";
 export { Tabs } from "./Tabs";
 export { ToastProvider, useToast } from "./Toast";
 export { Tooltip } from "./Tooltip";
 export { Wordmark } from "./Wordmark";
 export { BarList, ChartCard, TrendChart, type BarItem, type TrendSeries } from "./charts";
-export { DataTable, toCsv, VIRTUALIZE_AFTER, type Column, type Pagination } from "./DataTable";
+export { DataTable, toCsv, useCsvExport, VIRTUALIZE_AFTER, type Column, type Pagination } from "./DataTable";
 export { DropdownMenu, type MenuItem } from "./DropdownMenu";
 export { DateRangePicker, FilterBar, FilterSelect, SearchBox } from "./FilterBar";
 export { AudioPlayer, TranscriptView, clock, jumpToSegment, type AudioHandle, type Segment } from "./media";

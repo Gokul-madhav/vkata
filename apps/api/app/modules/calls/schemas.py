@@ -20,7 +20,8 @@ class CallSummary(BaseModel):
     to_masked: str
     status: str
     outcome: str | None
-    queued_at: datetime
+    queued_at: datetime  # when it was planned
+    called_at: datetime  # when it was dialled; while it waits, when it is due
     answered_at: datetime | None
     ended_at: datetime | None
     duration_s: int | None
@@ -40,6 +41,7 @@ class CallListItem(CallSummary):
     cost_inr: Decimal | None = None  # total of calls/costs.py; None before the call ends
     summary: str | None = None  # the analysis summary
     reason: str = ""  # why a failed or blocked call never reached the person
+    hangup_cause: str | None = None  # what the phone network said; the web puts it in plain words
 
 
 class CallPage(BaseModel):
@@ -60,6 +62,7 @@ class CallViews(BaseModel):
     problems: int
     answered: int
     talk_s: int
+    answer_rate: float | None = None  # as in Analytics: picked up / dialled
 
 
 class NamedRef(BaseModel):

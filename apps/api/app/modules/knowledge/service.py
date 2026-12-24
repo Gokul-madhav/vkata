@@ -13,9 +13,9 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Protocol
+from typing import Any, Protocol
 
-from sqlalchemy import delete, select, text
+from sqlalchemy import Row, delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.common.embeddings import EmbeddingError, EmbeddingProvider
@@ -169,6 +169,15 @@ async def _fail(
 # ---------- retrieval ----------
 
 
+# Letters of the Indian scripts (Devanagari to Malayalam). The embedding model scores facts written
+# in them low even for the right question, so a score below the cut-off says little about them.
+INDIAN_SCRIPT = "[\u0900-\u0d7f]"
+# So many of them are given to the agent without passing the cut-off, and more while they are short:
+# measured with Telugu facts, the opening hours came last of eight for "when do you open?".
+EXTRA_INDIAN, EXTRA_LETTERS = 4, 1500
+MAX_INDIAN = 20
+
+
 @dataclass(frozen=True)
 class RetrievedChunk:
     chunk_id: uuid.UUID
@@ -177,6 +186,7 @@ class RetrievedChunk:
     seq: int
     content: str
     score: float  # cosine similarity, 1 = identical
+    indian: bool = False  # among the best facts in an Indian script: see `relevant`
 
 
 async def retrieve(
@@ -185,27 +195,27 @@ async def retrieve(
     *,
     organization_id: uuid.UUID,
     agent_id: uuid.UUID,
-    query: str,
+    queries: Sequence[str],
     k: int,
 ) -> list[RetrievedChunk]:
-    """Top-k chunks of one agent's ready documents. Tenant-filtered twice: the WHERE clause
+    """Top-k chunks of one agent's ready documents, best first. With several queries (the
+    question as asked and its English words) the best score of a chunk counts. After them come
+    more facts in an Indian script, if there are any. Tenant-filtered twice: the WHERE clause
     here and RLS (the session must carry `organization_id`)."""
-    query = query.strip()
-    if not query:
+    queries = list(dict.fromkeys(q for q in (raw.strip() for raw in queries) if q))
+    if not queries:
         return []
-    vector = (await embedder.embed([query])).vectors[0]
+    vectors = (await embedder.embed(queries)).vectors
     await set_tenant(session, org_id=organization_id)
     # pgvector >= 0.8: keep scanning the HNSW index until k rows pass the filters.
     await session.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
-    distance = KnowledgeChunk.embedding.cosine_distance(vector).label("distance")
-    inner = (
+    base = (
         select(
             KnowledgeChunk.id,
             KnowledgeChunk.document_id,
             KnowledgeDocument.title,
             KnowledgeChunk.seq,
             KnowledgeChunk.content,
-            distance,
         )
         .join(KnowledgeDocument, KnowledgeDocument.id == KnowledgeChunk.document_id)
         .where(
@@ -215,24 +225,74 @@ async def retrieve(
             KnowledgeDocument.deleted_at.is_(None),
             KnowledgeDocument.status == "ready",
         )
-        .order_by(distance)
-        .limit(k)
-        .subquery()
     )
-    # relaxed_order may return rows slightly out of order: sort the final k exactly.
-    rows = (await session.execute(select(inner).order_by(inner.c.distance))).all()
-    return [
-        RetrievedChunk(
-            chunk_id=row.id,
-            document_id=row.document_id,
-            document_title=row.title,
-            seq=row.seq,
-            content=row.content,
-            score=round(1.0 - float(row.distance), 4),
+    in_script = KnowledgeChunk.content.regexp_match(INDIAN_SCRIPT)
+    best: dict[uuid.UUID, RetrievedChunk] = {}
+    indian: dict[uuid.UUID, RetrievedChunk] = {}
+    for vector in vectors:
+        distance = KnowledgeChunk.embedding.cosine_distance(vector).label("distance")
+        _keep_best(
+            best,
+            (await session.execute(base.add_columns(distance).order_by(distance).limit(k))).all(),
         )
-        for row in rows
-    ]
+        # `+ 0`: read this agent's chunks by the agent index. The vector index would search
+        # everybody's chunks for a script that most agents don't have.
+        exact = (distance.element + 0).label("distance")
+        stmt = base.add_columns(exact).where(in_script).order_by(exact).limit(k + MAX_INDIAN)
+        _keep_best(indian, (await session.execute(stmt)).all(), indian=True)
+    # relaxed_order may return rows slightly out of order: sort exactly.
+    top = sorted(best.values(), key=lambda c: -c.score)[:k]
+    ids = {c.chunk_id for c in top}
+    more = sorted((c for c in indian.values() if c.chunk_id not in ids), key=lambda c: -c.score)
+    return [indian.get(c.chunk_id, c) for c in top] + _short_enough(more)
+
+
+async def has_documents(
+    session: AsyncSession, organization_id: uuid.UUID, agent_id: uuid.UUID
+) -> bool:
+    found = await session.scalar(
+        select(KnowledgeDocument.id)
+        .where(
+            KnowledgeDocument.organization_id == organization_id,
+            KnowledgeDocument.agent_id == agent_id,
+            KnowledgeDocument.deleted_at.is_(None),
+            KnowledgeDocument.status == "ready",
+        )
+        .limit(1)
+    )
+    return found is not None
+
+
+def _keep_best(
+    found: dict[uuid.UUID, RetrievedChunk], rows: Sequence[Row[Any]], *, indian: bool = False
+) -> None:
+    for row in rows:
+        score = round(1.0 - float(row.distance), 4)
+        if row.id not in found or found[row.id].score < score:
+            found[row.id] = RetrievedChunk(
+                chunk_id=row.id,
+                document_id=row.document_id,
+                document_title=row.title,
+                seq=row.seq,
+                content=row.content,
+                score=score,
+                indian=indian,
+            )
+
+
+def _short_enough(chunks: Sequence[RetrievedChunk]) -> list[RetrievedChunk]:
+    out: list[RetrievedChunk] = []
+    letters = 0
+    for c in chunks[:MAX_INDIAN]:
+        letters += len(c.content)
+        if len(out) >= EXTRA_INDIAN and letters > EXTRA_LETTERS:
+            break
+        out.append(c)
+    return out
 
 
 def relevant(chunks: Sequence[RetrievedChunk], min_score: float) -> list[RetrievedChunk]:
-    return [c for c in chunks if c.score >= min_score]
+    """What the agent gets to read: chunks above the cut-off, then the best few in an Indian
+    script that are below it."""
+    good = [c for c in chunks if c.score >= min_score]
+    return good + _short_enough([c for c in chunks if c.indian and c.score < min_score])

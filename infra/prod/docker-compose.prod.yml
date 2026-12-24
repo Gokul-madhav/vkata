@@ -1,0 +1,298 @@
+# Production stack for the pilot: one server, Docker Compose, Caddy in front (ADR 0003).
+# Do not start it by hand: scripts/prod/deploy.sh backs up, migrates, starts and checks it, and
+# goes back to the previous version if something is wrong. See docs/runbooks/deploy.md.
+#
+# - Every setting and secret comes from one env file (infra/prod/.env.production.example shows it).
+#   A missing secret stops compose at once (`:?`).
+# - Only Caddy is reachable from the internet (80 and 443).
+# - Memory limits are sized for a 4 GB server. They are ceilings, not reservations.
+name: vakta
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "20m", max-file: "5" }
+
+x-python: &python
+  env_file:
+    - path: ${VAKTA_ENV_FILE:?set by scripts/prod}
+  restart: unless-stopped
+  logging: *logging
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+
+# Values worked out from the few names in the env file, so they cannot disagree with each other.
+x-common-env: &common-env
+  ENVIRONMENT: ${ENVIRONMENT:-production}
+  LOG_JSON: "true"
+  API_INTERNAL_URL: http://api:8000
+  VOICE_ENGINE_INTERNAL_URL: http://voice-engine:8000
+  PUBLIC_API_URL: https://${API_HOST:?}
+  PUBLIC_VOICE_WS_URL: wss://${VOICE_HOST:?}
+  INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:?}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:?}
+
+x-backend-env: &backend-env
+  <<: *common-env
+  # The app role is held back by Row Level Security. Only `migrate` gets the owner's password.
+  DATABASE_URL: postgresql+asyncpg://app_user:${APP_DB_PASSWORD:?}@postgres:5432/${POSTGRES_DB:?}
+  DATABASE_MIGRATION_URL: ""
+  POSTGRES_PASSWORD: ""
+  REDIS_URL: redis://:${REDIS_PASSWORD:?}@redis:6379/0
+  CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:?}@redis:6379/1
+  JWT_SECRET: ${JWT_SECRET:?}
+  ENCRYPTION_KEYS: ${ENCRYPTION_KEYS:?}
+  WEB_BASE_URL: https://${APP_HOST:?}
+  CORS_ORIGINS: https://${APP_HOST:?}
+  BROWSER_VOICE_WS_URL: wss://${VOICE_HOST:?}
+  GOOGLE_OAUTH_REDIRECT_URL: https://${API_HOST:?}/api/v1/integrations/google-sheets/callback
+  TELEPHONY_PROVIDER: plivo
+  PLIVO_AUTH_ID: ${PLIVO_AUTH_ID:?}
+  PLIVO_AUTH_TOKEN: ${PLIVO_AUTH_TOKEN:?}
+  # Real S3 with the server's own IAM role: no storage keys anywhere.
+  S3_ENDPOINT_URL: ""
+  S3_PUBLIC_ENDPOINT_URL: ""
+  S3_ACCESS_KEY_ID: ""
+  S3_SECRET_ACCESS_KEY: ""
+  S3_REGION: ${AWS_REGION:?}
+  S3_BUCKET: ${S3_BUCKET:?}
+  EMAIL_BACKEND: smtp
+  SMTP_HOST: ${SMTP_HOST:?}
+  EMAIL_FROM: ${EMAIL_FROM:?}
+  PLATFORM_ADMIN_EMAILS: ${PLATFORM_ADMIN_EMAILS:?}
+  # Believe X-Forwarded-For only from Caddy (uvicorn reads this). Without it every customer looks
+  # like one visitor (Caddy) and they all share one rate limit. Trusting everyone would let a
+  # visitor invent an address.
+  FORWARDED_ALLOW_IPS: ${CADDY_IP:-172.30.50.10}
+
+services:
+  caddy:
+    image: caddy:2.11-alpine
+    restart: unless-stopped
+    logging: *logging
+    ports: ["80:80", "443:443"]
+    environment:
+      APP_HOST: ${APP_HOST:?}
+      API_HOST: ${API_HOST:?}
+      VOICE_HOST: ${VOICE_HOST:?}
+      ACME_EMAIL: ${ACME_EMAIL:?}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data  # the TLS certificates: losing them often runs into Let's Encrypt limits
+      - caddyconfig:/config
+    networks:
+      edge:
+        ipv4_address: ${CADDY_IP:-172.30.50.10}  # the only address the api trusts for client IPs
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2020/healthz"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  web:
+    image: ${IMAGE_REGISTRY:?}/vakta-web:${IMAGE_TAG:?}
+    restart: unless-stopped
+    environment:
+      # The only places the website may open call audio and recordings from (its
+      # Content-Security-Policy). Recording links look like https://s3.<region>.amazonaws.com/<bucket>/...
+      CSP_VOICE: wss://${VOICE_HOST:?}
+      CSP_FILES: https://s3.${AWS_REGION:?}.amazonaws.com/${S3_BUCKET:?}/
+    logging: *logging
+    networks: [edge]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    mem_limit: 64m
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+
+  api:
+    <<: *python
+    image: ${IMAGE_REGISTRY:?}/vakta-api:${IMAGE_TAG:?}
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    environment:
+      <<: *backend-env
+    command:
+      - uvicorn
+      - app.main:create_app
+      - --factory
+      - --host=0.0.0.0
+      - --port=8000
+      - --no-access-log
+      - --proxy-headers  # from FORWARDED_ALLOW_IPS above, nobody else
+      - --timeout-graceful-shutdown=25
+    networks: [edge, data]
+    mem_limit: 640m
+    stop_grace_period: 40s
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/ready"]  # also proves Postgres and Redis; never /health/all
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  worker: &worker
+    <<: *python
+    image: ${IMAGE_REGISTRY:?}/vakta-worker:${IMAGE_TAG:?}
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    environment:
+      <<: *backend-env
+    command: ["celery", "-A", "worker.celery_app:celery_app", "worker", "-l", "INFO", "-Q", "default", "--concurrency", "2", "--max-tasks-per-child", "500", "-n", "worker@%h"]
+    networks: [edge, data]
+    mem_limit: 700m  # about 500 MB in use
+    stop_grace_period: 120s  # finish the job in hand; an unfinished one is delivered again
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A worker.celery_app:celery_app inspect ping -d worker@$$HOSTNAME --timeout 8 | grep -q pong"]
+      interval: 120s  # this check starts a whole Python program: keep it rare
+      timeout: 25s
+      retries: 3
+      start_period: 60s
+      start_interval: 10s
+
+  # Long jobs (contact imports, documents, recordings, call analysis, deliveries) have their own
+  # worker, so that dialling and hang-ups never wait for them. Queues: app/common/tasks.py.
+  worker-slow:
+    <<: *worker
+    command: ["celery", "-A", "worker.celery_app:celery_app", "worker", "-l", "INFO", "-Q", "slow", "--concurrency", "2", "--max-tasks-per-child", "50", "-n", "worker@%h"]
+    mem_limit: 900m
+
+  beat:
+    <<: *python
+    image: ${IMAGE_REGISTRY:?}/vakta-worker:${IMAGE_TAG:?}
+    depends_on:
+      redis: { condition: service_healthy }
+    environment:
+      <<: *backend-env
+    # Exactly one beat, ever: it starts the campaign dialling every 2 seconds.
+    command: ["celery", "-A", "worker.celery_app:celery_app", "beat", "-l", "INFO", "-s", "/tmp/celerybeat-schedule", "--pidfile", "/tmp/celerybeat.pid"]
+    networks: [edge, data]
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/celerybeat.pid && kill -0 $$(cat /tmp/celerybeat.pid)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  voice-engine:
+    <<: *python
+    image: ${IMAGE_REGISTRY:?}/vakta-voice-engine:${IMAGE_TAG:?}
+    environment:
+      <<: *common-env
+      SARVAM_API_KEY: ${SARVAM_API_KEY:?}
+      BROWSER_TEST_ORIGINS: https://${APP_HOST:?}
+      DRAIN_TIMEOUT_S: "900"
+      EARLY_REPLY_ENABLED: ${EARLY_REPLY_ENABLED:-true}
+      # Secrets this program never uses are emptied here.
+      POSTGRES_PASSWORD: ""
+      APP_DB_PASSWORD: ""
+      REDIS_PASSWORD: ""
+      JWT_SECRET: ""
+      ENCRYPTION_KEYS: ""
+      PLIVO_AUTH_ID: ""
+      PLIVO_AUTH_TOKEN: ""
+      SMTP_PASSWORD: ""
+      RAZORPAY_KEY_SECRET: ""
+      RAZORPAY_WEBHOOK_SECRET: ""
+    command: ["uvicorn", "voice_engine.main:create_app", "--factory", "--host=0.0.0.0", "--port=8000", "--no-access-log", "--timeout-graceful-shutdown=10"]
+    networks: [edge]  # talks to the api, never to the database
+    mem_limit: 1100m
+    # When stopped it waits up to 900 s for live calls, then 30 s for the goodbye, then 10 s.
+    stop_grace_period: 960s
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  # Database changes. Run by deploy.sh with the new version, before the new version starts.
+  # Not a dependency of the api on purpose: after a rollback the old image does not know the
+  # newest migration, and the api must still start.
+  migrate:
+    <<: *python
+    profiles: ["ops"]
+    image: ${IMAGE_REGISTRY:?}/vakta-api:${IMAGE_TAG:?}
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      <<: *backend-env
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?}
+      DATABASE_MIGRATION_URL: postgresql+asyncpg://${POSTGRES_USER:?}:${POSTGRES_PASSWORD:?}@postgres:5432/${POSTGRES_DB:?}
+    command: ["alembic", "upgrade", "head"]
+    networks: [data]
+    mem_limit: 512m
+
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    logging: *logging
+    command:
+      - postgres
+      - -cshared_buffers=192MB
+      - -ceffective_cache_size=1GB
+      - -cmaintenance_work_mem=64MB
+      - -cwork_mem=6MB
+      - -cmax_connections=80
+      - -crandom_page_cost=1.1
+      - -cwal_compression=on
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: ${POSTGRES_DB:?}
+      POSTGRES_INITDB_ARGS: --data-checksums
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [data]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 768m
+    shm_size: 128m
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?}  # used by redis-cli and by the start command below
+    # noeviction: the job queue lives here, so a full Redis must complain, not forget jobs.
+    command: ["sh", "-c", "exec redis-server --appendonly yes --appendfsync everysec --maxmemory 128mb --maxmemory-policy noeviction --requirepass \"$$REDISCLI_AUTH\""]
+    volumes: [redisdata:/data]
+    networks: [data]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+networks:
+  edge:
+    ipam:
+      config: [{ subnet: "${EDGE_SUBNET:-172.30.50.0/24}" }]
+  data:
+    internal: true  # Postgres and Redis can neither be reached from outside nor call out
+
+volumes:
+  pgdata:
+  redisdata:
+  caddydata:
+  caddyconfig:

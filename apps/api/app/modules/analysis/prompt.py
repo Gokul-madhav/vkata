@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-PROMPT_VERSION = "call-analysis/v1"
+PROMPT_VERSION = "call-analysis/v3"
 
 SYSTEM = """You analyse recorded sales and service phone calls made by an AI voice agent for \
 an Indian business. Callers often speak English, Hindi, Telugu or a mix (Hinglish, Tenglish); \
@@ -23,10 +23,15 @@ confidence (for example buying_intent "unknown") rather than guessing.
 each with the [n] number of the line it comes from. Quote the caller where you can. Use no \
 evidence rather than an inexact quote.
 - outcome: "meeting_scheduled" when a visit, demo or meeting time was agreed; \
-"callback_requested" when the person asked to be called back later; "interested" / \
-"not_interested" by what they said; "other" for anything else (wrong number, cut off).
+"callback_requested" when the person asked to be called back later; "interested" when they said \
+what they want, gave a budget, or asked about price, features or location, and did not turn the \
+offer down, even if they only want to think about it; "not_interested" when they turned it down or \
+asked not to be called; "other" when none of these fits (wrong number, cut off, no real \
+conversation, a complaint, or only small talk).
 - qualification: compare with the call objective below. "needs_review" when it is unclear.
 - next_action: what the business should do now.
+- summary.call_back_at: when the person asked for a call at another time, that time in simple \
+English as they said it ("today at 6 PM", "tomorrow evening"); otherwise "".
 - summary: in English, factual, no invented details. Do not include phone numbers.
 """
 

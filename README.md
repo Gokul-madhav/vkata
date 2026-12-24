@@ -10,17 +10,19 @@ Requirements: Docker Desktop and `make` (Windows: `winget install ezwinports.mak
 make up          # build + start everything (runs database migrations first), wait until healthy
 ```
 
-Open http://localhost:5173 and **create an account**. Locally, no email is really sent: the verification, password-reset and invitation emails are written to the api log, so run `make logs S=api` and open the link from the `DEV EMAIL` line. Use Chrome or Firefox (Safari needs `COOKIE_SECURE=false` in `.env`, see `.env.example`).
+Open http://localhost:5174 and **create an account**. Locally, no email is really sent: the verification, password-reset and invitation emails are written to the api log, so run `make logs S=api` and open the link from the `DEV EMAIL` line. Use Chrome or Firefox (Safari needs `COOKIE_SECURE=false` in `.env`, see `.env.example`).
 
-**AI agents and knowledge** (Phase 3) need two keys in `.env`: `ANTHROPIC_API_KEY` (test console) and `OPENAI_API_KEY` (embeddings for uploaded documents and FAQs). Without the OpenAI key, documents end as *Failed* with that reason; add it, `make up`, then press *Retry processing*.
+**AI agents** need these keys in `.env`: `ANTHROPIC_API_KEY` (the agent's brain), `SARVAM_API_KEY` (voice) and `OPENAI_API_KEY` (embeddings for uploaded documents and FAQs). Without the OpenAI key, documents end as *Failed* with that reason; add it, `make up`, then press *Retry processing*.
 
-**Contacts and campaigns** (Phase 4) never dial a real phone yet: calls go to a fake provider whose result depends on the number's last digit (0–5 completed, 6 no answer, 7 busy, 8 failed, 9 rejected). A campaign only starts after *Settings → Compliance* is filled (KYC approved, A2P declared, DLT entity ID, a 1601/1600/140 number with an approved header), and only calls contacts with valid consent for its call type. Promotional campaigns cannot call at all until a DND lookup exists (`docs/decisions/0007-contacts-compliance-campaigns.md`).
+**Phone calls** use a fake provider by default (`TELEPHONY_PROVIDER=fake`): the result depends on the number's last digit (0–5 completed, 6 no answer, 7 busy, 8 failed, 9 rejected). A campaign starts only after *Settings → Compliance* is filled, and only calls contacts with valid consent. Promotional campaigns stay blocked until a DND lookup exists (`docs/decisions/0007-contacts-compliance-campaigns.md`).
 
-**Real calls through Plivo** (Phase 5) are off by default (`TELEPHONY_PROVIDER=fake`). To call your own phone, follow `docs/runbooks/plivo-test-call.md`: Plivo credentials and `DIAL_ALLOWLIST` in `.env`, `make tunnel`, then `POST /api/v1/calls/test`. Locally a real provider dials **only** numbers in `DIAL_ALLOWLIST`. Until Phase 6 the call speaks the disclosures, plays a chime and hangs up. Call history, webhooks and recordings: `GET /api/v1/calls/{id}` (ADR 0002).
+**Real calls through Plivo:** follow `docs/runbooks/plivo-test-call.md` (Plivo credentials in `.env`, then `make tunnel`). On your own computer, campaigns dial only the numbers in `DIAL_ALLOWLIST`; test calls and Instant leads can also ring people who agreed to be called.
+
+**Going live:** `docs/aws.md` and `docs/runbooks/`.
 
 | What | URL |
 |---|---|
-| Web app | http://localhost:5173 |
+| Web app | http://localhost:5174 (also on 5173) |
 | API docs (OpenAPI) | http://localhost:8000/api/v1/docs |
 | API health / readiness | http://localhost:8000/health · /ready |
 | Voice-engine health | http://localhost:8001/health · /ready |
@@ -45,7 +47,8 @@ Configuration: copy `.env.example` to `.env` to override anything. Every variabl
 apps/api            FastAPI modular monolith (app/)
 apps/worker         Celery worker + beat (worker/)
 apps/voice-engine   Pipecat real-time service (voice_engine/)
-apps/web            React + Vite + TypeScript + Tailwind
+apps/web-next       the web app: React + Vite + TypeScript + Tailwind
+apps/web            the old web app, kept as a backup (make web-legacy)
 packages/shared-schemas   settings base, JSON logging, health contracts, Sentry setup
 infra/docker        Dockerfiles, nginx, Postgres init
 spikes/             Phase 0.5 throwaway voice benchmark (never imported by apps)

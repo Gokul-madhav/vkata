@@ -87,10 +87,18 @@ voice's current language.
 voice's language ("ఒకటి రెండు"), which callers found unnatural: in India numbers are mostly said
 in English inside Telugu or Hindi. So by default (`SPEECH_NUMBERS_IN_ENGLISH=true`) amounts, times,
 dates, phone numbers and plain numbers become English words, and only the unit word stays native:
-"₹25,000" -> "twenty-five thousand రూపాయలు", "10:30" -> "ten thirty", "10%" -> "ten శాతం", a
+"₹25,000" -> "twenty-five thousand రూపాయలు", "10:30" -> "ten thirty", a
 mobile number -> "nine eight seven six five, ...". A digit glued to a native suffix ("5వ", "3रा")
 is a native word and is left for Sarvam. `SPEECH_NUMBERS_IN_ENGLISH=false` restores digits read
 in the voice's language. Hindi and Telugu words are never changed.
+
+**Numbers beside native words (changed 2026-12-23):** "three గంటలకు" sounded wrong on a real call.
+A whole number up to 100 right before a native word is now left as digits, which Sarvam reads
+natively: "3 గంటలకు" -> "మూడు గంటలకు", "10%" -> "పది శాతం". If the AI itself wrote "three గంటలకు",
+it is turned back into "3". Forms Sarvam reads badly are spelt out in `speech/numbers_native.py`:
+"3:30 గంటలకు" -> "మూడున్నర గంటలకు", "1.5 కోట్లు" -> "ఒకటిన్నర కోట్లు", "1 గంటకు" -> "ఒంటి గంటకు",
+"4 మంది" -> "నలుగురు", "2-3 రోజులు" -> "2 నుంచి 3 రోజులు" (and the Hindi halves, "साढ़े तीन बजे").
+Beside English words ("three BHK", "three PM") and above 100, numbers stay English.
 
 ## 5. Pronunciation dictionary
 

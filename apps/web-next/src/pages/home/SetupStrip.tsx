@@ -2,6 +2,7 @@ import { ArrowRight, Check } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
+import { NumberNote } from "../../app/SetupGuide";
 import { useSetupItems } from "../../app/setupItems";
 import { buttonClass, cn } from "../../components/kit";
 
@@ -55,6 +56,7 @@ export function SetupStrip() {
           </li>
         ))}
       </ol>
+      {!items.find((x) => x.key === "number")?.done && <NumberNote className="mt-4" />}
     </section>
   );
 }

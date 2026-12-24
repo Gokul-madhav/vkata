@@ -1,12 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { Assistant } from "./Assistant";
 import {
-  ArrowUpRight,
   BookOpen,
   ChevronDown,
   ChevronsUpDown,
   Compass,
-  History,
   LogOut,
   Menu,
   Monitor,
@@ -17,7 +15,7 @@ import {
   Sun,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
 
@@ -27,8 +25,8 @@ import { getBilling } from "../api/billing";
 import { useAuth } from "../auth/AuthProvider";
 import { CommandPalette, DropdownMenu, IconButton, Wordmark, cn, type Command } from "../components/kit";
 import { LANGUAGES } from "../i18n";
-import { credits } from "../lib/format";
-import { ADMIN_GROUP, HOME, NAV, NAV_ITEMS, oldAppUrl, type NavItem } from "./nav";
+import { num } from "../lib/format";
+import { ADMIN_GROUP, HOME, NAV, NAV_ITEMS, type NavItem } from "./nav";
 import { useIsWidePage } from "./pageWidth";
 import { SetupGuide } from "./SetupGuide";
 import { useTheme, type ThemeChoice } from "./theme";
@@ -105,6 +103,8 @@ function OrgCard({ collapsed }: { collapsed: boolean }) {
 /** Minutes left this month, from GET /billing. */
 function MinutesCard() {
   const { t } = useTranslation();
+  const { org } = useAuth();
+  const canBuy = org ? atLeast(org.role, "admin") : false;
   const billing = useQuery({ queryKey: ["billing"], queryFn: getBilling, staleTime: 60_000 });
   if (!billing.data) return null;
   const { minutes, plan, blocked } = billing.data;
@@ -116,7 +116,7 @@ function MinutesCard() {
         <span className="vk-eyebrow">{t("usage.left")}</span>
         <span className="text-xs text-muted">{t("usage.plan", { plan: plan.name })}</span>
       </div>
-      <div className="mt-1.5 text-[26px] leading-none font-semibold tracking-tight">{credits(left)}</div>
+      <div className="mt-1.5 text-[26px] leading-none font-semibold tracking-tight">{num(left, 1)}</div>
       <div
         className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-surface-2"
         role="progressbar"
@@ -131,15 +131,15 @@ function MinutesCard() {
         />
       </div>
       <div className="mt-1.5 text-xs text-muted">
-        {t("usage.of", { used: credits(minutes.used), limit: minutes.limit })}
+        {t("usage.of", { used: num(minutes.used, 1), limit: num(minutes.limit) })}
       </div>
       {blocked && <div className="mt-1 text-xs font-semibold text-bad">{t("usage.paused")}</div>}
       <Link
         to="/billing?tab=plans"
         className="mt-3 flex h-9 items-center justify-center gap-1.5 rounded-control border border-line text-sm font-medium hover:bg-surface-2"
       >
-        <Plus className="size-4" aria-hidden />
-        {t("usage.add")}
+        {canBuy && <Plus className="size-4" aria-hidden />}
+        {canBuy ? t("usage.add") : t("billing.seePlans")}
       </Link>
     </div>
   );
@@ -299,17 +299,6 @@ function Sidebar({ collapsed, onNavigate, onSearch }: { collapsed: boolean; onNa
       </nav>
       {!collapsed && (
         <div className="flex flex-col gap-3">
-          <a
-            href={oldAppUrl("/")}
-            className="flex items-center gap-3 rounded-card border border-dashed border-line px-3 py-2.5 text-left hover:bg-surface/70"
-          >
-            <History className="size-4 shrink-0 text-muted" aria-hidden />
-            <span className="min-w-0 flex-1">
-              <span className="block text-[13px] font-medium">{t("nav.oldLook")}</span>
-              <span className="block text-xs text-muted">{t("top.oldApp")}</span>
-            </span>
-            <ArrowUpRight className="size-4 shrink-0 text-muted" aria-hidden />
-          </a>
           <MinutesCard />
         </div>
       )}
@@ -327,7 +316,7 @@ function LiveCallsPill() {
   return (
     <Link
       to="/calls"
-      className="hidden h-9 items-center gap-2 rounded-full border border-line bg-surface px-3.5 text-[13px] hover:bg-surface-2 md:inline-flex"
+      className="hidden h-9 items-center gap-2 rounded-full border border-line bg-surface px-3.5 text-[13px] whitespace-nowrap hover:bg-surface-2 xl:inline-flex"
       title={t("top.liveHint")}
     >
       <span className={cn("size-1.5 rounded-full", live ? "animate-pulse bg-ok" : "bg-muted/60")} aria-hidden />
@@ -344,7 +333,7 @@ function TourButton() {
     <button
       type="button"
       onClick={tour.start}
-      className="hidden h-9 items-center gap-2 rounded-control px-2.5 text-sm text-ink/80 hover:bg-surface-2 hover:text-ink sm:inline-flex"
+      className="hidden h-9 items-center gap-2 rounded-control px-2.5 text-sm text-ink/80 hover:bg-surface-2 hover:text-ink whitespace-nowrap xl:inline-flex"
     >
       <Compass className="size-4" aria-hidden />
       {t("tour.take")}
@@ -379,12 +368,15 @@ function ShellFrame() {
   const { org, me } = useAuth();
   const { theme, setTheme } = useTheme();
   const navigate = useNavigate();
-  const location = useLocation();
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const widePage = useIsWidePage();
   const crumb = useCrumb();
+  // The browser tab names the page. Layout effect: a page's own title (PageHeader) comes after it.
+  useLayoutEffect(() => {
+    document.title = crumb ? `${crumb} · Vakta` : "Vakta";
+  }, [crumb]);
 
   const toggleCollapsed = useCallback(() => {
     setCollapsed((c) => {
@@ -397,8 +389,8 @@ function ShellFrame() {
     });
   }, []);
 
-  // ⌘K / Ctrl+K opens the command palette from anywhere.
-  useEffect(() => {
+  // ⌘K / Ctrl+K opens the command palette from anywhere (listening as soon as the page shows).
+  useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -441,18 +433,21 @@ function ShellFrame() {
         group: act,
         run: () => void i18n.changeLanguage(l.code),
       })),
-      {
-        id: "old",
-        label: t("palette.openOld"),
-        group: act,
-        icon: <ArrowUpRight className="size-4" aria-hidden />,
-        run: () => window.open(oldAppUrl(location.pathname), "_blank", "noopener"),
-      },
     ];
     return [...pages, ...actions];
-  }, [t, i18n, navigate, setTheme, theme, location.pathname, me?.platform_admin]);
+  }, [t, i18n, navigate, setTheme, theme, me?.platform_admin]);
 
   const openSearch = () => setPaletteOpen(true);
+  const [slot, setSlot] = useState<HTMLElement | null>(null); // the setup guide and the chat, on a phone
+  const themeButton = (className?: string) => (
+    <IconButton
+      label={`${t("top.theme")}: ${t(`top.theme${theme[0]?.toUpperCase()}${theme.slice(1)}`)}`}
+      onClick={() => setTheme(nextTheme)}
+      className={className}
+    >
+      <ThemeIcon className="size-[18px]" aria-hidden />
+    </IconButton>
+  );
 
   return (
     <div className="min-h-dvh bg-bg">
@@ -460,7 +455,7 @@ function ShellFrame() {
         href="#main"
         className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-control focus:bg-surface focus:px-3 focus:py-2"
       >
-        Skip to content
+        {t("nav.skip")}
       </a>
 
       {/* Desktop sidebar: sits on the grey frame, outside the white panel. */}
@@ -486,6 +481,7 @@ function ShellFrame() {
             <IconButton label={t("common.close")} onClick={() => setMobileOpen(false)} className="absolute top-4 right-3 z-10">
               <X className="size-4" aria-hidden />
             </IconButton>
+            {themeButton("absolute top-4 right-13 z-10 md:hidden")}
             <Sidebar
               collapsed={false}
               onNavigate={() => setMobileOpen(false)}
@@ -501,22 +497,22 @@ function ShellFrame() {
       <div className={cn("transition-[padding] duration-200 ease-calm lg:py-2.5 lg:pr-2.5", collapsed ? "lg:pl-[72px]" : "lg:pl-[272px]")}>
         <div className="min-h-dvh bg-surface lg:min-h-[calc(100dvh-20px)] lg:rounded-[18px] lg:border lg:border-line lg:shadow-card">
           <header className="sticky top-0 z-20 flex h-[60px] items-center gap-2 border-b border-line bg-surface/90 px-3 backdrop-blur lg:rounded-t-[18px] lg:px-5">
-            <IconButton label={t("nav.menu")} onClick={() => setMobileOpen(true)} className="lg:hidden">
-              <Menu className="size-5" aria-hidden />
-            </IconButton>
-            <IconButton
-              label={collapsed ? t("nav.expand") : t("nav.collapse")}
-              onClick={toggleCollapsed}
-              className="hidden lg:inline-grid"
-            >
-              <PanelLeft className="size-[18px]" aria-hidden />
-            </IconButton>
+            <span className="lg:hidden">
+              <IconButton label={t("nav.menu")} onClick={() => setMobileOpen(true)}>
+                <Menu className="size-5" aria-hidden />
+              </IconButton>
+            </span>
+            <span className="hidden lg:block">
+              <IconButton label={collapsed ? t("nav.expand") : t("nav.collapse")} onClick={toggleCollapsed}>
+                <PanelLeft className="size-[18px]" aria-hidden />
+              </IconButton>
+            </span>
             <div className="mx-1 hidden h-5 w-px bg-line lg:block" />
             <nav aria-label={t("top.breadcrumb")} className="flex min-w-0 items-center gap-1.5 text-sm">
-              <span className="truncate text-muted">{org?.organization_name}</span>
+              <span className={cn("truncate text-muted", crumb && "max-sm:hidden")}>{org?.organization_name}</span>
               {crumb && (
                 <>
-                  <span className="text-line" aria-hidden>
+                  <span className="text-line max-sm:hidden" aria-hidden>
                     /
                   </span>
                   <span className="truncate font-medium">{crumb}</span>
@@ -534,39 +530,38 @@ function ShellFrame() {
                 id="lang"
                 value={i18n.language}
                 onChange={(e) => void i18n.changeLanguage(e.target.value)}
-                className="h-9 cursor-pointer rounded-control bg-transparent px-2 text-sm text-muted hover:bg-surface-2 hover:text-ink"
+                className="h-9 w-[88px] cursor-pointer truncate rounded-control bg-transparent px-2 text-sm text-muted hover:bg-surface-2 hover:text-ink"
               >
                 {LANGUAGES.map((l) => (
                   <option key={l.code} value={l.code}>
                     {l.label}
+                    {l.partial ? ` (${t("top.partial")})` : ""}
                   </option>
                 ))}
               </select>
-              <Link
-                to="/phases"
-                aria-label={t("top.help")}
-                title={t("top.help")}
-                className="inline-grid size-9 place-items-center rounded-control text-muted hover:bg-surface-2 hover:text-ink"
-              >
-                <BookOpen className="size-[18px]" aria-hidden />
-              </Link>
-              <IconButton
-                label={`${t("top.theme")}: ${t(`top.theme${theme[0]?.toUpperCase()}${theme.slice(1)}`)}`}
-                onClick={() => setTheme(nextTheme)}
-              >
-                <ThemeIcon className="size-[18px]" aria-hidden />
-              </IconButton>
+              {me?.platform_admin && (
+                <Link
+                  to="/phases"
+                  aria-label={t("top.help")}
+                  title={t("top.help")}
+                  className="inline-grid size-9 place-items-center rounded-control text-muted hover:bg-surface-2 hover:text-ink"
+                >
+                  <BookOpen className="size-[18px]" aria-hidden />
+                </Link>
+              )}
+              {themeButton("max-md:hidden")}
+              <span ref={setSlot} className="flex items-center gap-1 md:hidden" />
             </div>
           </header>
 
-          <main id="main" className={cn("mx-auto px-4 py-8 lg:px-10", widePage ? "max-w-[1800px]" : "max-w-6xl")}>
+          <main id="main" className={cn("mx-auto px-4 pt-8 pb-32 lg:px-10", widePage ? "max-w-[1800px]" : "max-w-6xl")}>
             <Outlet />
           </main>
         </div>
       </div>
 
-      <SetupGuide />
-      <Assistant />
+      <SetupGuide slot={slot} />
+      <Assistant slot={slot} />
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} commands={commands} />
     </div>
   );

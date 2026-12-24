@@ -89,17 +89,19 @@ export function AddonCard({ code, canBuy, compact }: { code: string; canBuy: boo
             ₹{a.rupees.toLocaleString("en-IN")}
             <span className="ml-1 text-xs font-normal text-muted">{t("addon.per", { n: a.days })}</span>
           </p>
-          <Button
-            size="sm"
-            icon={<CalendarClock className="size-4" aria-hidden />}
-            disabled={!canBuy || !a.payments_enabled || buy.isPending || verify.isPending}
-            onClick={() => {
-              setMsg(null);
-              buy.mutate();
-            }}
-          >
-            {buy.isPending ? t("buy.opening") : a.active ? t("addon.renew", { n: a.days }) : t("addon.buy", { n: a.days })}
-          </Button>
+          {canBuy && (
+            <Button
+              size="sm"
+              icon={<CalendarClock className="size-4" aria-hidden />}
+              disabled={!a.payments_enabled || buy.isPending || verify.isPending}
+              onClick={() => {
+                setMsg(null);
+                buy.mutate();
+              }}
+            >
+              {buy.isPending ? t("buy.opening") : a.active ? t("addon.renew", { n: a.days }) : t("addon.buy", { n: a.days })}
+            </Button>
+          )}
         </div>
       </div>
       {!a.payments_enabled && <p className="text-xs text-muted">{t("buy.off")}</p>}

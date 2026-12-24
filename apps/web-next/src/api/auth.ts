@@ -42,7 +42,9 @@ export interface RegisterInput {
   email: string;
   password: string;
   full_name: string;
-  organization_name: string;
+  /** Left out by an invited person, who joins the inviting business instead. */
+  organization_name?: string;
+  invite_token?: string;
 }
 
 export async function register(input: RegisterInput): Promise<void> {
@@ -53,6 +55,7 @@ export async function register(input: RegisterInput): Promise<void> {
 export interface FirebaseSignUp {
   full_name?: string;
   organization_name?: string;
+  invite_token?: string;
   email?: string;
 }
 
@@ -73,7 +76,7 @@ export async function logout(): Promise<void> {
 
 export const getMe = () => apiRequest<Me>("GET", "/api/v1/auth/me");
 export const verifyEmail = (token: string) =>
-  apiRequest<undefined>("POST", "/api/v1/auth/verify-email", { body: { token }, auth: false });
+  apiRequest<undefined>("POST", "/api/v1/auth/verify-email", { body: { token } });
 export const resendVerification = () => apiRequest<undefined>("POST", "/api/v1/auth/resend-verification");
 export const forgotPassword = (email: string) =>
   apiRequest<undefined>("POST", "/api/v1/auth/forgot-password", { body: { email }, auth: false });

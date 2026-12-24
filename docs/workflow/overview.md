@@ -1,6 +1,6 @@
 ## 1. What vkata does (in one minute)
 
-vkata is a **SaaS website where businesses create AI agents that phone people for them**, in **English, Hindi, Telugu, Tamil, Kannada and Malayalam** (including mixed speech such as Telugu + English). Tamil, Kannada and Malayalam were added on 2026-12-11.
+vkata is a **SaaS website where businesses create AI agents that phone people for them**, in **English, Hindi, Telugu, Tamil, Kannada, Malayalam, Bengali, Marathi, Gujarati, Punjabi and Odia** (11 languages, including mixed speech such as Telugu + English). Bengali, Marathi, Gujarati, Punjabi and Odia were added on 2026-12-24. These are all the languages Sarvam's voices can speak; Assamese, Urdu and Nepali can be understood but not spoken, so they are not offered. The website's own menus are in English, with part in Telugu and Hindi.
 
 Think of it like this:
 

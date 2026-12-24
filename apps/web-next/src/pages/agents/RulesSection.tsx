@@ -453,7 +453,7 @@ export function RulesSection({ config, set, disabled }: SectionProps) {
             <Limit
               label={t("agent.ui.rules.reprompts")}
               hint={t("agent.ui.rules.repromptsHint")}
-              shown={`${config.silence_reprompts} ${t("agent.ui.times")}`}
+              shown={t("agent.ui.times", { count: config.silence_reprompts })}
               value={config.silence_reprompts}
               min={0}
               max={3}

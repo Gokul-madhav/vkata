@@ -136,6 +136,9 @@ class CallEvent(UUIDPrimaryKeyMixin, TenantMixin, Base):
     )
 
 
+PHONE_KEYS = ("From", "To", "from", "to")  # the phone numbers in a provider's callback
+
+
 class CallWebhookEvent(UUIDPrimaryKeyMixin, TenantMixin, Base):
     """Every provider callback we could attribute to a call, raw. Only processing bookkeeping
     (and the call link) may change afterwards (column grant)."""
@@ -207,14 +210,16 @@ class Recording(UUIDPrimaryKeyMixin, TenantMixin, Base):
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
     stored_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # `deleted` and still empty: our file or the phone company's copy waits to be deleted.
+    files_deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class TestNumber(UUIDPrimaryKeyMixin, TenantMixin, Base):
     """A phone an org may place test calls to (migration 0007).
 
     Added in the app by a manager who confirms the person agreed to receive test calls from
-    an AI agent. Test calls go to these numbers or to DIAL_ALLOWLIST, and so do instant
-    leads while the local dial guard is on; list campaigns never use this list."""
+    an AI agent. Test calls to these numbers need no consent tick each time; instant leads
+    and list campaigns don't use this list."""
 
     __tablename__ = "test_numbers"
     __table_args__ = (Index("uq_test_numbers_org_e164", "organization_id", "e164", unique=True),)

@@ -49,6 +49,9 @@ class VoiceSettings(BaseServiceSettings):
     barge_in_min_words: int = Field(default=3, ge=1, le=10)
     # 0.3 s since 2026-12-20: 0.1 s faster. Raise it if the agent cuts people off.
     turn_speech_timeout_s: float = Field(default=0.3, ge=0.1, le=2.0)
+    # Ask the LLM as soon as the words are known, during the wait above, and hold the reply
+    # until the wait is over (conversation/early_reply.py). Off = ask only after the wait.
+    early_reply_enabled: bool = True
 
     # ---- conversation control ----
     tool_timeout_s: float = Field(default=4.0, ge=0.5, le=20)
@@ -107,7 +110,7 @@ class VoiceSettings(BaseServiceSettings):
     # ---- browser voice test (agent console) ----
     browser_test_enabled: bool = True
     # Browsers that may open /ws/browser-test (comma-separated origins; WebSockets ignore CORS).
-    browser_test_origins: str = "http://localhost:5173"
+    browser_test_origins: str = "http://localhost:5173,http://localhost:5174"
 
     @property
     def browser_origins(self) -> frozenset[str]:

@@ -1,6 +1,8 @@
 /** Calendar days as plain "YYYY-MM-DD" strings. Worked out in UTC so the browser's own time
  * zone never shifts a day. */
 
+import { clockTime, LOCALE } from "./format";
+
 function utc(day: string): Date {
   return new Date(`${day}T00:00:00Z`);
 }
@@ -29,10 +31,8 @@ export function monthGrid(day: string): string[] {
 }
 
 export function formatDay(day: string, options: Intl.DateTimeFormatOptions): string {
-  return utc(day).toLocaleDateString(undefined, { ...options, timeZone: "UTC" });
+  return utc(day).toLocaleDateString(LOCALE, { ...options, timeZone: "UTC" });
 }
 
-/** "14:30" -> "2:30 pm", in the reader's own style. */
-export function formatTime(hhmm: string): string {
-  return new Date(`2000-01-01T${hhmm}:00Z`).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZone: "UTC" });
-}
+/** "14:30" -> "2:30 PM". */
+export const formatTime = clockTime;

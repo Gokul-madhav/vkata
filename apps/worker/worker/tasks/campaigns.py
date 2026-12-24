@@ -89,9 +89,10 @@ async def run_fake_event(
         async with create_sessionmaker(engine)() as s:
             await set_tenant(s, org_id=uuid.UUID(organization_id))
             call = await s.get(Call, uuid.UUID(call_id))
-            if call is None or call.to_e164 is None:
+            if call is None:
                 return False
-            script = script_for(call.to_e164)
+            # A person erased during the call has no number any more; the call still has to end.
+            script = script_for(call.to_e164 or "")
             if step >= len(script):
                 return False
             event = script[step]

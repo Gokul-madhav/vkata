@@ -13,7 +13,8 @@ ends. This subclass keeps that exactly and adds three things:
 
 "sentence" mode never cuts mid-sentence by time: Sarvam synthesises each buffer
 on its own, and half a sentence spoken alone sounds unnatural. Cuts only happen once a whole
-word has arrived (the next character is a space), so words and numbers are never split.
+word has arrived (the next character is a space), so words and numbers are never split, and never
+right after a number: "3" must reach the voice together with "గంటలకు" to be said correctly.
 Punctuation stays with its piece; the rest of the reply is flushed by Pipecat at turn end.
 """
 
@@ -25,6 +26,8 @@ from typing import Literal
 
 from pipecat.utils.text.base_text_aggregator import Aggregation, TextType
 from pipecat.utils.text.simple_text_aggregator import SimpleTextAggregator, _LookaheadState
+
+from voice_engine.speech.numbers_native import awaits_counted_word
 
 Mode = Literal["sentence", "phrase", "first_phrase"]
 CLAUSE_END = frozenset(",;:" + chr(0x2014) + chr(0x2013))  # comma ; : em dash, en dash
@@ -100,7 +103,7 @@ class DeliveryTextAggregator(SimpleTextAggregator):
                 and self._clock() - self._started_at >= self.max_wait_s
             )
             cut = clause or waited
-        if not cut:
+        if not cut or awaits_counted_word(body):
             return None
         self._text = ""
         self._started_at = None

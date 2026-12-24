@@ -16,10 +16,13 @@ vkata/
 │   │   └── migrations/          Alembic database migrations
 │   ├── worker/              Celery worker + beat (tasks/, schedulers/)
 │   ├── voice-engine/        Pipecat live voice service
-│   ├── web/                 React website (src/pages, src/api, src/components)
-│   └── web-next/            the new website (Phase 11): src/components/kit, src/i18n, src/pages
+│   ├── web-next/            the website: src/components/kit, src/i18n, src/pages
+│   └── web/                 the old website (retired, kept as a backup)
 ├── packages/shared-schemas/ shared settings, logging, health, Sentry
 ├── infra/docker/            Dockerfiles, nginx config, Postgres init
+├── infra/prod/              the live server's compose file, HTTPS (Caddy), settings example
+├── infra/terraform/         creates the AWS server, storage, backups and alarms
+├── scripts/prod/            deploy, rollback, backup (every 6 hours), restore, smoke test
 ├── scripts/                 tunnel.py (ngrok), seed_demo_agent.py, …
 ├── spikes/                  Phase 0.5 throwaway voice benchmark (not used by apps)
 ├── docs/                    architecture, decisions (ADRs), runbooks, progress
@@ -27,7 +30,7 @@ vkata/
 ├── Makefile                 short commands (make up, make test…)
 ├── pyproject.toml, uv.lock  Python workspace (uv)
 ├── .env.example             every setting explained
-├── .github/workflows/ci.yml GitHub CI
+├── .github/workflows/       ci.yml (checks), deploy.yml (deploy, with your approval)
 └── WORKFLOW.md              ← this file
 ```
 
@@ -37,7 +40,7 @@ vkata/
 
 Only **Docker Desktop** and **make** are needed (Python and Node run inside containers).
 
-**Easiest way (Windows): double-click `start-vakta.bat`** in the project folder. It starts Docker Desktop if needed, builds and starts every service, asks (15 s, default No) whether to start the ngrok tunnel for real phone calls, and opens the new web app. With the tunnel, it writes the new `PUBLIC_API_URL` / `PUBLIC_VOICE_WS_URL` into `.env` and restarts the services for you (`scripts/tunnel.py --write-env`); keep the tunnel window open during calls. Put your free fixed ngrok domain in `.env` as `NGROK_API_DOMAIN` and the api address stays the same every time (`docs/runbooks/local-tunnel.md`); the tunnel window also restarts ngrok by itself if it stops. **`stop-vakta.bat`** stops everything and the tunnel; your data is kept.
+**Easiest way (Windows): double-click `start-vakta.bat`** in the project folder. It starts Docker Desktop if needed, builds and starts every service, asks (15 s, default No) whether to start the ngrok tunnel for real phone calls, and opens the web app. With the tunnel, it writes the new `PUBLIC_API_URL` / `PUBLIC_VOICE_WS_URL` into `.env` and restarts the services for you (`scripts/tunnel.py --write-env`); keep the tunnel window open during calls. Put your free fixed ngrok domain in `.env` as `NGROK_API_DOMAIN` and the api address stays the same every time (`docs/runbooks/local-tunnel.md`); the tunnel window also restarts ngrok by itself if it stops. **`stop-vakta.bat`** stops everything and the tunnel; your data is kept.
 
 ```
 make up          # build + start everything, wait until healthy
@@ -50,14 +53,14 @@ make check       # lint + typecheck + test (same as CI)
 make fmt         # auto-format
 make migrate     # apply database migrations
 make tunnel      # public URLs so Plivo can reach your laptop
-make web-next-build  # rebuild + restart the new website on :5174
-make web-next-dev    # new website with hot reload on :5175
+make web-next-build  # rebuild + restart the website on :5174
+make web-next-dev    # website with hot reload on :5175
+make web-legacy      # start the old website (backup only) on :5176
 ```
 
 | Open | URL |
 |---|---|
-| Website | http://localhost:5173 |
-| New website (web-next) | http://localhost:5174 |
+| Website | http://localhost:5174 (5173 opens the same site, so old links work) |
 | API docs | http://localhost:8000/api/v1/docs |
 | API health | http://localhost:8000/health |
 | Voice-engine health | http://localhost:8001/health |

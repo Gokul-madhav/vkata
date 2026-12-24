@@ -7,12 +7,23 @@ from datetime import timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response, status
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
-from app.api.deps import Admin, CurrentUser, EmailDep, OrgContext, SessionDep, SettingsDep, Viewer
+from app.api.deps import (
+    Admin,
+    CurrentUser,
+    EmailDep,
+    OrgContext,
+    RedisDep,
+    SessionDep,
+    SettingsDep,
+    Viewer,
+)
+from app.common import rate_limit
 from app.common.email import EmailMessage
 from app.common.pagination import Page, PageParams, apply_keyset, page_params, split_page
+from app.common.rate_limit import Limit
 from app.core.errors import AppError
 from app.core.security import new_token, token_hash
 from app.database.tenant import set_tenant
@@ -27,6 +38,7 @@ from app.modules.audit.actions import (
 from app.modules.auth.models import User
 from app.modules.auth.service import now
 from app.modules.billing import service as billing
+from app.modules.conversations.models import FollowUpTask
 from app.modules.members.models import Invitation, OrganizationMember
 from app.modules.members.repository import (
     InvitationRepository,
@@ -143,6 +155,16 @@ async def remove_member(
         organization_id=ctx.organization_id, actor_user_id=ctx.user.id,
         before={"role": target.role, "user_id": target.user_id}, request=request,
     )  # fmt: skip
+    # Their open follow-ups go back to Unassigned, or nobody would see them.
+    await session.execute(
+        update(FollowUpTask)
+        .where(
+            FollowUpTask.organization_id == ctx.organization_id,
+            FollowUpTask.assigned_to == target.user_id,
+            FollowUpTask.status == "open",
+        )
+        .values(assigned_to=None, updated_at=now())
+    )
     await session.delete(target)
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -160,6 +182,7 @@ async def create_invitation(
     session: SessionDep,
     settings: SettingsDep,
     email_sender: EmailDep,
+    redis: RedisDep,
     request: Request,
 ) -> InvitationOut:
     if ctx.user.email_verified_at is None:
@@ -172,6 +195,10 @@ async def create_invitation(
     existing_user = await session.scalar(select(User.id).where(User.email == body.email))
     if existing_user is not None and await members.by_user(existing_user) is not None:
         raise AppError("already_member", "This person is already a member", 409)
+    # Each invitation is an email to an address the admin types: not a way to send spam.
+    await rate_limit.hit(
+        redis, Limit.parse("invite_org", settings.rate_invite_org), str(ctx.organization_id)
+    )
 
     invitations = InvitationRepository(session, ctx.organization_id)
     for old in await invitations.pending_for(body.email):  # re-invite replaces the old link
@@ -201,7 +228,7 @@ async def create_invitation(
     await email_sender.send(
         EmailMessage(
             to=body.email,
-            subject=f"You're invited to join {org_name} on vkata",
+            subject=f"You're invited to join {org_name} on Vakta",
             text=(
                 f"{ctx.user.full_name} invited you to join {org_name} as {body.role.value}.\n\n"
                 f"Accept the invitation:\n{link}\n\n"

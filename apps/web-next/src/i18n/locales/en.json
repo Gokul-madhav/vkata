@@ -29,11 +29,11 @@
     "home": "Home",
     "search": "Search",
     "newAgent": "New agent",
-    "oldLook": "Prefer the old look?",
     "showAgents": "Show agents",
     "hideAgents": "Hide agents",
     "platform": "Platform",
-    "admin": "Vakta admin"
+    "admin": "Vakta admin",
+    "skip": "Skip to content"
   },
   "top": {
     "search": "Search or jump to…",
@@ -42,8 +42,8 @@
     "themeLight": "Light",
     "themeDark": "Dark",
     "language": "Language",
+    "partial": "partly translated",
     "help": "Help",
-    "oldApp": "Use old app",
     "signOut": "Sign out",
     "account": "Account",
     "onCalls_one": "{{count}} on call",
@@ -72,7 +72,7 @@
   },
   "usage": {
     "title": "Minutes this month",
-    "of": "{{used}} of {{limit}} min",
+    "of": "{{used}} of {{limit}} used",
     "plan": "{{plan}} plan",
     "paused": "Calls paused",
     "manage": "Billing & usage",
@@ -86,7 +86,6 @@
     "goTo": "Go to",
     "actions": "Actions",
     "toggleTheme": "Switch light / dark",
-    "openOld": "Open this page in the old app",
     "hint": "↑↓ to move · Enter to open · Esc to close"
   },
   "login": {
@@ -124,12 +123,11 @@
   },
   "notFound": {
     "title": "Page not found",
-    "back": "Back to Overview"
+    "back": "Back to Home"
   },
   "onboarding": {
     "title": "Create your organization",
     "body": "You're not a member of any organization yet. Create one, or ask an admin to invite you.",
-    "open": "Open the old app",
     "create": "Create organization",
     "newOrg": "New organization",
     "newOrgBody": "You'll be its owner. Switch between organizations from the sidebar."
@@ -157,7 +155,11 @@
     "search": "Search",
     "to": "To",
     "view": "View",
-    "noMatches": "No matches"
+    "noMatches": "No matches",
+    "previousPage": "Previous",
+    "nextPage": "Next",
+    "erasedText": "(deleted at this person's request)",
+    "expiredText": "(deleted: older than the time you keep call texts)"
   },
   "status": {
     "ok": "OK",
@@ -166,16 +168,20 @@
     "neutral": "Neutral",
     "hot": "Hot",
     "title": "System status",
-    "subtitle": "Readiness of the api (Postgres, Redis) and the voice-engine. Refreshes every 15 s.",
+    "subtitle": "Is Vakta working right now? Checked every 15 seconds.",
     "refresh": "Refresh",
     "checking": "Checking…",
-    "allHealthy": "All services healthy",
-    "someUnhealthy": "Some services are unhealthy",
+    "allHealthy": "Everything is working",
+    "someUnhealthy": "Part of Vakta is not working right now. We are on it.",
     "checkedAt": "checked {{time}}",
-    "healthy": "Healthy",
-    "unhealthy": "Unhealthy",
+    "healthy": "Working",
+    "unhealthy": "Not working",
     "unreachable": "Unreachable: {{detail}}",
-    "versionUnknown": "version unknown"
+    "versionUnknown": "version unknown",
+    "parts": {
+      "api": "App and data",
+      "voice-engine": "Phone and voice calls"
+    }
   },
   "kit": {
     "title": "Component kit",
@@ -207,14 +213,20 @@
     "mr-IN": "Marathi",
     "pa-IN": "Punjabi",
     "gu-IN": "Gujarati",
-    "bn-IN": "Bengali"
+    "bn-IN": "Bengali",
+    "od-IN": "Odia"
   },
   "roles": {
     "viewer": "Viewer",
-    "agent": "Agent",
+    "agent": "Staff",
     "manager": "Manager",
     "admin": "Admin",
     "owner": "Owner"
+  },
+  "access": {
+    "title": "Your role can't do this",
+    "body": "You are signed in as {{role}}. This page is for a {{needed}} or higher. Ask an admin of your business to change your role under Team.",
+    "home": "Back to Home"
   },
   "weekdays": {
     "mon": "Mon",
@@ -234,7 +246,7 @@
     "no_answer": "No answer",
     "busy": "Busy",
     "failed": "Failed",
-    "blocked_compliance": "Blocked (compliance)",
+    "blocked_compliance": "Stopped by a calling rule",
     "cancelled": "Cancelled",
     "validating": "Checking",
     "initiating": "Dialling",
@@ -261,7 +273,16 @@
     "past_due": "Past due",
     "stored": "Stored",
     "pending": "Pending",
-    "uploading": "Uploading"
+    "uploading": "Uploading",
+    "qualified": "Yes, a good match",
+    "not_qualified": "No, not a match",
+    "needs_review": "Not clear, please check",
+    "follow_up": "Follow up",
+    "schedule_meeting": "Fix a meeting",
+    "send_information": "Send information",
+    "transfer_to_human": "A person should call",
+    "no_action": "Nothing to do",
+    "no_speech": "Answered, nobody spoke"
   },
   "filters": {
     "label": "Filters",
@@ -270,7 +291,7 @@
     "status": "Status",
     "outcome": "Outcome",
     "intent": "Buying intent",
-    "sentiment": "Sentiment",
+    "sentiment": "Mood",
     "clear": "Clear filters"
   },
   "table": {
@@ -281,7 +302,12 @@
     "previous": "Previous",
     "pages": "Pages",
     "summary_one": "{{count}} row · page {{page}} of {{pages}}",
-    "summary_other": "{{count}} rows · page {{page}} of {{pages}}"
+    "summary_other": "{{count}} rows · page {{page}} of {{pages}}",
+    "exporting": "Preparing the file…",
+    "exported_one": "The file has {{n}} row.",
+    "exported_other": "The file has all {{n}} rows.",
+    "exportedCut_one": "The file has only the first {{n}} rows. Use the filters to save the rest in parts.",
+    "exportedCut_other": "The file has only the first {{n}} rows. Use the filters to save the rest in parts."
   },
   "views": {
     "title": "Saved views",
@@ -359,7 +385,7 @@
       "all": "Calls",
       "live": "{{count}} live now",
       "answered": "Answered",
-      "answeredNote": "{{pct}} of calls that rang",
+      "answeredNote": "Answer rate {{pct}}",
       "interested": "Interested",
       "interestedNote": "Interested or booked a meeting",
       "talk": "Talk time",
@@ -377,7 +403,7 @@
       "short": "The call ended right away.",
       "no_answer": "Nobody picked up.",
       "busy": "The line was busy.",
-      "failed": "The call could not be placed.",
+      "failed": "The call did not go through.",
       "blocked_compliance": "Stopped by the calling rules.",
       "cancelled": "Cancelled before it was dialled."
     },
@@ -399,7 +425,7 @@
     "contact": "Contact",
     "campaign": "Campaign",
     "agent": "Agent",
-    "queued": "Queued",
+    "queued": "Called",
     "answered": "Answered",
     "ended": "Ended",
     "duration": "Talk time",
@@ -413,7 +439,7 @@
     "recording": "Recording",
     "recordingLater": "The recording appears after the call ends.",
     "recordingExpired": "Deleted. Recordings are kept for 15 days.",
-    "noRecording": "No recording (no recording disclosure, or the call was not answered).",
+    "noRecording": "No recording. A call is recorded only when it is answered and the agent says it is being recorded.",
     "listen": "Listen",
     "transcript": "Transcript",
     "noTranscript": "No transcript.",
@@ -443,9 +469,9 @@
       "share": "Share",
       "unpriced": "No price"
     },
-    "latency": "Response time per turn",
-    "noLatency": "No turn timings.",
-    "turn": "Turn",
+    "latency": "Time to answer, for each reply",
+    "noLatency": "No times recorded.",
+    "turn": "Reply",
     "stt": "Speech-to-text",
     "llm": "AI reply",
     "tts": "Voice",
@@ -467,7 +493,7 @@
     "talkTime": "Talk time",
     "billedNote": "{{time}} billed",
     "outcome": "Outcome",
-    "turns": "Turns",
+    "turns": "Replies by the agent",
     "lines_one": "{{count}} line",
     "lines_other": "{{count}} lines",
     "cost": "Cost",
@@ -483,7 +509,9 @@
     "titleIn": "Call from {{to}}",
     "technical": "Cost and technical details",
     "technicalHint": "Charges, speed and phone company records",
-    "phoneFacts": "Phone company record"
+    "phoneFacts": "Phone company record",
+    "erasedContact": "Deleted contact",
+    "due": "Will be called"
   },
   "analysis": {
     "afterEnd": "The analysis runs after the call ends.",
@@ -495,9 +523,10 @@
     "analyseAgain": "Analyse again",
     "source": {
       "llm": "AI estimate",
-      "rule": "Rule",
-      "rules": "Rule",
-      "system": "Set by the system"
+      "rule": "Filled in automatically",
+      "rules": "Filled in automatically",
+      "system": "Set by the system",
+      "telephony": "From the phone line"
     },
     "model": "Model {{model}}",
     "prompt": "prompt {{version}}",
@@ -507,23 +536,26 @@
       "outcome": "Outcome",
       "summary": "Summary",
       "buying_intent": "Buying intent",
-      "sentiment": "Sentiment",
-      "satisfaction_score": "Satisfaction (0–100)"
+      "sentiment": "Mood",
+      "satisfaction_score": "Satisfaction (0–100)",
+      "engagement": "How much they talked",
+      "qualification": "Right customer for you?",
+      "next_action": "What to do next"
     },
-    "corrected": "Corrected",
+    "corrected": "Changed by your team",
     "confidence": "{{pct}}% sure",
-    "correct": "Correct",
-    "correctField": "Correct: {{field}}",
+    "correct": "Change",
+    "correctField": "Change: {{field}}",
     "why": "Why (optional)",
-    "saveCorrection": "Save correction",
+    "saveCorrection": "Save",
     "aiSaid": "The AI said: {{value}}",
     "line": "line {{seq}}",
     "objections": "Objections",
     "wants": "What they want",
     "keyPoints": "Key points",
     "nextSteps": "Next steps",
-    "history_one": "{{count}} correction",
-    "history_other": "{{count}} corrections"
+    "history_one": "{{count}} change by your team",
+    "history_other": "{{count}} changes by your team"
   },
   "testCall": {
     "needAgent": "Publish an agent first",
@@ -624,7 +656,6 @@
       "voiceFor": "Voice for {{lang}}",
       "speed": "Speaking speed",
       "speedHint": "1 = normal. 0.5–2.",
-      "audioFormat": "Phone audio format",
       "ambient": "Background sound",
       "ambientHint": "Plays quietly behind the agent's voice, so the call sounds like it comes from a real place.",
       "ambientVolume": "Background volume",
@@ -745,7 +776,11 @@
       "hearIt": "To hear a voice, save the agent and talk to it in the test console.",
       "ambientOn": "Play a background sound",
       "on": "On",
-      "off": "Off"
+      "off": "Off",
+      "greetingOther": "The greeting is not written in {{lang}}",
+      "greetingOtherBody": "The agent opens the call in {{lang}} and reads the greeting exactly as it is written, so it may sound wrong. Write it in {{lang}} letters.",
+      "rewrite": "Rewrite it in {{lang}} with AI",
+      "rewriteRequest": "Rewrite the greeting in {{lang}}. Keep its meaning."
     },
     "flow": {
       "steps": "Call steps",
@@ -814,6 +849,7 @@
       "ready": "Ready to go live?",
       "readyOk": "Nothing is missing.",
       "readyLine": "All set. Publish when you are happy with the draft.",
+      "noRecording": "Calls with this agent are not recorded, so you can't listen to them later. To record, switch on the recording line under Disclosures.",
       "prompt": "What the agent is told",
       "promptHint": "The full instructions built from these settings. Read-only.",
       "knowledge": "What the agent knows",
@@ -823,7 +859,6 @@
       "callerSays": "Caller says",
       "agentReplies": "Agent replies",
       "sec": "sec",
-      "times": "times",
       "persona": {
         "title": "Personality and know-how",
         "intro": "Shape how the agent comes across: its character, the way it talks, and the facts about your business it always knows.",
@@ -889,9 +924,18 @@
       "flow": {
         "title": "How the call goes",
         "intro": "Lay out the call step by step, and list the details the agent should find out along the way. The agent follows the steps but stays natural if the caller jumps ahead."
-      }
+      },
+      "times_one": "{{count}} time",
+      "times_other": "{{count}} times"
     },
-    "revision": "Draft {{n}}"
+    "revision": "Draft {{n}}",
+    "hours": {
+      "title": "The agent and your calendar have different opening hours",
+      "line": "{{days}}: the agent says {{agent}}, the calendar says {{calendar}}",
+      "closed": "closed",
+      "why": "Only the calendar decides which times can be booked. Change one of the two.",
+      "open": "Open booking hours"
+    }
   },
   "test": {
     "title": "Test console",
@@ -916,9 +960,7 @@
     "youSay": "You: ",
     "knowledgeUsed": "Knowledge used for the last reply",
     "knowledgeIdle": "Send a message to see which knowledge the agent was given.",
-    "stats": "{{ms}} ms · {{input}} in / {{output}} out tokens",
-    "cached_one": "{{count}} cached",
-    "cached_other": "{{count}} cached",
+    "stats": "Answered in {{s}} seconds",
     "searchFailed": "Knowledge search failed",
     "noMatch": "No knowledge matched this message.",
     "used": "given to the AI",
@@ -933,7 +975,8 @@
     "phoneSubtitle": "Your agent calls a real phone. The call is saved on the Calls page.",
     "phoneTitle": "Call a phone",
     "phoneText": "Your agent rings a real phone, like a real call. It uses the published version.",
-    "phoneDraft": "Your latest changes are not published yet, so this call won't have them."
+    "phoneDraft": "Your latest changes are not published yet, so this call won't have them.",
+    "sampleName": "In a test the agent calls you {{name}}. On a real call it says the contact's own name."
   },
   "voice": {
     "title": "Voice call",
@@ -989,8 +1032,6 @@
       "ready": "Ready",
       "failed": "Failed"
     },
-    "chunks_one": "{{count}} chunk",
-    "chunks_other": "{{count}} chunks",
     "retry": "Retry processing",
     "deleteDoc": "Delete {{title}}",
     "deleteTitle": "Delete this document?",
@@ -1029,7 +1070,7 @@
     "status": "Status",
     "contact": "Contact",
     "none": "None",
-    "suppressed": "Suppressed",
+    "suppressed": "Do not call",
     "searchHint": "Name or number",
     "validConsent": "Valid {{purpose}} consent",
     "purpose": {
@@ -1084,27 +1125,34 @@
     "danger": "Stop calling or remove",
     "optOut": "Opt out",
     "erase": "Erase personal data",
-    "optedOut": "Opted out: {{consents}} consent(s) revoked, {{calls}} queued call(s) cancelled.",
+    "optedOut": "Done. {{calls}} waiting call(s) cancelled, {{consents}} consent(s) withdrawn.",
     "confirm": {
       "opt_out": {
         "title": "Opt out this number?",
-        "body": "Stop calling this number for good: it goes on the suppression list, its consents are revoked and queued calls are cancelled.",
+        "body": "This number goes on your do-not-call list for good. Its consents are withdrawn and waiting calls are cancelled.",
         "button": "Opt out"
       },
       "delete": {
         "title": "Delete this contact?",
-        "body": "Hide this contact. Its history, consents and suppression stay.",
+        "body": "The contact is hidden from your list. Its history, consents and do-not-call entry stay.",
         "button": "Delete"
       },
       "erase": {
         "title": "Erase this person's data?",
-        "body": "Permanently remove this person's data (a DPDP erasure request). The number stays suppressed so it is never called again. This cannot be undone.",
+        "body": "This person's data is removed for good (a DPDP erasure request). The number stays on the do-not-call list, so it is never called again. This can't be undone.",
         "button": "Erase"
       }
     },
     "timeline": "Timeline",
     "nothingYet": "Nothing yet.",
-    "blockedBy": "blocked: {{reasons}}"
+    "blockedBy": "not called: {{reasons}}",
+    "addedBy": {
+      "import": "Imported from a file",
+      "manual": "Added by hand",
+      "api": "Another app",
+      "instant": "Instant leads form",
+      "inbound": "They called you"
+    }
   },
   "import": {
     "title": "Import contacts",
@@ -1114,7 +1162,7 @@
     "s3": "Check and import",
     "s4": "Done",
     "uploadHelp": "Upload a .csv or .xlsx file (up to {{mb}} MB, 50,000 rows). The first row must hold the column names. You will check every row before anything is saved.",
-    "file": "Contact file",
+    "file": "Choose a file",
     "reading": "Reading the file…",
     "tooBig": "The file is larger than {{mb}} MB. Split it and upload the parts.",
     "fileSummary": "{{name}}: {{rows}} rows, {{cols}} columns. Match each field to a column.",
@@ -1163,7 +1211,11 @@
     "finished": "Import finished",
     "finishedLine": "{{created}} new, {{updated}} updated, {{skipped}} skipped, {{failed}} with errors.",
     "downloadErrors": "Download error report",
-    "goContacts": "Go to contacts"
+    "goContacts": "Go to contacts",
+    "reportKept": "We delete your file after the import. The list of problem rows can be downloaded for 24 hours.",
+    "consentLasts_one": "This permission lasts {{count}} day from the day it was given. After that the agent can't call.",
+    "consentLasts_other": "This permission lasts {{count}} days from the day it was given. After that the agent can't call.",
+    "drop": "Drop your contact list here"
   },
   "campaigns": {
     "title": "Campaigns",
@@ -1214,7 +1266,14 @@
     "audience": "Contacts to call",
     "allContacts": "All contacts",
     "byTags": "Contacts with any of these tags",
-    "noTags": "No tags yet.",
+    "noTags": "No tags yet. Choose “All contacts”, or add tags to your contacts first.",
+    "need": {
+      "line": "To continue: {{list}}.",
+      "name": "give the campaign a name",
+      "agent": "choose an agent",
+      "number": "choose a number that fits the call type",
+      "audience": "choose who to call"
+    },
     "audienceHint": "Only contacts with valid consent for this call type, not on the do-not-call list, are called.",
     "timezone": "Time zone",
     "from": "Call from",
@@ -1263,7 +1322,7 @@
     "finished": "Finished",
     "skippedCompliance": "Skipped (compliance)",
     "cancelled": "Cancelled",
-    "results": "Call results",
+    "results": "What came of it",
     "live": "Live calls",
     "liveState": {
       "connecting": "Connecting…",
@@ -1283,7 +1342,54 @@
     "attemptsLine": "{{n}}, {{min}} min apart, on {{on}}",
     "scheduledFor": "Scheduled for",
     "launched": "Launched",
-    "draftOnly": "This campaign is a draft and has not started yet."
+    "draftOnly": "This campaign is a draft and has not started yet.",
+    "startPast": "This time is already over. Pick a later time, or start now.",
+    "ask": {
+      "title_one": "Call {{count}} person now?",
+      "title_other": "Call {{count}} people now?",
+      "titleLater_one": "Schedule calls to {{count}} person?",
+      "titleLater_other": "Schedule calls to {{count}} people?",
+      "when": "The calls start on {{at}}, inside your calling hours.",
+      "usual": "Going by this agent's calls so far, this uses about {{n}} credits.",
+      "max": "At most {{n}} credits, if everybody answers and talks for as long as the agent may. You have {{left}} credits left.",
+      "runOut": "If your credits run out, the other calls wait until you have credits again.",
+      "recent_one": "{{count}} of these people was called in the last 24 hours. They may not like a second call so soon.",
+      "recent_other": "{{count}} of these people were called in the last 24 hours. They may not like a second call so soon."
+    },
+    "whyWaiting": "Why people wait",
+    "waitingPeople_one": "1 person:",
+    "waitingPeople_other": "{{count}} people:",
+    "waitingFrom": "From {{at}}.",
+    "waitingWhy": {
+      "hours": "it is outside calling hours.",
+      "retry": "the last call did not work out; the agent tries again later.",
+      "recent": "they were called a few minutes ago.",
+      "on_call": "they are on another call from you right now.",
+      "lines": "all lines are busy; they are called as lines free up.",
+      "credits": "your credits are used up or held by calls running now.",
+      "next": "next in line."
+    },
+    "callsMade": "How the calls ended",
+    "result": {
+      "all": "Everybody",
+      "reachedOf": "of {{total}} people talked to the agent ({{pct}})",
+      "nobody": "Finished, but nobody talked to the agent",
+      "nobodyHelp": "Try another time of day, or check that the numbers are right.",
+      "openCalls": "All calls of this campaign",
+      "openThese": "Open these calls",
+      "call": "Open call",
+      "callOf": "Call with {{name}}",
+      "booked": "Booked",
+      "interested": "Interested",
+      "callback": "Asked for a callback",
+      "talked": "Talked",
+      "not_interested": "Not interested",
+      "opted_out": "Don't call again",
+      "silent": "Answered, nobody spoke",
+      "not_reached": "Not reached",
+      "skipped": "Not called",
+      "waiting": "Still to call"
+    }
   },
   "calendar": {
     "title": "Calendar",
@@ -1299,6 +1405,23 @@
     "minutes": "{{n}} min",
     "blocked": "Blocked",
     "byAgent": "Booked by the agent",
+    "byCustomer": "Booked by the customer",
+    "link": {
+      "share": "Share booking link",
+      "title": "Booking link",
+      "hint": "Send this link to your customers. They see your free times and book one themselves; it shows in this calendar at once. Your booking hours apply.",
+      "on": "Customers can book with the link",
+      "askManager": "Ask a manager to switch it on.",
+      "address": "Your booking link",
+      "copy": "Copy link",
+      "copied": "Link copied",
+      "whatsapp": "Share on WhatsApp",
+      "open": "Open the page",
+      "message": "Hi! Pick a time that suits you to meet {{business}}: {{url}}",
+      "renew": "Make a new link",
+      "renewWarning": "The old link stops working at once. Everyone you sent it to needs the new one.",
+      "renewYes": "Yes, make a new link"
+    },
     "status": {
       "completed": "Done",
       "no_show": "Did not come",
@@ -1347,7 +1470,13 @@
     "notice": "Earliest booking (minutes from now)",
     "noticeHint": "60 = nobody can book for the next hour.",
     "ahead": "Days ahead",
-    "aheadHint": "How far into the future agents may book."
+    "aheadHint": "How far into the future agents may book.",
+    "forCustomers": "For your customers",
+    "forCustomersHint": "Optional. Shown on your booking page and after a customer books, so they can find or reach you.",
+    "publicPhone": "Phone number (optional)",
+    "publicAddress": "Address (optional)",
+    "emailBookings": "Email me about online bookings",
+    "emailBookingsHint": "When a customer books on your booking page, the owner, admins and managers get one email."
   },
   "followups": {
     "title": "Follow-ups",
@@ -1396,20 +1525,28 @@
     "callbackNote": "The call goes through the campaign again: consent, do-not-call, suppression and the calling window are checked when it is dialled.",
     "emptyTitle": "Nothing here",
     "emptyBody": "Follow-ups appear when a caller asks for a callback, information or a visit.",
-    "boardNote": "The board shows the first page of each column; use the list for search and paging."
+    "boardNote": "The board shows the first page of each column; use the list for search and paging.",
+    "ring": "Call {{phone}}",
+    "add": "Add a follow-up",
+    "addShort": "Add",
+    "addedOne": "Added to Follow-ups",
+    "what": "What to do",
+    "detailsLabel": "Details (optional)",
+    "dueOptional": "Do it by (optional)",
+    "noneYet": "No follow-ups for this call."
   },
   "analytics": {
     "title": "Analytics",
-    "subtitle": "Computed from stored calls only. Outcome, intent, sentiment and satisfaction are AI estimates (corrections win).",
+    "subtitle": "How your calls are doing. Outcome, interest, mood and satisfaction are estimates by the AI; your corrections count first.",
     "calls": "Calls",
     "dialled_one": "{{count}} dialled",
     "dialled_other": "{{count}} dialled",
     "answered_one": "{{count}} answered",
     "answered_other": "{{count}} answered",
-    "completed": "Completed",
-    "failedLine": "{{failed}} failed · {{noAnswer}} no answer · {{busy}} busy",
+    "completed": "Conversations",
+    "failedLine": "{{failed}} failed or stopped by a rule · {{noAnswer}} no answer · {{busy}} busy",
     "billed": "billed",
-    "latency": "Response time p50",
+    "latency": "Reply speed",
     "latencyNote": "p95 {{p95}} · {{turns}} turns",
     "costPerCall": "Cost per call",
     "withCost_one": "{{count}} call with cost",
@@ -1425,7 +1562,7 @@
     "answeredSeries": "Answered",
     "outcomes": "Outcomes",
     "intent": "Buying intent",
-    "sentiment": "Sentiment",
+    "sentiment": "Mood",
     "satisfactionRange": "Satisfaction (0–100)",
     "noAnalysed": "No analysed calls.",
     "noSatisfaction": "No satisfaction estimates.",
@@ -1435,7 +1572,8 @@
     "positiveHint": "Interested, callback requested or meeting scheduled",
     "openCalls": "Open these calls",
     "open": "open",
-    "footnote": "Answer rate = answered ÷ dialled. Minutes are billed seconds ÷ 60. Response time is from the end of the caller's speech to the agent's first audio, opening turn excluded. Dates are in {{tz}}."
+    "footnote": "Answer rate = calls that were picked up ÷ calls we dialled (calls made to you don't count). A conversation is an answered call in which the person spoke. Reply speed is the usual wait between the customer finishing and the agent starting to speak. Dates are in {{tz}} time.",
+    "latencyPlain": "Usual wait before the agent answers"
   },
   "integrations": {
     "title": "Integrations",
@@ -1620,13 +1758,10 @@
     "thisPeriod": "This period",
     "noUsageYet": "No usage recorded this period yet (totals are rebuilt every 10 minutes).",
     "updated": "Updated {{at}}.",
-    "utc": "Days follow UTC time, so a day starts at 5:30 am in India.",
     "plans": "Plans",
     "planMinutes": "{{n}} credits a month",
     "planOnce": "{{n}} credits, one time only",
     "planConcurrent": "{{n}} calls at the same time",
-    "planAgents": "{{n}} agents",
-    "planSeats": "{{n}} team members",
     "current": "Current plan",
     "switchTo": "Switch to {{name}}",
     "ownerOnly": "Only the owner can change the plan.",
@@ -1647,30 +1782,15 @@
         "label": "Speech-to-text",
         "help": "Seconds of caller audio transcribed."
       },
-      "llm_input_tokens": {
-        "label": "Conversation AI: input tokens",
-        "help": "Prompt tokens during calls."
-      },
-      "llm_output_tokens": {
-        "label": "Conversation AI: output tokens",
-        "help": "Reply tokens during calls."
-      },
-      "llm_cache_read_tokens": {
-        "label": "Conversation AI: cached tokens",
-        "help": "Prompt tokens read from cache."
-      },
+      "llm_input_tokens": {},
+      "llm_output_tokens": {},
+      "llm_cache_read_tokens": {},
       "tts_characters": {
         "label": "Voice (text-to-speech)",
         "help": "Characters spoken by the agent."
       },
-      "analysis_input_tokens": {
-        "label": "Call analysis: input tokens",
-        "help": "Transcript sent for analysis."
-      },
-      "analysis_output_tokens": {
-        "label": "Call analysis: output tokens",
-        "help": "Analysis written by the model."
-      },
+      "analysis_input_tokens": {},
+      "analysis_output_tokens": {},
       "credits_spent": {
         "label": "Credits used (not calls)",
         "help": "For example building a lead web page. 1 credit = 1 call minute."
@@ -1697,7 +1817,7 @@
     "paceDay": "{{n}} credits a day",
     "paceOk": "Enough until the reset, at this pace.",
     "paceOut": "At this pace they run out around {{date}}.",
-    "paceEarly": "Shown after the first few days of the month.",
+    "paceEarly": "Shown after the first few days of use.",
     "lastMonth": "Last month",
     "lastMonthUsed": "{{n}} credits used",
     "thisMonth": "This month",
@@ -1752,6 +1872,7 @@
       "credits": "{{n}} credits",
       "plan": "{{name}} plan, 1 month",
       "adjusted": "Credits changed by Vakta: {{n}}",
+      "takenBack": "{{n}} unused credits taken back after a refund",
       "carried": "{{n}} unused credits moved to your new plan",
       "addon_inbound": "Incoming calls add-on",
       "covers": "{{from}} to {{to}}",
@@ -1760,16 +1881,23 @@
       "st": {
         "paid": "Paid",
         "failed": "Failed",
-        "created": "Not finished"
+        "created": "Not finished",
+        "refunded": "Paid back",
+        "done": "Done"
       },
       "empty": "No payments yet",
       "emptyBody": "Credits and add-ons you buy appear here.",
       "help": "For help with a payment, send us its payment ID."
-    }
+    },
+    "planAgents_one": "{{count}} agent",
+    "planAgents_other": "{{count}} agents",
+    "planSeats_one": "{{count}} team member",
+    "planSeats_other": "{{count}} team members",
+    "paceOkFree": "At this pace your credits last a long time."
   },
   "team": {
     "title": "Team",
-    "subtitle": "People in {{org}}. Roles, from least to most access: {{roles}}.",
+    "subtitle": "People in {{org}} who can use Vakta, and what each of them can do.",
     "members": "Members",
     "pending": "Pending invitations",
     "noPending": "No pending invitations.",
@@ -1792,15 +1920,24 @@
       "expired": "Expired"
     },
     "verifyFirst": "Verify your email to invite people",
-    "verifyFirstBody": "Use the link we emailed you, or “Resend email” in the banner above.",
+    "verifyFirstBody": "Open the link we emailed to {{email}}. No email? Look in spam, or send it again.",
     "email": "Email",
     "role": "Role",
     "sendInvite": "Send invite",
     "sending": "Sending…",
-    "sent": "Invitation sent to {{email}}. The link works for 7 days; inviting the same email again replaces it."
+    "sent": "Invitation sent to {{email}}. The link works for 7 days; inviting the same email again replaces it.",
+    "can": {
+      "viewer": "Can look at calls, contacts and results. Cannot change anything.",
+      "agent": "Handles follow-ups and corrects call results. Cannot start calls.",
+      "manager": "Also builds agents, adds contacts, runs campaigns and listens to recordings.",
+      "admin": "Also manages the team, numbers, compliance and billing.",
+      "owner": "Can do everything, including making other people owners."
+    },
+    "resend": "Send the email again",
+    "resent": "Sent. Open the link in the email, then load this page again."
   },
   "compliance": {
-    "title": "Compliance",
+    "title": "Numbers & compliance",
     "subtitle": "What Indian calling rules (TRAI) ask for before your agents can call.",
     "rules": "Rules on every call",
     "adminOnly": "Only admins can change these.",
@@ -1859,7 +1996,7 @@
     "note": "Note",
     "addNumberShort": "Add number",
     "added": "Added. {{consents}} consent(s) revoked, {{calls}} queued call(s) cancelled.",
-    "reviewedByVakta": "Send one document that proves your business. The Vakta team checks it and approves your business.",
+    "reviewedByVakta": "Enter one document number (GST, CIN or Udyam). No file is needed. The Vakta team checks it, and the owner of this account gets an email when it is approved or if something must change.",
     "unlink": "Unlink",
     "unlinkTitle": "Unlink {{number}}?",
     "unlinkBody": "The number leaves this business: no more calls from it, and it stops answering incoming calls. Past calls stay in Calls. You (or another business) can add it again later. A campaign that still uses it must be stopped first.",
@@ -1868,7 +2005,7 @@
     "leftTitle_one": "1 thing left before you can call",
     "leftTitle_other": "{{count}} things left before you can call",
     "leftBody": "Look for “To do” and “Not ready” below. No real call goes out until they are done.",
-    "waitingBody": "The Vakta team is checking your documents. You can call as soon as they approve them.",
+    "waitingBody": "The Vakta team is checking your document number. The owner of this account gets an email when it is approved; then you can call.",
     "before": "Your business",
     "beforeHelp": "Click a line to fill it in or change it.",
     "toDo": "To do",
@@ -1876,8 +2013,8 @@
     "addedWord": "Added",
     "notNeeded": "Not needed yet",
     "ifAny": "If you have one.",
-    "kycTitle": "Business documents",
-    "kycLine": "Proof of your business: GST, CIN or Udyam.",
+    "kycTitle": "Business document number",
+    "kycLine": "One number: GST, CIN or Udyam.",
     "sendForCheck": "Send for checking",
     "a2pLine": "Tell your telecom operator that you make business calls.",
     "a2pHelp": "Businesses must tell their telecom operator that they make commercial (A2P) calls. Do that with your operator first, then note it here.",
@@ -1887,7 +2024,9 @@
     "dltLine": "Your DLT ID. Needed for 140, 1600 and 1601 numbers, not for landlines.",
     "dltHelp": "DLT is the telecom operators' register of businesses that call or message customers. Your operator gives you these IDs when you register.",
     "dltIs": "PE ID {{id}}",
-    "numbersKinds": "Use a 140 number for promotional calls, or a 1600, 1601 or landline number for service calls. Ordinary mobile numbers can't be used.",
+    "numbersKinds": "Use a 140 number for promotional calls, or a 1600, 1601 or landline number for service calls. Ordinary mobile numbers can't be used. The number must be connected to Vakta's phone provider, and we confirm that it is yours before the first call.",
+    "needNumber": "Don't have one? Contact us before you buy.",
+    "badGst": "A GST number has 15 characters, for example 36ABCDE1234F1Z5.",
     "goodFor": "For {{list}} calls",
     "uses": {
       "promotional": "promotional",
@@ -1903,9 +2042,11 @@
       "undeclared": "Add it to your operator declaration, then switch that on here.",
       "header": "Waiting for this number's DLT approval.",
       "headerRejected": "This number's DLT approval was rejected.",
+      "confirm": "Being checked: the Vakta team confirms that this number is yours and connected.",
       "bfsi": "1600 numbers are only for banks, insurers and other regulated finance businesses.",
       "landline": "Landline numbers are switched off for business calls on this Vakta.",
-      "series": "This kind of number can't make business calls."
+      "series": "This kind of number can't make business calls.",
+      "confirmRejected": "The Vakta team could not confirm that this number is yours and connected."
     },
     "settings": "Calling settings",
     "hoursTitle": "Calling hours",
@@ -1930,10 +2071,22 @@
       "optOut": "“Don't call me” is final",
       "optOutBody": "The number goes on your do-not-call list and its waiting calls are cancelled."
     },
-    "addNumber": "Add a calling number"
+    "addNumber": "Add a calling number",
+    "eraseToo": "Also erase everything we have about this person",
+    "eraseHint": "This can't be undone. Their name, details, call recordings and texts go, also when you deleted the contact earlier. The number stays on this list.",
+    "eraseSubmit": "Erase and add",
+    "erased": "Erased. The number stays on the do-not-call list.",
+    "nothingHeld": "We had nothing saved for this number. It is on the do-not-call list now.",
+    "rejectedWhy": "Why it was rejected: {{reason}}",
+    "rejectedNoWhy": "Check it and send it again.",
+    "removeTitle": "Take {{number}} off the list?",
+    "removeBody": "Your campaigns can call this number again. Do this only if the person said they want calls again.",
+    "removeWhy": "Why are you removing it?",
+    "removeWhyHint": "For example: she asked us on WhatsApp on 12 December. This is saved in the audit log."
   },
   "auth": {
     "registerTitle": "Create your account",
+    "inviteSubtitle": "Use the email address your invitation was sent to. You join the team right after this.",
     "registerSubtitle": "You'll own a new organization and can invite your team next.",
     "haveAccount": "Already have an account?",
     "agree": "By continuing you agree to the <terms>terms</terms> and the <privacy>privacy policy</privacy>.",
@@ -1966,7 +2119,7 @@
     "confirming": "Confirming your email address…",
     "confirmed": "Email confirmed",
     "notConfirmed": "We couldn't confirm your email",
-    "resendHint": "Sign in and choose “Resend email” to get a fresh link.",
+    "resendHint": "Sign in, open Team and choose “Send the email again” to get a fresh link.",
     "joinTitle": "Join an organization",
     "openInviteAgain": "Open the invitation link from the email again.",
     "inviteNotFound": "Invitation not found",
@@ -1980,7 +2133,9 @@
     "signedInAs": "You're signed in as {{email}}.",
     "switchAccount": "Switch account",
     "alreadyHave": "I already have an account",
-    "notNow": "Not now"
+    "notNow": "Not now",
+    "verifySignIn": "Sign in to confirm this email",
+    "verifyNotYou": "Didn't create a Vakta account? Close this page: nothing is confirmed."
   },
   "phases": {
     "title": "Test by phase",
@@ -2054,7 +2209,10 @@
         "body": "Project enquiries, requirement calls, meetings",
         "brief": "Call every new enquiry from our Instagram ad. Ask what type of project they need, their idea, technical stack, deadline and budget, then book a Google Meet."
       },
-      "hint": "Pick one to fill the box, then change anything."
+      "hint": "Pick one to fill the box, then change anything.",
+      "replaceTitle": "Replace what you typed?",
+      "replaceBody": "The template takes the place of your own text.",
+      "replace": "Use the template"
     },
     "steps": {
       "business": "Business",
@@ -2145,7 +2303,10 @@
         "end_call_conditions": "End the call when",
         "max_call_duration_s": "Max call length",
         "handoff": "Human handoff"
-      }
+      },
+      "removed": "Taken out",
+      "added": "New",
+      "restSame": "The rest of this list stays the same."
     },
     "website": {
       "title": "Should we build a web page for your business?",
@@ -2155,7 +2316,9 @@
       "no": "No, I have my own website",
       "noText": "You get a link and a web address your site or form can send leads to. The agent calls every lead that arrives.",
       "failed": "The agent is ready, but the page wasn't built. Try again on the Instant leads tab."
-    }
+    },
+    "usesCredits": "Work done by the AI uses credits, as much as that work costs. See the amount on the Billing page.",
+    "hoursTaken": "Booking hours in your calendar are now: {{hours}}"
   },
   "welcome": {
     "title": "How would you like to start?",
@@ -2204,7 +2367,7 @@
       },
       "results": {
         "title": "Then see what came of it",
-        "body": "Every call is saved with its recording, transcript and outcome. Follow-ups and analytics show what to do next."
+        "body": "Every call is saved with its transcript and outcome, and with a recording if you switch that on. Follow-ups and analytics show what to do next."
       },
       "ready": {
         "title": "Ready?",
@@ -2264,15 +2427,15 @@
       },
       "test": {
         "title": "Hear it on a test call",
-        "body": "Talk to it in the browser or ring your phone."
+        "body": "It rings your phone, like it will ring your customers."
       },
       "publish": {
         "title": "Publish it",
-        "body": "Freeze a version that campaigns can use."
+        "body": "Try it in the browser first, then publish it for real calls."
       },
       "number": {
         "title": "Add your calling number",
-        "body": "Verify the number calls go out from."
+        "body": "Send your business documents and add the number calls go out from."
       },
       "contacts": {
         "title": "Add contacts",
@@ -2282,7 +2445,9 @@
         "title": "Start a campaign",
         "body": "Pick the agent, the list and the calling hours."
       }
-    }
+    },
+    "numberNote": "Calls to customers need a landline, 140 or 1600 number. A mobile number can't be used.",
+    "numberHelp": "No such number? Contact us, we help you get one."
   },
   "instant": {
     "title": "Instant leads",
@@ -2416,7 +2581,7 @@
   },
   "inbound": {
     "title": "Incoming calls",
-    "intro": "When someone phones one of your numbers, this agent picks up and talks to them. Every call is saved with its recording, transcript and summary.",
+    "intro": "When someone phones one of your numbers, this agent picks up and talks to them. Every call is saved with its transcript and summary, and with a recording if the agent says that calls are recorded.",
     "liveOn": "Answering calls to {{numbers}}",
     "liveOff": "Not answering calls yet",
     "needPublish": "Publish the agent first (top right). Callers always talk to the published version.",
@@ -2431,12 +2596,12 @@
     "save": "Save numbers",
     "saved": "Saved",
     "undo": "Undo changes",
-    "moveTip": "The number must be able to receive calls with your phone company (Plivo). The 140 and 1600 series are usually for outgoing calls only.",
+    "moveTip": "The number must be able to receive calls. Numbers starting 140 and 1600 usually only make outgoing calls.",
     "noNumbersTitle": "No numbers yet",
     "noNumbersText": "Add the number people call in Numbers & compliance, then come back here.",
     "addNumber": "Go to Numbers & compliance",
     "connectionTitle": "Phone line",
-    "connectionHint": "Vakta tells Plivo to send calls on these numbers here. It does this again each time Vakta starts.",
+    "connectionHint": "Shows whether calls to these numbers reach Vakta.",
     "reconnect": "Connect again",
     "testMode": "Test mode: there is no real phone line, so no one can call in.",
     "checked": "Checked {{time}}",
@@ -2588,8 +2753,8 @@
     "kicker": "Next step · {{n}} of {{total}}",
     "why": {
       "agent": "Describe the job in a sentence and we build the agent.",
-      "test": "Hear your agent before anyone else does: talk to it in the browser, or let it ring your phone.",
-      "publish": "Publishing freezes a version, so campaigns, leads and incoming calls all use the one you approved.",
+      "test": "Hear your agent before your customers do: let it ring your phone.",
+      "publish": "Talk to it in the browser until you like it. Then publish: campaigns, leads and phone calls use the version you approved.",
       "number": "Add and verify the number your calls go out from. Callers see this number.",
       "contacts": "Upload the people who agreed to be called (CSV or Excel).",
       "campaign": "Pick the agent, the list and the calling hours, and start calling."
@@ -2675,12 +2840,15 @@
     "failed": "The payment didn't go through. Nothing was charged.",
     "offTitle": "Payments are switched off",
     "off": "Online payment isn't open yet. Contact Vakta to add credits.",
+    "contact": "Contact Vakta",
     "adminsOnly": "Only admins and owners can buy credits.",
     "agree": "Bought credits expire at the end of this month. By paying you agree to the <terms>terms</terms> and the <refunds>refund policy</refunds>."
   },
   "admin": {
     "title": "Vakta admin",
-    "subtitle": "Every business on Vakta: compliance approvals, plans and prices, credits and calling numbers."
+    "subtitle": "Every business on Vakta: compliance approvals, plans and prices, credits and calling numbers.",
+    "companyMissing": "Before launch: the public pages are missing company details",
+    "companyMissingHow": "Visitors do not see this note; those lines are left out for now. Send the company name, address, phone and email to whoever looks after the website. Razorpay checks them before it allows live payments."
   },
   "addon": {
     "title": "{{name}} add-on",
@@ -2749,7 +2917,10 @@
     "test": "Test",
     "openAgent": "Open {{name}}",
     "testAgent": "Test {{name}}",
-    "tryCall": "Make a test call"
+    "tryCall": "Make a test call",
+    "planFull_one": "Your plan has {{count}} agent, and it is in use",
+    "planFull_other": "Your plan has {{count}} agents, and all are in use",
+    "planFullBody": "To build another one, choose a bigger plan, or delete an agent you don't need."
   },
   "phoneCall": {
     "intro": "Your agent rings a real phone. You can follow the call here.",
@@ -2777,6 +2948,106 @@
       "ringing": "Ringing. Pick up the phone.",
       "talking": "Talking to your agent",
       "ended": "Call ended"
+    },
+    "noNumber": "You need an approved calling number first",
+    "noNumberBody": "Your agent can ring a phone once your business documents and a calling number are approved. Until then, talk to it in the browser.",
+    "fix": "Open Numbers & compliance"
+  },
+  "callFailure": {
+    "said": "The phone company’s words: “{{cause}}”",
+    "blockedTitle": "Not called: a calling rule stopped it",
+    "fixCompliance": "Open Numbers & compliance",
+    "carrier": {
+      "what": "The phone network could not connect this call.",
+      "todo": "The number may be switched off, out of coverage, or its network may not accept calls from your calling number. Check the number and try again in a few minutes. If other numbers connect but this one never does, try a different calling number."
+    },
+    "invalid": {
+      "what": "This phone number does not work.",
+      "todo": "Check the number for a missing or wrong digit, then call again."
+    },
+    "unreachable": {
+      "what": "The phone was switched off or out of coverage.",
+      "todo": "Try again later."
+    },
+    "rejected": {
+      "what": "The call was declined.",
+      "todo": "The person, or a call-blocking app on their phone, cut the call. Try later, or ask them to expect your call."
+    },
+    "barred": {
+      "what": "This number does not accept this kind of call.",
+      "todo": "The person or their network has blocked business calls. Reach them another way."
+    },
+    "callerId": {
+      "what": "Your calling number was not accepted.",
+      "todo": "Check that the number is active in Numbers & compliance, or pick another calling number."
+    },
+    "noAnswer": {
+      "what": "Nobody picked up.",
+      "todo": "Try again at another time of day."
+    },
+    "busy": {
+      "what": "The line was busy.",
+      "todo": "They were on another call. Try again in a few minutes."
+    },
+    "app": {
+      "what": "The call was picked up, but the agent could not start talking.",
+      "todo": "This is a problem on our side, not with the number. Try again in a few minutes. If it happens again, tell the Vakta team."
+    },
+    "balance": {
+      "what": "The phone line has run out of balance.",
+      "todo": "No calls can go out until it is topped up. Tell the Vakta team."
+    },
+    "crowded": {
+      "what": "Too many calls were being placed at the same time.",
+      "todo": "Wait a minute and try again."
+    },
+    "notAllowed": {
+      "what": "This number is not on the list of test numbers.",
+      "todo": "Vakta is in test mode and only calls saved numbers. Open Calls, Make a call, enter the number and choose Save number only. Then call again."
+    },
+    "refused": {
+      "what": "The phone company did not accept this call.",
+      "todo": "Check the number you called and your calling number. If both are right, tell the Vakta team."
+    },
+    "phoneDown": {
+      "what": "We could not reach the phone company.",
+      "todo": "This is usually short. Try again in a few minutes."
+    },
+    "cutOff": {
+      "what": "The call ran too long and was ended.",
+      "todo": "Set a longer limit in the agent’s Conversation rules if you need one."
+    },
+    "cancelled": {
+      "what": "The call was cancelled before anyone answered.",
+      "todo": "Call again when you are ready."
+    },
+    "unknown": {
+      "what": "The call did not go through.",
+      "todo": "Check the number and try again in a few minutes. If other numbers work, this phone may be switched off or not accepting calls."
+    },
+    "blocked": {
+      "kyc_not_approved": "Your business documents are not approved yet.",
+      "a2p_not_declared": "Automated calling is not declared to the phone operator yet.",
+      "dlt_entity_missing": "Your DLT registration number (PE ID) is missing.",
+      "number_missing": "No calling number is chosen.",
+      "number_inactive": "The calling number is switched off.",
+      "number_not_in_a2p_declaration": "The calling number is not in your operator declaration.",
+      "series_not_allowed": "This kind of number cannot make this type of call.",
+      "series_requires_bfsi": "1600 numbers are only for banks, insurers and other finance businesses.",
+      "landline_commercial_disabled": "Landline numbers are switched off for business calls.",
+      "dlt_header_not_approved": "The calling number's DLT approval is still pending.",
+      "number_not_confirmed": "The Vakta team is still confirming that this calling number is yours.",
+      "content_category_missing": "The campaign needs a content category for promotional calls.",
+      "contact_not_active": "This contact is marked do not call, or was erased.",
+      "suppressed": "This number is on your do-not-call list.",
+      "dnd_unverified": "We could not check the national DND register, so the call was not made.",
+      "dnd_blocked": "This person has blocked this kind of call (DND).",
+      "consent_missing": "This person's permission for this type of call is missing or has expired.",
+      "consent_not_dlt_registered": "Their permission is not registered on DLT.",
+      "invalid_timezone": "The contact's time zone is not valid.",
+      "outside_calling_window": "It was outside the allowed calling hours.",
+      "not_a_calling_day": "This was not one of the calling days.",
+      "other": "A calling rule stopped this call."
     }
   }
 }

@@ -295,13 +295,13 @@ async def test_full_call_through_webhooks(
         == 0
     )
     detail = (await pclient.get(f"{API}/calls/{call_id}", headers=org.h)).json()
-    # Cost: the provider's $0.40 at 88 = 35.20 billed, + the hosting share for the 60 s stored.
+    # Cost: the provider's $0.40 at 88 = 35.20 billed, + the hosting share for its 42 s of talk.
     lines = {line["key"]: line for line in detail["cost"]["lines"]}
     assert lines["telephony"]["basis"] == "billed" and lines["telephony"]["amount_inr"] == "35.2000"
     assert set(lines) == {"telephony", "hosting"}
-    assert detail["cost"]["total_inr"] == "35.63"
+    assert detail["cost"]["total_inr"] == "35.50"
     page = (await pclient.get(f"{API}/calls", headers=org.h)).json()
-    assert page["items"][0]["cost_inr"] == "35.63"
+    assert page["items"][0]["cost_inr"] == "35.50"
     history = [e["to_status"] for e in detail["events"] if not e["ignored"]]
     assert history == [
         "validating",
@@ -597,7 +597,10 @@ async def test_erasure_removes_recordings_and_phone_numbers_from_payloads(
     assert (
         await pclient.post(f"{API}/contacts/{contact_id}/erase", headers=org.h)
     ).status_code == 204
-    assert tasks.sent == [("telephony.purge_recordings", (str(org.id), str(rec_id)))]
+    assert tasks.sent == [
+        ("telephony.purge_recordings", (str(org.id), str(rec_id))),
+        ("contacts.clean_files", (str(org.id),)),
+    ]
     async with create_sessionmaker(app_engine)() as s:
         await set_tenant(s, org_id=org.id)
         assert await purge_recording(s, storage, rec_id)
@@ -606,6 +609,70 @@ async def test_erasure_removes_recordings_and_phone_numbers_from_payloads(
         assert "From" not in hook.payload and "To" not in hook.payload
         assert hook.payload["CallUUID"] == "plivo-uuid-1"
     assert not storage.exists(f"recordings/{org.id}/{call_id}/r1.mp3")
+
+
+@pytest.mark.parametrize("live", [False, True])
+async def test_a_call_to_a_person_erased_meanwhile_still_ends_and_frees_its_line(
+    pclient: httpx.AsyncClient,
+    factory: Factory,
+    engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    psettings: ApiSettings,
+    tasks: RecordingTaskQueue,
+    storage: ObjectStorage,
+    live: bool,
+) -> None:
+    """Plivo's callbacks are matched by the call id in the signed address, never by number."""
+    org, call_id, provider = await dialled_call(pclient, factory, app_engine, psettings)
+    ids = {"CallUUID": "plivo-uuid-1", "RequestUUID": "req-1", "From": "+9180", "To": mobile(1)}
+    await callback(pclient, psettings, "ring", org.id, call_id, {**ids, "CallStatus": "ringing"})
+    answer = {**ids, "CallStatus": "in-progress"}
+    if live:
+        await callback(pclient, psettings, "answer", org.id, call_id, answer)
+    await drain(tasks, app_engine, psettings, org)
+    contact_id = (await call_row(app_engine, org, call_id)).contact_id
+    r = await pclient.post(f"{API}/contacts/{contact_id}/erase", headers=org.h)
+    assert r.status_code == 204, r.text
+    assert await count(engine, "SELECT count(*) FROM call_slots") == 1
+
+    if not live:  # they pick up after the erasure
+        r = await callback(pclient, psettings, "answer", org.id, call_id, answer)
+        assert "<Stream" in r.text
+    tasks.sent.clear()
+    r = await callback(
+        pclient,
+        psettings,
+        "recording",
+        org.id,
+        call_id,
+        {
+            "call_uuid": "plivo-uuid-1",
+            "recording_id": "rec-9",
+            "record_url": "https://media.plivo.com/v1/Account/MA/Recording/rec-9.mp3",
+            "to": mobile(1),
+        },
+    )
+    await callback(pclient, psettings, "hangup", org.id, call_id, {**HANGUP_DONE, **ids})
+    follow = await drain(tasks, app_engine, psettings, org)
+    call = await call_row(app_engine, org, call_id)
+    assert call.status == "completed" and call.duration_s == 42 and call.to_e164 is None
+    assert await count(engine, "SELECT count(*) FROM call_slots") == 0
+    # Nothing that came after the erasure brings the person back: no number, no recording.
+    assert (
+        await count(
+            engine,
+            "SELECT count(*) FROM call_webhook_events WHERE payload::text LIKE :p",
+            p=f"%{mobile(1)[-10:]}%",
+        )
+        == 0
+    )
+    purge = [args for name, args in follow if name == "telephony.purge_recordings"]
+    assert len(purge) == 1 and not [n for n, _ in follow if n == "telephony.fetch_recording"]
+    provider.name = "plivo"
+    async with create_sessionmaker(app_engine)() as s:
+        await set_tenant(s, org_id=org.id)
+        await purge_recording(s, storage, uuid.UUID(purge[0][1]), provider)
+    assert provider.deleted_recordings == ["rec-9"]
 
 
 # ---------- reconciliation ----------
@@ -884,6 +951,7 @@ async def test_call_views_count_and_filter(
         "incoming": 1,
         "problems": 1,
         "answered": 2,
+        "answer_rate": None,  # none of these was handed to the network
         "talk_s": 120,
     }
     r = await pclient.get(f"{API}/calls", params={"view": "problems"}, headers=org.h)
@@ -1164,14 +1232,14 @@ async def test_call_without_a_slot_is_handed_to_the_reconciler(
     assert await count(engine, "SELECT count(*) FROM call_slots") == 0
 
 
-async def test_try_it_lead_calls_an_approved_test_number(
+async def test_instant_leads_ring_any_number_that_agreed(
     pclient: httpx.AsyncClient,
     psettings: ApiSettings,
     factory: Factory,
     app_engine: AsyncEngine,
 ) -> None:
-    """Instant leads "Try it" while the dial guard is on: an approved test number is dialled,
-    any other number is refused at once instead of failing minutes later."""
+    """Instant leads while the dial guard is on: any number is dialled once the person agreed
+    ("Try it" and the owner's site); without the tick nothing is stored or dialled."""
     org = await ready_org(pclient, factory)
     instant = f"{API}/agents/{org.agent_id}/instant"
     setup = {
@@ -1187,18 +1255,13 @@ async def test_try_it_lead_calls_an_approved_test_number(
     assert r.status_code == 200, r.text
 
     mine = "+919800000777"  # not in DIAL_ALLOWLIST
-    lead = {"name": "Ravi", "phone": mine, "consent": True}
+    lead = {"name": "Ravi", "phone": mine, "consent": False}
     r = await pclient.post(f"{instant}/test-lead", json=lead, headers=org.h)
-    assert r.status_code == 422 and r.json()["error"]["code"] == "not_a_test_number"
+    assert r.status_code == 422 and r.json()["error"]["code"] == "consent_missing"
     assert (await pclient.get(f"{instant}/leads", headers=org.h)).json() == []
-
-    add = {"number": mine, "label": "Ravi", "consent_confirmed": True}
-    r = await pclient.post(f"{API}/test-numbers", json=add, headers=org.h)
-    assert r.status_code == 201, r.text
-    r = await pclient.post(f"{instant}/test-lead", json=lead, headers=org.h)
+    r = await pclient.post(f"{instant}/test-lead", json=lead | {"consent": True}, headers=org.h)
     assert r.status_code == 201 and r.json()["status"] == "scheduled", r.text
 
-    # A stranger's lead from the owner's site is still stopped by the guard, with the reason.
     key = (await pclient.get(instant, headers=org.h)).json()["intake_key"]
     stranger = "+919800000888"
     r = await pclient.post(f"{API}/leads/{key}", json={"phone": stranger, "consent": True})
@@ -1209,10 +1272,9 @@ async def test_try_it_lead_calls_an_approved_test_number(
     d = deps(app_engine, psettings, now=calling_hours() + timedelta(days=2))
     d.provider = guard
     await dispatch_once(d)
-    assert [x.to_e164 for x in inner.dialled] == [mine]
+    assert sorted(x.to_e164 for x in inner.dialled) == [mine, stranger]
     leads = {
         x["phone_e164"]: x for x in (await pclient.get(f"{instant}/leads", headers=org.h)).json()
     }
-    assert leads[mine]["call_status"] == "initiating" and leads[mine]["reason"] == ""
-    assert leads[stranger]["call_status"] == "failed"
-    assert "test numbers" in leads[stranger]["reason"]
+    for number in (mine, stranger):
+        assert leads[number]["call_status"] == "initiating" and leads[number]["reason"] == ""

@@ -5,7 +5,7 @@ import type { IntegrationState, WhatsAppState } from "../../api/integrations";
 import { json, mockApi, renderApp } from "../../test/app";
 import { GUIDES, KEY_FIELDS } from "./connectGuides";
 
-const LAZY = { timeout: 4000 };
+const LAZY = { timeout: 10_000 };
 const app = (kind: string, title: string, over: Partial<IntegrationState> = {}): IntegrationState => ({
   id: over.status ? `id-${kind}` : null, kind, title, description: `About ${title}`, status: "disconnected", account_email: null,
   spreadsheet_url: null, include_phone: false, events: [], last_error: null, last_delivery_at: null, connected_at: null, whatsapp: null, ...over,
@@ -47,6 +47,9 @@ describe("integrations page", () => {
   it("connects Slack with a pasted link", async () => {
     const sent = open([app("slack", "Slack"), app("hubspot", "HubSpot")]);
     fireEvent.click(await screen.findByRole("button", { name: "Connect Slack" }, LAZY));
+    fireEvent.click(screen.getByRole("button", { name: "All apps" }));
+    expect(screen.getByRole("button", { name: "Connect Slack" })).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Connect Slack" }));
     const form = screen.getByLabelText("Webhook URL");
     expect(form).toHaveAttribute("type", "password");
     expect(screen.getByRole("heading", { name: "Create a Slack app" })).toBeInTheDocument();

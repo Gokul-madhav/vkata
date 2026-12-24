@@ -25,7 +25,7 @@ export function CallFilters({ showStatus = true }: { showStatus?: boolean }) {
   const { t } = useTranslation();
   const label = useValueLabel();
   const [f, set, clear] = useCallFilters();
-  const campaigns = useQuery({ queryKey: ["campaigns", "all"], queryFn: listCampaigns });
+  const campaigns = useQuery({ queryKey: ["campaigns", "all"], queryFn: () => listCampaigns() });
   const agents = useQuery({ queryKey: ["agents"], queryFn: listAgents });
   const opts = (values: string[] | null | undefined) => (values ?? []).map((v) => ({ value: v, label: label(v) }));
   return (

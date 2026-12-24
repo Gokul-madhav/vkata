@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import * as authApi from "../api/auth";
 import type { Me, Membership, RegisterInput } from "../api/auth";
 import { firebaseSignOut } from "./firebase";
+import { stashedInviteToken } from "./links";
 import { onSessionEnded, refreshAccessToken, setAccessToken, setCurrentOrgId } from "../api/client";
 
 const ORG_KEY = "vkata-org";
@@ -15,6 +16,10 @@ function readStoredOrg(): string | null {
     return null;
   }
 }
+
+/** Whether someone was signed in on this browser (a hint only: the session cookie decides). */
+// eslint-disable-next-line react-refresh/only-export-components
+export const signedInBefore = (): boolean => readStoredOrg() !== null;
 
 function storeOrg(id: string | null): void {
   try {
@@ -115,7 +120,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         applyMe(await authApi.getMe(), null);
       },
       firebaseSignIn: async (idToken, extra) => {
-        await authApi.firebaseSignIn(idToken, extra);
+        // An invited person joins that business: the api then asks for no business name.
+        const invite = stashedInviteToken();
+        await authApi.firebaseSignIn(idToken, invite ? { ...extra, invite_token: invite } : extra);
         applyMe(await authApi.getMe(), readStoredOrg());
       },
       logout: async () => {

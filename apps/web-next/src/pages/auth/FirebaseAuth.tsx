@@ -25,6 +25,7 @@ import { safeNext, withNext } from "../../auth/links";
 import { Button, Field, Input, LoadingBlock, Notice, cn } from "../../components/kit";
 import { AgreeLine } from "../legal/AgreeLine";
 import { AuthShell } from "./AuthPages";
+import { useInvitedEmail } from "./invited";
 
 const link = "font-medium text-accent hover:underline";
 
@@ -75,12 +76,13 @@ function FinishSignUp({ need, onDone }: { need: Missing; onDone: (extra: Record<
   const ok =
     (!asks("full_name") || form.full_name.trim()) &&
     (!asks("email") || form.email.includes("@")) &&
-    form.organization_name.trim().length >= 2;
+    (!asks("organization_name") || form.organization_name.trim().length >= 2);
   async function submit(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
     setErrors([]);
-    const extra: Record<string, string> = { organization_name: form.organization_name.trim() };
+    const extra: Record<string, string> = {};
+    if (asks("organization_name")) extra.organization_name = form.organization_name.trim();
     if (form.full_name.trim()) extra.full_name = form.full_name.trim();
     if (asks("email")) extra.email = form.email.trim();
     try {
@@ -104,11 +106,13 @@ function FinishSignUp({ need, onDone }: { need: Missing; onDone: (extra: Record<
           {(p) => <Input {...p} type="email" autoComplete="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />}
         </Field>
       )}
-      <Field label={t("org.orgName")} hint={t("auth.orgHint")}>
-        {(p) => (
-          <Input {...p} autoComplete="organization" required value={form.organization_name} onChange={(e) => setForm({ ...form, organization_name: e.target.value })} />
-        )}
-      </Field>
+      {asks("organization_name") && (
+        <Field label={t("org.orgName")} hint={t("auth.orgHint")}>
+          {(p) => (
+            <Input {...p} autoComplete="organization" required value={form.organization_name} onChange={(e) => setForm({ ...form, organization_name: e.target.value })} />
+          )}
+        </Field>
+      )}
       <Button type="submit" disabled={busy || !ok}>
         {busy ? t("auth.creating") : t("auth.createAccount")}
       </Button>
@@ -211,7 +215,7 @@ function PhoneForm({ onUser }: { onUser: (u: User) => Promise<void> }) {
 function EmailForm({ register, onUser }: { register: boolean; onUser: (u: User) => Promise<void> }) {
   const { t } = useTranslation();
   const [params] = useSearchParams();
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(useInvitedEmail());
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [linkSent, setLinkSent] = useState(false);

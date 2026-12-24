@@ -33,7 +33,7 @@ from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from sqlalchemy import delete, func, select
 
-from app.api.deps import OrgContext, PlatformAdmin, SessionDep, SettingsDep
+from app.api.deps import EmailDep, OrgContext, PlatformAdmin, SessionDep, SettingsDep
 from app.core.errors import AppError
 from app.database.tenant import set_tenant
 from app.modules.agents.catalog import model_options
@@ -57,6 +57,7 @@ from app.modules.compliance.schemas import NumberCreate, NumberOut, NumberUpdate
 from app.modules.members.models import OrganizationMember
 from app.modules.members.roles import Role
 from app.modules.organizations.models import Organization
+from app.modules.platform_admin.emails import header_news, kyc_news, tell_owners
 
 router = APIRouter(prefix="/admin", tags=["platform-admin"])
 
@@ -88,10 +89,25 @@ class OrgRow(BaseModel):
     inbound_until: datetime | None = None  # the incoming-calls add-on is paid until
 
 
+class RefundOut(BaseModel):
+    """A purchase that was paid back, in part or in full."""
+
+    id: uuid.UUID
+    kind: str  # "credits", "plan" or "addon_<code>"
+    pack: str
+    credits: int
+    credits_taken_back: int
+    amount_paise: int
+    refunded_paise: int
+    refunded_at: datetime
+    payment_id: str | None
+
+
 class OrgDetail(BaseModel):
     org: OrgRow
     profile: ProfileOut
     numbers: list[NumberOut]
+    refunds: list[RefundOut]
 
 
 class AdminNumber(NumberOut):
@@ -108,10 +124,31 @@ class Summary(BaseModel):
     platform: dict[str, object]
 
 
+SAY_WHY = "Say why it is rejected. The business reads this."
+Reason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=300)]
+
+
 class ReviewIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     kyc_status: Literal["not_started", "submitted", "approved", "rejected"] | None = None
     a2p_declaration_status: Literal["not_declared", "confirmed"] | None = None
+    reason: Reason | None = None  # why the documents are rejected; the business reads it
+
+    @model_validator(mode="after")
+    def _say_why(self) -> ReviewIn:
+        if self.kyc_status == "rejected" and self.reason is None:
+            raise ValueError(SAY_WHY)
+        return self
+
+
+class NumberReview(NumberUpdate):
+    reason: Reason | None = None  # why the number is rejected; the business reads it
+
+    @model_validator(mode="after")
+    def _say_why(self) -> NumberReview:
+        if self.dlt_header_status == "rejected" and self.reason is None:
+            raise ValueError(SAY_WHY)
+        return self
 
 
 class PlanSet(BaseModel):
@@ -318,7 +355,39 @@ async def get_org(org_id: uuid.UUID, admin: PlatformAdmin, session: SessionDep) 
             .order_by(PhoneNumber.created_at)
         )
     ).scalars()
+    refunded = (
+        await session.scalars(
+            select(CreditPurchase)
+            .where(CreditPurchase.organization_id == org_id, CreditPurchase.refunded_paise > 0)
+            .order_by(CreditPurchase.refunded_at.desc())
+            .limit(50)
+        )
+    ).all()
+    refs = [billing.refund_ref(p.id) for p in refunded]
+    taken = {
+        ref: -credits
+        for ref, credits in await session.execute(
+            select(CreditPurchase.provider_order_id, CreditPurchase.credits).where(
+                CreditPurchase.organization_id == org_id,
+                CreditPurchase.provider_order_id.in_(refs),
+            )
+        )
+    }
     return OrgDetail(
+        refunds=[
+            RefundOut(
+                id=p.id,
+                kind=p.kind,
+                pack=p.pack,
+                credits=p.credits,
+                credits_taken_back=taken.get(billing.refund_ref(p.id), 0),
+                amount_paise=p.amount_paise,
+                refunded_paise=p.refunded_paise,
+                refunded_at=p.refunded_at or p.created_at,
+                payment_id=p.provider_payment_id,
+            )
+            for p in refunded
+        ],
         org=await _row(session, org),
         profile=ProfileOut.model_validate(profile) if profile else ProfileOut(),
         numbers=[compliance.number_out(n) for n in numbers],
@@ -328,12 +397,24 @@ async def get_org(org_id: uuid.UUID, admin: PlatformAdmin, session: SessionDep) 
 # ---- compliance ----
 
 
+async def _saved[T](session: SessionDep, row: T) -> T:
+    await session.commit()
+    await session.refresh(row)
+    return row
+
+
 @router.patch("/orgs/{org_id}/compliance", response_model=ProfileOut)
 async def review_compliance(
-    org_id: uuid.UUID, body: ReviewIn, admin: PlatformAdmin, session: SessionDep, request: Request
+    org_id: uuid.UUID,
+    body: ReviewIn,
+    admin: PlatformAdmin,
+    session: SessionDep,
+    settings: SettingsDep,
+    sender: EmailDep,
+    request: Request,
 ) -> ProfileOut:
     await _enter(session, admin, org_id)
-    changes = body.model_dump(exclude_none=True)
+    changes = body.model_dump(exclude_none=True, exclude={"reason"})
     row = (
         await session.execute(
             select(OrgComplianceProfile)
@@ -351,6 +432,12 @@ async def review_compliance(
         setattr(row, key, value)
     if changes.get("a2p_declaration_status") == "confirmed" and row.a2p_declared_at is None:
         row.a2p_declared_at = datetime.now(UTC).date()
+    if row.kyc_status != "rejected":
+        row.kyc_reject_reason = None
+    elif body.reason is not None:
+        row.kyc_reject_reason = changes["reason"] = body.reason
+    if changes.get("kyc_status") in ("approved", "rejected"):
+        row.admins_told_at = None  # answered: documents sent after this are told again
     row.updated_by = admin.id
     record(
         session,
@@ -363,9 +450,10 @@ async def review_compliance(
         after=changes,
         request=request,
     )
-    await session.commit()
-    await session.refresh(row)
-    return ProfileOut.model_validate(row)
+    news = kyc_news(before.get("kyc_status"), changes.get("kyc_status"), row.kyc_reject_reason)
+    out = ProfileOut.model_validate(await _saved(session, row))
+    await tell_owners(session, sender, settings, org_id, news)
+    return out
 
 
 @router.post("/orgs/{org_id}/numbers", response_model=NumberOut, status_code=201)
@@ -375,32 +463,41 @@ async def add_number(
     admin: PlatformAdmin,
     session: SessionDep,
     settings: SettingsDep,
+    sender: EmailDep,
     request: Request,
 ) -> NumberOut:
     ctx = await _enter(session, admin, org_id)
     row = await compliance.create_number(
         session, ctx, body, settings, request, reviewed_by_platform=False
     )
-    await session.commit()
-    await session.refresh(row)
-    return compliance.number_out(row)
+    out = compliance.number_out(await _saved(session, row))
+    news = header_news(row.e164, None, row.dlt_header_status)
+    await tell_owners(session, sender, settings, org_id, news)
+    return out
 
 
 @router.patch("/orgs/{org_id}/numbers/{number_id}", response_model=NumberOut)
 async def edit_number(
     org_id: uuid.UUID,
     number_id: uuid.UUID,
-    body: NumberUpdate,
+    body: NumberReview,
     admin: PlatformAdmin,
     session: SessionDep,
+    settings: SettingsDep,
+    sender: EmailDep,
     request: Request,
 ) -> NumberOut:
     ctx = await _enter(session, admin, org_id)
     row = await compliance.get_number(session, ctx, number_id, lock=True)
-    await compliance.update_number(session, ctx, row, body, request, reviewed_by_platform=False)
-    await session.commit()
-    await session.refresh(row)
-    return compliance.number_out(row)
+    before = row.dlt_header_status
+    change = NumberUpdate(**body.model_dump(exclude={"reason"}))
+    await compliance.update_number(session, ctx, row, change, request, reviewed_by_platform=False)
+    if row.dlt_header_status == "rejected" and body.reason is not None:
+        row.reject_reason = body.reason
+    out = compliance.number_out(await _saved(session, row))
+    news = header_news(row.e164, before, row.dlt_header_status, row.reject_reason)
+    await tell_owners(session, sender, settings, org_id, news)
+    return out
 
 
 @router.delete("/orgs/{org_id}/numbers/{number_id}", status_code=204)
@@ -456,9 +553,12 @@ async def set_plan(
     await _enter(session, admin, org_id)
     now = datetime.now(UTC)
     plan = await billing.plan_by_code(session, body.code)
+    await billing.lock_billing(session, org_id)
     st = await billing.plan_state(session, org_id, now)
     sub = st.subscription or await billing.create_subscription(session, org_id, now)
     before = st.plan.code
+    if plan.code != before and plan.price_inr_month > 0:
+        await billing.fresh_month(session, org_id, st, sub, now)
     await billing_provider(settings).change_plan(sub, plan, now)
     record(
         session,

@@ -7,6 +7,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.modules.agents.config import AgentConfig
+from app.modules.appointments.stated_hours import HoursDifference
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 
@@ -66,6 +67,8 @@ class AgentOut(AgentSummary):
     draft_revision: int
     current_version: VersionSummary | None
     publish_problems: list[str]
+    # The agent says other opening hours than the calendar it books in. Does not stop publishing.
+    hours_differ: list[HoursDifference] = []
 
 
 class PublishRequest(BaseModel):

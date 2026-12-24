@@ -19,7 +19,7 @@ import hmac
 import ipaddress
 import secrets
 import socket
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 SECRET_PREFIX = "whsec_"  # noqa: S105  (a prefix, not a secret)
 TOLERANCE_S = 300
@@ -73,8 +73,11 @@ def check_url_shape(url: str, *, allow_private: bool) -> str:
 
 
 def _check_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> None:
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
     if (
-        ip.is_private
+        not ip.is_global  # also carrier/VPC-internal ranges such as 100.64.0.0/10
+        or ip.is_private
         or ip.is_loopback
         or ip.is_link_local
         or ip.is_reserved
@@ -84,12 +87,31 @@ def _check_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> None:
         raise UnsafeUrl("This address is private and can't receive webhooks.")
 
 
-async def check_resolves_public(url: str, *, allow_private: bool) -> None:
+async def check_resolves_public(url: str, *, allow_private: bool) -> str | None:
     """At send time: every address the host resolves to must be public (no SSRF into the
-    private network, including through DNS that changed after the URL was saved)."""
+    private network, including through DNS that changed after the URL was saved). Returns the
+    checked address to connect to: looking the name up again could give another answer."""
     if allow_private:
-        return
+        return None
     host = urlsplit(url).hostname or ""
     infos = await asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM)
     for info in infos:
         _check_ip(ipaddress.ip_address(info[4][0]))
+    addresses = [str(info[4][0]) for info in infos]
+    return next((a for a in addresses if "." in a), addresses[0])  # IPv4 works everywhere
+
+
+def pinned(url: str, address: str | None) -> tuple[str, dict[str, str], dict[str, str]]:
+    """(URL, headers, httpx extensions) that send `url` to exactly `address`. The host name stays
+    in the Host header and in the TLS certificate check."""
+    if address is None:
+        return url, {}, {}
+    parts = urlsplit(url)
+    ip = f"[{address}]" if ":" in address else address
+    port = f":{parts.port}" if parts.port else ""
+    host = parts.hostname or ""
+    return (
+        urlunsplit((parts.scheme, ip + port, parts.path, parts.query, "")),
+        {"Host": host + port},
+        {"sni_hostname": host},
+    )

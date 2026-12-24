@@ -3,12 +3,24 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ApiError, errorLines } from "../../api/client";
-import { Button } from "./Button";
+import { Button, ButtonLink } from "./Button";
 import { cn } from "./cn";
 import { ErrorPage, errorKind } from "./ErrorPage";
 
 export function Skeleton({ className }: { className?: string }) {
   return <div aria-hidden className={cn("animate-pulse rounded-control bg-surface-2", className)} />;
+}
+
+/** The way on when a plan or its credits stop something: See plans, or the billing page. */
+export function PlanLink({ error }: { error: unknown }) {
+  const { t } = useTranslation();
+  if (!(error instanceof ApiError) || error.status !== 402) return null;
+  const limit = error.code.startsWith("plan_limit");
+  return (
+    <ButtonLink to={limit ? "/billing?tab=plans" : "/billing"} variant="secondary" size="sm" className="mt-2">
+      {t(limit ? "billing.seePlans" : "errorPage.billing")}
+    </ButtonLink>
+  );
 }
 
 /** Placeholder while a page loads: keeps the layout still and says "Loading" to screen readers. */
@@ -59,6 +71,7 @@ export function ErrorState({ error, onRetry, page }: { error: unknown; onRetry?:
         ))}
       </ul>
       {requestId && <p className="mt-1.5 text-xs text-muted">{t("common.requestId", { id: requestId })}</p>}
+      <PlanLink error={error} />
       {onRetry && (
         <Button variant="secondary" size="sm" className="mt-3" onClick={onRetry}>
           {t("common.retry")}

@@ -295,7 +295,7 @@ async def main(email: str) -> None:
         docs = check(await api.get(f"/agents/{aid}/knowledge"))["items"]
         for d in docs:
             print(f"  {d['status']:<10} {d['title']}" + (f"  ({d['error']})" if d["error"] else ""))
-        print(f"Open: http://localhost:5173/agents/{aid}")
+        print(f"Open: http://localhost:5174/agents/{aid}")
 
 
 if __name__ == "__main__":

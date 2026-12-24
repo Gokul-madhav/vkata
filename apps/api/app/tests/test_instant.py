@@ -3,8 +3,10 @@ calling-hours choices, the 2-credit page build, the AI page edit, and tenant iso
 
 from __future__ import annotations
 
+import html
+import re
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
 import httpx
@@ -13,8 +15,11 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.core.settings import ApiSettings
+from app.database.session import create_sessionmaker
 from app.modules.agent_builder.llm import FakeBuilder
 from app.modules.campaigns.dispatcher import dispatch_once
+from app.modules.instant import page as page_html
+from app.modules.instant import service
 from app.modules.telephony.fake import FakeProvider
 from app.tests.conftest import Factory
 from app.tests.phase4 import API, IST, Org, calling_hours, deps, mobile, ready_org
@@ -239,7 +244,7 @@ async def test_page_build_costs_two_credits_and_renders_safely(
     assert r.status_code == 200
     assert "<script>" not in r.text and "&lt;script&gt;" in r.text
     assert "default-src 'none'" in r.headers["content-security-policy"]
-    assert f'action="/p/{slug}/lead"' in r.text and "Under 50 lakh" in r.text
+    assert f'action="/p/{slug}/lead#form"' in r.text and "Under 50 lakh" in r.text
 
 
 async def test_page_form_creates_a_lead(
@@ -262,6 +267,171 @@ async def test_page_form_creates_a_lead(
     )
     assert r.status_code == 200
     assert await count(engine, "SELECT count(*) FROM instant_leads") == 1
+
+
+def test_the_owners_note_never_disagrees_with_the_real_call_time() -> None:
+    def note(own: str, call: str) -> str:
+        body = page_html.render_page(
+            {**PAGE, "form_note": own}, business="B", consent_text="I agree", call=call
+        )
+        return html.unescape(body.split('<p class="note">')[1].split("</p>")[0])
+
+    later, own = "today after 10 AM", "Free, no obligation."
+    for promise in (
+        "We call you in a few minutes",
+        "You'll get a call in 30 seconds!",
+        "Our team will ring you soon.",
+        "కొన్ని నిమిషాల్లో కాల్ చేస్తాం",
+        "हम आपको तुरंत कॉल करेंगे।",
+    ):
+        assert note(promise, later) == "We'll call you today after 10 AM."
+        assert note(promise, page_html.QUICK) == "We'll call you in a few minutes."
+        assert note(promise, "") == "The team will see your details."  # nothing is promised
+    assert note(f"We call you now. {own}", later) == f"{own} We'll call you today after 10 AM."
+    assert note(own, page_html.QUICK) == own
+    for wrong in ("One friendly call. No spam.", "Just one call, promise!"):  # we may try again
+        assert note(f"{wrong} {own}", later) == f"{own} We'll call you today after 10 AM."
+        assert note(wrong, page_html.QUICK) == "We'll call you in a few minutes."
+
+
+def test_the_form_says_how_often_we_call_and_how_to_stop_it() -> None:
+    def small(attempts: int) -> str:
+        body = page_html.render_page(
+            {**PAGE, "form_note": "One friendly call."}, business="B", consent_text="ok",
+            attempts=attempts, privacy_url="https://app.example/privacy",
+        )  # fmt: skip
+        assert "One friendly call" not in body
+        return html.unescape(body.split('<p class="secure">')[1].split("</p>")[0])
+
+    assert "We call you once." in small(1)
+    assert "3 calls at most" in small(3) and "To stop calls, say so on the call" in small(3)
+    assert '<a href="https://app.example/privacy"' in small(3)
+
+
+async def test_nobody_learns_from_the_form_that_a_number_is_on_the_do_not_call_list(
+    client: httpx.AsyncClient, factory: Factory
+) -> None:
+    """Somebody may type another person's number: the answer is the same as for any number, and
+    says to everyone how a number gets off the list."""
+    org, setup = await live_org(client, factory, source_mode="page")
+    agent = org.agent_id
+    path = f"/p/{setup['page_url'].rsplit('/', 1)[1]}/lead"
+    r = await client.post(
+        f"{API}/suppressions",
+        json={"phone": mobile(1), "reason": "manual"},
+        headers=org.h,
+    )
+    assert r.status_code < 300, r.text
+    said = []
+    for live, phone in (
+        (True, mobile(1)),
+        (True, mobile(3)),
+        (False, mobile(1)),
+        (False, mobile(2)),
+    ):
+        r = await client.post(
+            f"{API}/agents/{agent}/instant/live", json={"live": live}, headers=org.h
+        )
+        assert r.status_code == 200, r.text
+        r = await client.post(path, data={"name": "Ravi", "phone": phone, "consent": "yes"})
+        assert r.status_code == 200
+        said.append(r.text)
+    said = [re.sub(r"\d+(:\d+)? [AP]M", "<time>", x) for x in said]  # a minute may pass between
+    assert said[0] == said[1] and "call you" in said[0] and "asked for no more calls" in said[0]
+    assert said[2] == said[3] and "Thanks. We have your details." in said[2]
+    assert "touch" not in said[2] and "call you" not in said[2]
+    leads = (await client.get(f"{API}/agents/{agent}/instant/leads", headers=org.h)).json()
+    assert leads[-1]["reason"] == "This number asked not to be called."  # the business sees it
+
+
+def test_only_times_inside_the_calling_hours_are_offered() -> None:
+    def offer(start: str, end: str) -> list[str]:
+        return page_html.best_times((time.fromisoformat(start), time.fromisoformat(end)))
+
+    asap = "As soon as possible"
+    assert offer("09:00", "21:00") == [asap, "Morning (9-12)", "Afternoon (12-4)", "Evening (4-8)"]
+    assert offer("10:30", "18:00") == [
+        asap,
+        "Morning (10:30-12)",
+        "Afternoon (12-4)",
+        "Evening (4-6)",
+    ]
+    assert offer("12:00", "16:15") == [asap, "Afternoon (12-4)"]
+    assert offer("18:00", "09:00") == [asap]
+    for said in ("Evening (4-6)", "evening", " EVENING please"):
+        assert page_html.chosen_slot(said) == (time(16), time(20))
+    for said in ("", "As soon as possible", "Any time", "5 pm", "శుక్రవారం"):
+        assert page_html.chosen_slot(said) is None
+
+
+@pytest.mark.parametrize(
+    ("asked", "at", "due"),
+    [
+        ("Evening (4-8)", "11:00", "0 16:00"),  # later today
+        ("Morning (9-12)", "11:00", "0 11:05"),  # now is such a time: after the usual wait
+        ("Morning (9-12)", "15:00", "1 09:00"),  # over for today
+        ("Afternoon (12-4)", "22:00", "1 12:00"),
+        ("Afternoon (12-4)", "15:58", "1 12:00"),  # the wait would end too late
+        ("As soon as possible", "15:00", "0 15:05"),
+        ("whenever", "15:00", "0 15:05"),
+    ],
+)
+async def test_a_lead_is_called_in_the_chosen_part_of_the_day(
+    client: httpx.AsyncClient,
+    factory: Factory,
+    app_engine: AsyncEngine,
+    settings: ApiSettings,
+    asked: str,
+    at: str,
+    due: str,
+) -> None:
+    _, setup = await live_org(client, factory)
+    day = calling_hours().astimezone(IST).date()
+
+    def moment(days: int, clock: str) -> datetime:
+        return datetime.combine(day + timedelta(days=days), time.fromisoformat(clock), IST)
+
+    days, clock = due.split()
+    async with create_sessionmaker(app_engine)() as s:
+        row = await service.resolve(s, setup["intake_key"], "intake")
+        assert row is not None
+        lead = await service.intake(
+            s, settings, row, source="webhook", name="Asha", phone=mobile(5), consent=True,
+            consent_text="", fields={"best_time": asked}, now=moment(0, at).astimezone(UTC),
+        )  # fmt: skip
+        assert lead.status == "scheduled" and lead.call_at == moment(int(days), clock)
+
+
+async def test_the_page_offers_its_times_and_the_thanks_say_the_real_one(
+    client: httpx.AsyncClient, factory: Factory
+) -> None:
+    org, setup = await live_org(
+        client, factory, source_mode="page", window_start="10:00", window_end="18:00"
+    )
+    r = await client.put(
+        f"{API}/agents/{org.agent_id}/instant",
+        json={"page": {**PAGE, "form_fields": ["best_time"]}},
+        headers=org.h,
+    )
+    assert r.status_code == 200, r.text
+    path = f"/p/{setup['page_url'].rsplit('/', 1)[1]}"
+    page = (await client.get(path)).text
+    offered = re.findall(
+        r"<option[^>]*>([^<]+)</option>", page.split('name="best_time"')[1].split("</select>")[0]
+    )
+    assert offered == [
+        "As soon as possible",
+        "Morning (10-12)",
+        "Afternoon (12-4)",
+        "Evening (4-6)",
+    ]
+    data = {"name": "Asha", "phone": mobile(6), "consent": "yes", "best_time": "Evening (4-6)"}
+    said = html.unescape((await client.post(f"{path}/lead", data=data)).text)
+    lead = (await client.get(f"{API}/agents/{org.agent_id}/instant/leads", headers=org.h)).json()[0]
+    call_at = datetime.fromisoformat(lead["call_at"])
+    assert 16 <= call_at.astimezone(IST).hour < 18
+    when = page_html.when_text(call_at, datetime.now(UTC))
+    assert f"We'll call you {when}." in said
 
 
 async def test_page_build_refused_without_credits(
@@ -344,7 +514,7 @@ async def test_same_person_twice_gets_fresh_retries(
     phone = mobile(8, 6)  # FakeProvider: no answer
     first = calling_hours()
     await _lead_round(client, app_engine, settings, org, setup, phone, provider, first)
-    second = first + timedelta(hours=2)
+    second = first + timedelta(hours=25)  # past the limit of 3 calls to a number a day
     await _lead_round(client, app_engine, settings, org, setup, phone, provider, second)
     async with engine.connect() as conn:
         keys = sorted((await conn.execute(text("SELECT idempotency_key FROM calls"))).scalars())
@@ -442,6 +612,12 @@ async def test_oversized_and_deleted_agent(
     assert r.status_code == 413
     r = await client.post(hook_path(setup), json={"phone": mobile(12), "consent": True})
     assert r.json()["status"] == "scheduled"
+    # Refused while it takes leads; switching that off cancels the waiting call.
+    r = await client.delete(f"{API}/agents/{org.agent_id}", headers=org.h)
+    assert r.status_code == 409 and "Take leads" in r.json()["error"]["message"]
+    await client.post(
+        f"{API}/agents/{org.agent_id}/instant/live", json={"live": False}, headers=org.h
+    )
     r = await client.delete(f"{API}/agents/{org.agent_id}", headers=org.h)
     assert r.status_code in (200, 204), r.text
     # Its waiting call is cancelled and the campaign stopped.
@@ -696,3 +872,57 @@ async def test_bad_pictures_are_refused(client: httpx.AsyncClient, factory: Fact
     # Unknown or made-up ids are never served.
     assert (await client.get(f"/p/{slug}/img/{'a' * 32}")).status_code == 404
     assert (await client.get(f"/p/{slug}/img/..%2F..%2Fsecret")).status_code == 404
+
+
+@pytest.mark.parametrize("style", page_html.STYLES)
+@pytest.mark.parametrize("accent", sorted(page_html.ACCENTS))
+def test_every_colour_and_look_can_be_read(accent: str, style: str) -> None:
+    """The colours of the lead page as CSS mixes them. 4.5 for text, 3 for large text."""
+    a, t = page_html.ACCENTS[accent], page_html.THEMES[style]
+    mix, contrast = page_html.mix, page_html.contrast
+    words, dark = page_html.word_colour(style, a), mix(a, 0.85, "#000000")
+    share, base = page_html.HERO_TINT[style]
+    hero = [mix(a, share, base), t["bg"]]
+    alt = mix(t["card"], 0.55, t["bg"])
+    plain = [t["bg"], t["card"], alt]
+    band_end = {
+        "fresh": mix(a, 0.55, "#14131a"),
+        "bold": "#0c0b10",
+        "elegant": mix(a, 0.7, "#1f1b16"),
+        "warm": mix(a, 0.7, "#7a2e00"),
+        "minimal": "#111111",
+    }[style]
+    for words_in, behind, least in [
+        (words, [*plain, mix(a, 0.12, t["bg"]), mix(a, 0.12, t["card"])], 4.5),
+        (t["ink"], [*plain, mix(a, 0.1, t["card"])], 4.5),
+        (t["muted"], plain, 4.5),
+        (t["hero_ink"], hero, 4.5),
+        (t["hero_muted"], [*hero, *plain], 4.5),
+        (words, hero, 3),
+        (mix(words, 0.6, t["hero_ink"]), hero, 3),
+        ("#ffffff", [a, dark, "#15803d"], 4.5),
+    ]:
+        for colour in behind:
+            assert contrast(words_in, colour) >= least, (words_in, colour)
+    for colour in (dark, mix(a, 0.55, "#0b0614"), band_end):  # 90% white on the filled boxes
+        assert contrast(mix("#ffffff", 0.9, colour), colour) >= 4.5, colour
+
+
+def test_no_words_in_the_bare_accent_and_no_circles_behind_text() -> None:
+    assert not re.search(r"(?<![-\w])color:var\(--a\)", page_html.STYLE)
+    assert "orb" not in page_html.STYLE and ".side:before" not in page_html.STYLE
+
+
+def test_the_hint_under_best_time_fits_every_choice_and_is_small() -> None:
+    from app.modules.instant.page import _extra_fields, render_message  # noqa: PLC0415
+
+    html = _extra_fields(
+        {"form_fields": ["best_time"]}, {}, page_html.best_times((time(9), time(21)))
+    )
+    assert (
+        "As soon as possible: we call you soon" in html and "Another choice: at that time" in html
+    )
+    css = render_message("x", "y")
+    size = re.search(r"\.hint\{font-size:([\d.]+)px", css)
+    consent = re.search(r"\.consent\{[^}]*font-size:([\d.]+)px", css)
+    assert size and consent and float(size[1]) <= float(consent[1])

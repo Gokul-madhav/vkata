@@ -28,7 +28,19 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
-LANGUAGES = ("en-IN", "hi-IN", "te-IN", "ta-IN", "kn-IN", "ml-IN")
+LANGUAGES = (
+    "en-IN",
+    "hi-IN",
+    "te-IN",
+    "ta-IN",
+    "kn-IN",
+    "ml-IN",
+    "bn-IN",
+    "mr-IN",
+    "gu-IN",
+    "pa-IN",
+    "od-IN",
+)
 MAX_ENTRIES_PER_LANGUAGE = 1000  # Sarvam allows 100 per block if the file is uploaded there
 MAX_WORD_CHARS = 100
 MAX_SPOKEN_CHARS = 200

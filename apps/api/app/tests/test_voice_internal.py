@@ -13,19 +13,31 @@ import jwt
 import pytest
 from fastapi import FastAPI
 from pydantic import SecretStr
+from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from app.common.embeddings import FakeEmbeddings
 from app.common.storage import ObjectStorage
 from app.common.tasks import RecordingTaskQueue
 from app.core.settings import ApiSettings
+from app.database.session import create_sessionmaker
 from app.main import create_app
-from app.modules.campaigns.dispatcher import dispatch_once
+from app.modules.campaigns.dispatcher import VOICE_DOWN_KEY, dispatch_once
+from app.modules.knowledge.service import process_document
 from app.modules.members.roles import Role
 from app.modules.telephony.fake import FakeProvider
 from app.modules.telephony.processing import START_RECORDING
 from app.tests.conftest import Factory, voice_ok
 from app.tests.phase4 import API, Org, as_role, contact, deps, mobile, ready_org, started
-from app.tests.test_telephony import TOKEN, PlivoLike, call_row, callback, count
+from app.tests.test_telephony import (
+    HANGUP_DONE,
+    TOKEN,
+    PlivoLike,
+    call_row,
+    callback,
+    count,
+    drain,
+)
 
 pytestmark = pytest.mark.usefixtures("clean")
 TRANSFER_TO = "+919800000555"
@@ -141,6 +153,9 @@ async def test_voice_session_hands_over_the_agent_and_disclosures_move_to_the_pi
     assert body["disclosures_spoken_by_provider"] is False
     assert body["agent"]["config"]["recording_disclosure_line"] == "This call is recorded."
     assert body["agent"]["system_prompt"].startswith("You are Asha")
+    about = body["agent"]["about_call"]
+    assert "from the contact list of" in about and "don't know how it got on that list" in about
+    assert "About this call\n" not in body["agent"]["system_prompt"]  # it stays the same, cached
 
     h = svc(vsettings, org.id, call_id)
     r = await vclient.post(
@@ -245,6 +260,10 @@ async def test_vendor_out_of_credits_is_its_own_end_reason(
     done = {"end_reason": "vendor_credits", "usage": {}, "sources": {}}
     assert (await vclient.post(f"{base}/completed", json=done, headers=h)).status_code == 200
     assert (await call_row(app_engine, org, call_id)).end_reason == "vendor_credits"
+    redis = Redis.from_url(vsettings.redis_url)
+    assert 0 < await redis.ttl(VOICE_DOWN_KEY) <= 300  # automatic calls pause
+    await redis.delete(VOICE_DOWN_KEY)
+    await redis.aclose()
 
 
 async def test_followup_tools_create_tasks_for_the_calls_contact(
@@ -301,6 +320,40 @@ async def test_retrieve_tool_is_scoped_to_the_calls_agent(
         headers=svc(vsettings, org.id, call_id),
     )
     assert r.status_code == 200 and r.json() == {"items": []}  # this agent has no documents
+
+
+async def test_a_call_searches_with_the_callers_own_words_too(
+    vclient: httpx.AsyncClient,
+    factory: Factory,
+    app_engine: AsyncEngine,
+    vsettings: ApiSettings,
+    storage: ObjectStorage,
+    embedder: FakeEmbeddings,
+) -> None:
+    org, call_id, _ = await live_call(vclient, factory, app_engine, vsettings)
+    faq = await vclient.post(
+        f"{API}/agents/{org.agent_id}/knowledge/faqs",
+        json={"question": "Pool timings?", "answer": "ఉదయం ఆరు నుండి"},
+        headers=org.h,
+    )
+    await process_document(
+        create_sessionmaker(app_engine),
+        storage,
+        embedder,
+        vsettings,
+        organization_id=org.id,
+        document_id=uuid.UUID(faq.json()["id"]),
+    )
+    for url, h in (
+        (f"/internal/v1/calls/{call_id}/tools/retrieve-knowledge", svc(vsettings, org.id, call_id)),
+        (f"/internal/v1/agents/{org.agent_id}/test-retrieve", svc(vsettings, org.id, None)),
+    ):
+        both = await vclient.post(url, json={"query": "xyz", "also": "pool timings"}, headers=h)
+        assert both.status_code == 200 and both.json()["items"][0]["score"] > 0.3
+        # Without the second query (an older voice engine) it works; a fact in an Indian script
+        # is given although it scores low.
+        old = await vclient.post(url, json={"query": "xyz"}, headers=h)
+        assert old.status_code == 200 and old.json()["items"][0]["score"] < 0.2
 
 
 async def test_transfer_without_handoff_becomes_a_callback_task(
@@ -441,3 +494,40 @@ async def test_opt_out_end_reason_suppresses_the_number_if_the_tool_never_got_th
     assert r.status_code == 200
     assert await count(engine, "SELECT count(*) FROM suppression_list") == 1
     assert await count(engine, "SELECT count(*) FROM audit_logs") == audits
+
+
+async def test_voice_engine_restart_ends_the_call_and_frees_its_line(
+    vclient: httpx.AsyncClient,
+    factory: Factory,
+    app_engine: AsyncEngine,
+    engine: AsyncEngine,
+    tasks: RecordingTaskQueue,
+    vsettings: ApiSettings,
+) -> None:
+    """What the voice engine sends when it is stopped in a conversation (its own test_shutdown.py),
+    then the phone company's hangup because the audio stream closed."""
+    org, call_id, _ = await live_call(vclient, factory, app_engine, vsettings)
+    assert await count(engine, "SELECT count(*) FROM call_slots") == 1
+    h = svc(vsettings, org.id, call_id)
+    base = f"/internal/v1/calls/{call_id}"
+    lines = [("agent", "Hi!"), ("caller", "Is the flat still free?"), ("agent", "Goodbye!")]
+    segs = [{"seq": i, "speaker": who, "text": text} for i, (who, text) in enumerate(lines)]
+    await vclient.post(f"{base}/transcript-segments", json={"segments": segs}, headers=h)
+    done = {"end_reason": "shutdown", "usage": {"call_seconds": 12.0}}
+    assert (await vclient.post(f"{base}/completed", json=done, headers=h)).status_code == 200
+    ids = {"CallUUID": f"plivo-{call_id.hex[:8]}", "RequestUUID": "req-1"}
+    r = await callback(vclient, vsettings, "hangup", org.id, call_id, {**HANGUP_DONE, **ids})
+    assert r.status_code == 200, r.text
+    await drain(tasks, app_engine, vsettings, org)
+
+    call = await call_row(app_engine, org, call_id)
+    assert (call.status, call.end_reason) == ("completed", "shutdown")
+    # The agent said that the team gets back to them: there is one task for it, not two.
+    assert (await vclient.post(f"{base}/completed", json=done, headers=h)).status_code == 200
+    tasks_open = (await vclient.get(f"{API}/followups", headers=org.h)).json()["items"]
+    assert [(t["kind"], t["call_id"]) for t in tasks_open] == [("human_callback", str(call_id))]
+    assert await count(engine, "SELECT count(*) FROM call_slots") == 0  # the line is free again
+    billing = (await vclient.get(f"{API}/billing", headers=org.h)).json()
+    assert billing["concurrent_calls"]["used"] == 0
+    detail = (await vclient.get(f"{API}/calls/{call_id}", headers=org.h)).json()
+    assert [(s["speaker"], s["text"]) for s in detail["transcript"]] == lines

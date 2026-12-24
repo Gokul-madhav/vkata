@@ -34,7 +34,7 @@ from app.modules.knowledge.extraction import (
     sniff,
 )
 from app.modules.knowledge.models import KnowledgeChunk
-from app.modules.knowledge.service import process_document, retrieve
+from app.modules.knowledge.service import RetrievedChunk, process_document, relevant, retrieve
 from app.modules.members.roles import Role
 from app.tests.conftest import Factory
 
@@ -319,6 +319,91 @@ async def test_processing_failure_paths(
     )
 
 
+async def test_a_question_finds_facts_in_english_and_in_indian_scripts(
+    client: httpx.AsyncClient,
+    factory: Factory,
+    app_engine: AsyncEngine,
+    storage: ObjectStorage,
+    embedder: FakeEmbeddings,
+    settings: ApiSettings,
+) -> None:
+    h, org, agent = await agent_for(client, factory)
+    h_b, org_b, agent_b = await agent_for(client, factory)
+    english = "Teeth cleaning price: 800 rupees."
+    long = "- " * 300  # the facts are long, so only the best four come along
+    telugu = [
+        f"{n}: 9 - 6 {long}".strip() for n in ("సోమవారం", "మంగళవారం", "బుధవారం", "గురువారం", "శుక్రవారం")
+    ]
+    for i, fact in enumerate([english, "Parking is behind the building.", *telugu]):
+        doc = (await upload(client, h, agent, f"{i}.txt", fact.encode())).json()
+        assert await _process(app_engine, storage, embedder, settings, org, doc["id"]) == "ready"
+    other = (await upload(client, h_b, agent_b, "o.txt", "ఇతరుల సమాచారం".encode())).json()
+    assert await _process(app_engine, storage, embedder, settings, org_b, other["id"]) == "ready"
+
+    async def ask(*queries: str, k: int = 1) -> list[RetrievedChunk]:
+        async with create_sessionmaker(app_engine)() as s:
+            return await retrieve(
+                s,
+                embedder,
+                organization_id=org,
+                agent_id=uuid.UUID(agent),
+                queries=queries,
+                k=k,
+            )
+
+    def ours(c: RetrievedChunk) -> bool:
+        return any(t.startswith(c.content.strip()) for t in telugu)
+
+    # The question as asked shares no word with the English fact; its English words find it. Both
+    # are embedded in one request.
+    before = embedder.calls
+    hits = await ask("dental hygiene charges", "teeth cleaning price")
+    assert embedder.calls == before + 1
+    assert hits[0].content == english and hits[0].score > 0.5 and not hits[0].indian
+
+    # Facts in an Indian script come along although they score below the cut-off: four at most,
+    # and never those of another business.
+    kept = relevant(hits, 0.2)
+    assert kept[0].content == english
+    assert len(kept) == 5 and all(c.indian and ours(c) for c in kept[1:])
+    # Also when they already fill the normal places.
+    kept = relevant(await ask("xyz", k=8), 0.2)
+    assert len(kept) == 4 and all(ours(c) for c in kept)
+
+    # Short facts cost little: all of them come along.
+    h_d, org_d, agent_d = await agent_for(client, factory)
+    for i in range(7):
+        doc = (
+            await upload(client, h_d, agent_d, f"{i}.txt", f"{'అ' * (i + 1)}: 9".encode())
+        ).json()
+        assert await _process(app_engine, storage, embedder, settings, org_d, doc["id"]) == "ready"
+    async with create_sessionmaker(app_engine)() as s:
+        hits = await retrieve(
+            s,
+            embedder,
+            organization_id=org_d,
+            agent_id=uuid.UUID(agent_d),
+            queries=["when do you open"],
+            k=1,
+        )
+    assert len(relevant(hits, 0.2)) == 7
+
+    # No such facts: nothing changes.
+    h_c, org_c, agent_c = await agent_for(client, factory)
+    doc = (await upload(client, h_c, agent_c, "c.txt", english.encode())).json()
+    assert await _process(app_engine, storage, embedder, settings, org_c, doc["id"]) == "ready"
+    async with create_sessionmaker(app_engine)() as s:
+        hits = await retrieve(
+            s,
+            embedder,
+            organization_id=org_c,
+            agent_id=uuid.UUID(agent_c),
+            queries=["ఎంత?", " ", "ఎంత?"],
+            k=4,
+        )
+    assert [c.indian for c in hits] == [False] and relevant(hits, 0.2) == []
+
+
 async def test_retrieval_never_crosses_organizations(
     client: httpx.AsyncClient,
     factory: Factory,
@@ -338,13 +423,23 @@ async def test_retrieval_never_crosses_organizations(
     maker = create_sessionmaker(app_engine)
     async with maker() as s:
         hits = await retrieve(
-            s, embedder, organization_id=org_a, agent_id=uuid.UUID(agent_a), query="clubhouse", k=10
+            s,
+            embedder,
+            organization_id=org_a,
+            agent_id=uuid.UUID(agent_a),
+            queries=["clubhouse"],
+            k=10,
         )
     assert {h.document_id for h in hits} == {uuid.UUID(doc_a["id"])}
     # Org A's context asking for org B's agent gets nothing (WHERE clause and RLS).
     async with maker() as s:
         hits = await retrieve(
-            s, embedder, organization_id=org_a, agent_id=uuid.UUID(agent_b), query="clubhouse", k=10
+            s,
+            embedder,
+            organization_id=org_a,
+            agent_id=uuid.UUID(agent_b),
+            queries=["clubhouse"],
+            k=10,
         )
     assert hits == []
     # Raw SQL as the app role without any org context sees no chunks at all.

@@ -1,7 +1,9 @@
 import { apiRequest } from "./client";
 import type { Page } from "./orgs";
 
-export type LanguageCode = "en-IN" | "hi-IN" | "te-IN" | "ta-IN" | "kn-IN" | "ml-IN";
+export type LanguageCode =
+  | "en-IN" | "hi-IN" | "te-IN" | "ta-IN" | "kn-IN" | "ml-IN"
+  | "bn-IN" | "mr-IN" | "gu-IN" | "pa-IN" | "od-IN";
 
 export interface ProviderChoice {
   provider: string;
@@ -106,6 +108,8 @@ export interface Agent extends AgentSummary {
   draft_revision: number;
   current_version: VersionSummary | null;
   publish_problems: string[];
+  /** The agent says other opening hours than the booking calendar. Times "10:00-20:00", "" = closed. */
+  hours_differ?: { days: number[]; agent: string; calendar: string }[];
 }
 
 export interface CatalogModel {
@@ -249,6 +253,11 @@ export const LANGUAGE_LABELS: Record<LanguageCode, string> = {
   "ta-IN": "Tamil",
   "kn-IN": "Kannada",
   "ml-IN": "Malayalam",
+  "bn-IN": "Bengali",
+  "mr-IN": "Marathi",
+  "gu-IN": "Gujarati",
+  "pa-IN": "Punjabi",
+  "od-IN": "Odia",
 };
 
 export interface VoiceTestSession {

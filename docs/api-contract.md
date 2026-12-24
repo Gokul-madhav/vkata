@@ -106,7 +106,7 @@ The gate dry run is `GET /campaigns/{id}/preflight` (no separate `/compliance/ch
 | GET | /contact-imports, /contact-imports/{id} | viewer | — → Page[ImportOut], ImportOut |
 | POST | /contact-imports/{id}/preview | manager | {mapping, on_duplicate} → {counts, rows} (nothing written) |
 | POST | /contact-imports/{id}/confirm | manager | ImportOptions (mapping, on_duplicate, tags, consent) → 202 ImportOut · same options again = same result, different = 409 |
-| GET | /contact-imports/{id}/errors.csv | viewer | — → text/csv |
+| GET | /contact-imports/{id}/errors.csv | manager | — → text/csv |
 
 ### campaigns
 | Method | Path | Role | Request → Response |
@@ -157,6 +157,7 @@ Per-campaign contact lists (`/campaigns/{id}/contacts`) are deferred to Phase 8;
 | GET | /health | public | liveness |
 |---|---|---|---|
 | GET | /ready | public | DB + Redis check (+ draining flag on voice-engine) |
+| GET | /health/all | public | everything works? 200 `{"status":"ok"}` or 503 `{"status":"error"}`: also worker + beat (heartbeat in Redis) and the voice engine. No details; for an outside monitor |
 
 ## Provider endpoints (Plivo → api)
 

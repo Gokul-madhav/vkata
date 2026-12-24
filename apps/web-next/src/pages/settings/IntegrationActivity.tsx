@@ -7,7 +7,8 @@ import { useTranslation } from "react-i18next";
 import { errorLines } from "../../api/client";
 import { listDeliveries, replayDelivery, type Delivery, type Endpoint, type IntegrationState } from "../../api/integrations";
 import { Button, Card, DataTable, ErrorState, FilterSelect, LoadingBlock, Notice, StatusPill, type Column } from "../../components/kit";
-import { dateTime } from "../../lib/format";
+import { csvDate, dateTime } from "../../lib/format";
+import { collectPages } from "../../lib/exportRows";
 import { AppLogo } from "./ConnectGuide";
 
 const TONE = { succeeded: "ok", failed: "bad", retrying: "warn", pending: "neutral", skipped: "neutral" } as const;
@@ -66,9 +67,10 @@ export function ActivityTab({ apps, endpoints, target, onTarget }: { apps: Integ
   const [status, setStatus] = useState("");
   const [page, setPage] = useState(1);
   const isApp = apps.some((a) => a.id === target);
+  const wanted = { status: status || undefined, [isApp ? "integration_id" : "endpoint_id"]: target || undefined };
   const log = useQuery({
     queryKey: ["webhook-deliveries", status, target, page],
-    queryFn: () => listDeliveries({ status: status || undefined, [isApp ? "integration_id" : "endpoint_id"]: target || undefined, page }),
+    queryFn: () => listDeliveries({ ...wanted, page }),
     placeholderData: keepPreviousData,
     refetchInterval: 10_000,
   });
@@ -76,7 +78,7 @@ export function ActivityTab({ apps, endpoints, target, onTarget }: { apps: Integ
   const kindOf = (d: Delivery) => apps.find((a) => a.id && a.id === d.integration_id)?.kind;
   const label = (s: string) => t(`integrations.delivery.${s}`, { defaultValue: s });
   const columns: Column<Delivery>[] = [
-    { key: "when", header: t("integrations.when"), optional: false, cell: (d) => <span className="whitespace-nowrap">{dateTime(d.created_at)}</span>, csv: (d) => d.created_at },
+    { key: "when", header: t("integrations.when"), optional: false, cell: (d) => <span className="whitespace-nowrap">{dateTime(d.created_at)}</span>, csv: (d) => csvDate(d.created_at) },
     {
       key: "event",
       header: t("integrations.what"),
@@ -157,6 +159,7 @@ export function ActivityTab({ apps, endpoints, target, onTarget }: { apps: Integ
         rows={log.data?.items}
         rowKey={(d) => d.id}
         exportName="vakta-integrations"
+        exportAll={() => collectPages((n) => listDeliveries({ ...wanted, page: n, page_size: 100 }))}
         loading={log.isPending}
         error={log.isError ? log.error : undefined}
         onRetry={() => void log.refetch()}

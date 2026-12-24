@@ -42,7 +42,7 @@ const SUMMARY = {
 };
 
 /** Lazy page chunks compile on first use in tests; allow them time. */
-const LAZY = { timeout: 4000 };
+const LAZY = { timeout: 10_000 };
 
 function signedIn(platformAdmin = false) {
   const me = makeMe();
@@ -63,9 +63,20 @@ describe("web-next shell", () => {
     expect(await screen.findByRole("heading", { level: 1, name: /Priya$/ })).toBeInTheDocument();
     const nav = screen.getByRole("navigation", { name: "Main" });
     for (const g of ["Agents", "Results", "Calling", "Workspace"]) expect(within(nav).getByText(g)).toBeInTheDocument();
-    expect(await screen.findByText("10.00 of 100 min")).toBeInTheDocument();
+    expect(await screen.findByText("10 of 100 used")).toBeInTheDocument();
     expect(await screen.findByText("75%")).toBeInTheDocument();
     expect(screen.getByText("Meeting scheduled")).toBeInTheDocument();
+  });
+
+  it("keeps the build checklist for the platform admin", async () => {
+    signedIn();
+    const { unmount } = renderApp("/phases");
+    expect(await screen.findByRole("heading", { level: 1, name: /Priya$/ }, LAZY)).toBeInTheDocument();
+    expect(document.querySelector('a[href="/phases"]')).toBeNull();
+    unmount();
+    signedIn(true);
+    renderApp("/phases");
+    expect(await screen.findByRole("heading", { level: 1, name: "Test by phase" }, LAZY)).toBeInTheDocument();
   });
 
   it("switches the whole UI to Telugu and Hindi", async () => {
@@ -164,5 +175,14 @@ describe("web-next shell", () => {
     renderApp("/");
     expect(await screen.findByRole("heading", { level: 1, name: /Every lead called back/ })).toBeInTheDocument();
     expect(screen.getAllByRole("link", { name: /Build my agent free/ })[0]).toHaveAttribute("href", "/register");
+  });
+
+  it("has no way back to the old app, and names the page in the browser tab", async () => {
+    signedIn();
+    renderApp("/settings/team");
+    await screen.findByRole("heading", { level: 1, name: "Team" }, LAZY);
+    expect(document.body.textContent).not.toMatch(/old (app|look)/i);
+    expect([...document.querySelectorAll("a")].some((a) => a.href.includes(":5173"))).toBe(false);
+    await waitFor(() => expect(document.title).toBe("Team · Vakta"));
   });
 });

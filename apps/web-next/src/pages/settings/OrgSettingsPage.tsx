@@ -46,9 +46,8 @@ function OrgForm({ org, canEdit }: { org: Org; canEdit: boolean }) {
         )}
       </Field>
       <DetailList
-        columns={3}
+        columns={2}
         items={[
-          { label: t("org.slug"), value: <span className="font-mono text-xs">{org.slug}</span> },
           { label: t("org.recordingsKept"), value: t("org.days", { count: org.recording_retention_days }) },
           { label: t("org.transcriptsKept"), value: t("org.days", { count: org.transcript_retention_days }) },
         ]}

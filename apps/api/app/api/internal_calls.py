@@ -44,11 +44,15 @@ from app.core.errors import AppError
 from app.database.tenant import set_tenant
 from app.modules.agents.models import Agent, AgentVersion
 from app.modules.agents.voice_test import TEST_TICKET_PREFIX
+from app.modules.analysis.models import CallAnalysis
+from app.modules.analysis.service import requeue
 from app.modules.appointments import service as calendar
 from app.modules.billing import service as billing
 from app.modules.calls.costs import UsageItem
 from app.modules.calls.models import Call
-from app.modules.contacts.models import Suppression
+from app.modules.calls.state import TERMINAL
+from app.modules.campaigns.dispatcher import pause_for_voice_outage, requeue_after_outage
+from app.modules.contacts.models import Contact, Suppression
 from app.modules.contacts.service import record_opt_out
 from app.modules.conversations.models import (
     FollowUpTask,
@@ -57,7 +61,8 @@ from app.modules.conversations.models import (
     UsageRecord,
 )
 from app.modules.integrations.events import emit
-from app.modules.knowledge.service import retrieve
+from app.modules.knowledge.service import relevant, retrieve
+from app.modules.platform_admin.alarms import note_problem
 from app.modules.telephony.base import ProviderError
 from app.modules.telephony.callbacks import callback_url
 from app.modules.telephony.processing import START_RECORDING, should_record
@@ -66,6 +71,10 @@ log = logging.getLogger(__name__)
 router = APIRouter(prefix="/internal/v1", tags=["internal"], include_in_schema=False)
 _bearer = HTTPBearer(auto_error=False)
 LIVE = ("answered", "in_progress")
+CUT_SHORT = {
+    "shutdown": "The call was cut short by a restart on our side. Please call them back.",
+    "technical": "The call was cut short by a technical problem. Please call them back.",
+}
 TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
 EndReason = Literal[
@@ -135,14 +144,23 @@ class Ok(BaseModel):
 
 class CallEventIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    type: Literal["disclosures_spoken", "error"]
+    type: Literal["disclosures_spoken", "error", "vendor_problem"]
     detail: Annotated[str, StringConstraints(max_length=300)] = ""
 
 
 @router.post("/calls/{call_id}/events", response_model=Ok)
-async def call_event(
-    body: CallEventIn, call: CallScope, session: SessionDep, settings: SettingsDep, tasks: TasksDep
+async def call_event(  # noqa: PLR0917  (FastAPI dependencies)
+    body: CallEventIn,
+    call: CallScope,
+    session: SessionDep,
+    settings: SettingsDep,
+    tasks: TasksDep,
+    redis: RedisDep,
 ) -> Ok:
+    if body.type == "vendor_problem":  # detail: "sarvam:credits"
+        vendor, _, problem = body.detail.partition(":")
+        await note_problem(redis, vendor, problem)
+        return Ok()
     if body.type == "error":
         log.warning(
             "voice-engine reported an error",
@@ -164,6 +182,14 @@ async def call_event(
 # ---------- transcript, metrics, usage ----------
 
 
+async def _erased(session: SessionDep, call: Call) -> bool:
+    """The person was erased while this call was live: what is said on it is not kept."""
+    contact = await session.get(Contact, call.contact_id) if call.contact_id else None
+    if contact is not None:
+        return contact.status == "erased"
+    return call.direction == "outbound" and call.to_e164 is None
+
+
 class SegmentIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     seq: int = Field(ge=0, le=100_000)
@@ -181,12 +207,16 @@ class SegmentsIn(BaseModel):
 
 
 @router.post("/calls/{call_id}/transcript-segments", response_model=Ok)
-async def transcript_segments(body: SegmentsIn, call: CallScope, session: SessionDep) -> Ok:
+async def transcript_segments(
+    body: SegmentsIn, call: CallScope, session: SessionDep, settings: SettingsDep
+) -> Ok:
     if not body.segments:
         return Ok()
+    erased = await _erased(session, call)
     rows = [
         {"id": uuid.uuid4(), "organization_id": call.organization_id, "call_id": call.id}
         | seg.model_dump()
+        | ({"text": "[erased]"} if erased else {})
         for seg in body.segments
     ]
     result = await session.execute(
@@ -196,6 +226,14 @@ async def transcript_segments(body: SegmentsIn, call: CallScope, session: Sessio
         .returning(TranscriptSegment.id)
     )
     stored = len(result.all())
+    if (
+        stored
+        and call.status in TERMINAL
+        and await session.scalar(select(CallAnalysis.id).where(CallAnalysis.call_id == call.id))
+    ):
+        # The last lines arrived after the call was analysed (the voice-engine retried its
+        # report): analyse again, or the summary would miss how the call ended.
+        await requeue(session, call, settings)
     await session.commit()
     return Ok(stored=stored)
 
@@ -271,12 +309,27 @@ UNITS = {
 
 
 @router.post("/calls/{call_id}/completed", response_model=Ok)
-async def completed(body: CompletedIn, call: CallScope, session: SessionDep) -> Ok:
+async def completed(body: CompletedIn, call: CallScope, session: SessionDep, redis: RedisDep) -> Ok:
     """End of the conversation: why it ended and what it used. Ending the call itself is the
     stream closing (keepCallAlive with nothing after <Stream>: Plivo hangs up); the hangup
-    callback then settles the status as before."""
+    callback then settles the status as before.
+
+    Safe to repeat and to arrive late (the voice-engine retries): the first end reason stays, a
+    metric keeps the largest total reported (each report carries totals, not differences), and
+    an opt-out is saved whatever the state of the call."""
     if call.end_reason is None:
         call.end_reason = body.end_reason
+        if body.end_reason in CUT_SHORT:
+            # The agent said that the team gets back to them: make that true.
+            task = _followup(call, "human_callback", CUT_SHORT[body.end_reason])
+            session.add(task)
+            await emit(
+                session, call.organization_id, "followup.created", {"followup_id": str(task.id)}
+            )
+        if body.end_reason == "vendor_credits":
+            await pause_for_voice_outage(redis)
+            if call.status in TERMINAL:  # the hangup was handled before this report
+                await requeue_after_outage(session, call, datetime.now(UTC))
     if (
         body.end_reason == "opt_out"
         and call.to_e164 is not None
@@ -320,13 +373,14 @@ async def completed(body: CompletedIn, call: CallScope, session: SessionDep) -> 
         )
     stored = 0
     if rows:
+        stmt = insert(UsageRecord).values(rows)
         result = await session.execute(
-            insert(UsageRecord)
-            .values(rows)
-            .on_conflict_do_nothing(
-                index_elements=["call_id", "metric"], index_where=UsageRecord.call_id.isnot(None)
-            )
-            .returning(UsageRecord.id)
+            stmt.on_conflict_do_update(
+                index_elements=["call_id", "metric"],
+                index_where=UsageRecord.call_id.isnot(None),
+                set_={"quantity": stmt.excluded.quantity},
+                where=UsageRecord.quantity < stmt.excluded.quantity,
+            ).returning(UsageRecord.id)
         )
         stored = len(result.all())
     await session.commit()
@@ -556,15 +610,19 @@ async def _retrieve(
 ) -> RetrieveResponse:
     try:
         hits = await retrieve(
-            session, embedder, organization_id=org_id, agent_id=agent_id, query=body.query, k=body.k
+            session,
+            embedder,
+            organization_id=org_id,
+            agent_id=agent_id,
+            queries=[body.query, body.also],
+            k=body.k,
         )
     except EmbeddingError as e:
         raise AppError("embedding_unavailable", str(e), 503) from e
     return RetrieveResponse(
         items=[
             RetrievedOut(document_title=h.document_title, content=h.content, score=h.score)
-            for h in hits
-            if h.score >= settings.knowledge_min_score
+            for h in relevant(hits, settings.knowledge_min_score)
         ]
     )
 

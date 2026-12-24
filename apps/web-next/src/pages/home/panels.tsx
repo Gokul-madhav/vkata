@@ -11,8 +11,8 @@ import { listCampaigns, type CampaignStatus, type CampaignSummary } from "../../
 import { listFollowUps } from "../../api/followups";
 import { BarList, buttonClass, Card, ErrorState, Skeleton, StatusPill, TrendChart, type Tone } from "../../components/kit";
 import { formatPeriod } from "../../lib/analyticsView";
-import { dateTime, pct, seconds } from "../../lib/format";
-import { callStatusTone, useValueLabel } from "../../lib/labels";
+import { dateTime, num, pct, seconds } from "../../lib/format";
+import { callStatusTone, callWho, useValueLabel } from "../../lib/labels";
 import { outcomeTone } from "../../lib/status";
 
 function More({ to, children }: { to: string; children: ReactNode }) {
@@ -60,10 +60,10 @@ export function Numbers({ a }: { a: AnalyticsSummary }) {
   const { t } = useTranslation();
   const x = a.totals;
   const cells = [
-    { label: t("overview.calls"), value: x.calls.toLocaleString() },
+    { label: t("overview.calls"), value: num(x.calls) },
     { label: t("overview.answerRate"), value: pct(x.answer_rate), note: t("analytics.answered", { count: x.answered }) },
     { label: t("overview.avgTalk"), value: seconds(x.avg_duration_s) },
-    { label: t("overview.minutes"), value: (Math.round(x.total_minutes * 10) / 10).toLocaleString() },
+    { label: t("overview.minutes"), value: num(x.total_minutes, 1) },
   ];
   return (
     <Card title={t("home.numbers")} action={<More to="/analytics">{t("home.allAnalytics")}</More>} className="overflow-hidden" bodyClassName="p-0">
@@ -129,12 +129,12 @@ export function RecentCalls() {
                       <span className="sr-only">{t(inbound ? "home.incoming" : "home.outgoing")}</span>
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium">{c.contact_name ?? c.to_masked}</span>
+                      <span className="block truncate text-sm font-medium">{callWho(c, t)}</span>
                       <span className="block truncate text-[13px] text-muted">
-                        {[c.agent_name, dateTime(c.queued_at), c.duration_s ? seconds(c.duration_s) : null].filter(Boolean).join(" · ")}
+                        {[c.agent_name, dateTime(c.called_at), c.duration_s ? seconds(c.duration_s) : null].filter(Boolean).join(" · ")}
                       </span>
                     </span>
-                    {c.analysis_outcome ? (
+                    {c.analysis_outcome && c.analysis_outcome !== "other" ? (
                       <StatusPill tone={outcomeTone(c.analysis_outcome)}>{label(c.analysis_outcome)}</StatusPill>
                     ) : (
                       <StatusPill tone={callStatusTone(c.status)}>{label(c.status)}</StatusPill>
@@ -229,7 +229,7 @@ function CampaignRow({ c }: { c: CampaignSummary }) {
 
 export function Campaigns({ canBuild }: { canBuild: boolean }) {
   const { t } = useTranslation();
-  const q = useQuery({ queryKey: ["campaigns", "all"], queryFn: listCampaigns, staleTime: 60_000 });
+  const q = useQuery({ queryKey: ["campaigns", "all"], queryFn: () => listCampaigns(), staleTime: 60_000 });
   return (
     <Panel title={t("overview.campaigns")} more={<More to="/campaigns">{t("home.seeAll")}</More>} q={q}>
       {({ items }) =>
@@ -268,7 +268,7 @@ export function Agents({ items, canBuild }: { items: AgentSummary[]; canBuild: b
         </h2>
         <More to="/agents">{t("home.allAgents", { count: items.length })}</More>
       </div>
-      <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {items.slice(0, 3).map((a) => (
           <li key={a.id} className="flex flex-col rounded-card border border-line bg-surface p-4 shadow-card">
             <div className="flex items-start gap-3">

@@ -20,7 +20,7 @@ import contextlib
 import logging
 import re
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from fastapi import WebSocket
@@ -40,7 +40,6 @@ from pipecat.frames.frames import (
 )
 from pipecat.observers.base_observer import BaseObserver, FramePushed
 from pipecat.observers.error_observer import ErrorObserver
-from pipecat.observers.user_bot_latency_observer import UserBotLatencyObserver
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker
 from pipecat.processors.aggregators.llm_context import LLMContext
@@ -74,19 +73,30 @@ from voice_engine.conversation import vendor_errors
 from voice_engine.conversation.agent import AgentRuntime
 from voice_engine.conversation.ambient import build_ambient_mixer
 from voice_engine.conversation.control import CallControl, ControlLimits
+from voice_engine.conversation.early_reply import EarlyReplyStopStrategy
+from voice_engine.conversation.opt_out import asks_not_to_be_called
 from voice_engine.conversation.phrases import phrases_for
 from voice_engine.conversation.providers import (
     build_llm,
     build_stt,
     build_tts,
     fallback_choice,
+    prewarm_llm,
     tts_language_update,
 )
-from voice_engine.conversation.reporting import CallReport, ReportSink, Usage, UsageObserver
+from voice_engine.conversation.reply_guide import ReplyLanguageGuide
+from voice_engine.conversation.reporting import (
+    CallReport,
+    ReportSink,
+    TurnLatencyObserver,
+    Usage,
+    UsageObserver,
+)
 from voice_engine.conversation.tools import (
     ToolBackend,
     booking_result,
     knowledge_result,
+    last_caller_words,
     slots_result,
     tools_for,
     voice_system_prompt,
@@ -140,6 +150,15 @@ def turn_start_strategies(settings: VoiceSettings) -> list[Any] | None:
     if settings.barge_in_min_words > 1:
         return [MinWordsUserTurnStartStrategy(min_words=settings.barge_in_min_words)]
     return None
+
+
+def turn_stop_strategy(settings: VoiceSettings) -> SpeechTimeoutUserTurnStopStrategy:
+    kind = (
+        EarlyReplyStopStrategy
+        if settings.early_reply_enabled
+        else SpeechTimeoutUserTurnStopStrategy
+    )
+    return kind(user_speech_timeout=settings.turn_speech_timeout_s)
 
 
 def fixed_speech(text: str, *, append_to_context: bool = True, interruptible: bool = True) -> Frame:
@@ -248,11 +267,7 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
             user_idle_timeout=float(agent.silence_timeout_s),
             user_turn_strategies=UserTurnStrategies(
                 start=turn_start_strategies(settings),
-                stop=[
-                    SpeechTimeoutUserTurnStopStrategy(
-                        user_speech_timeout=settings.turn_speech_timeout_s
-                    )
-                ],
+                stop=[turn_stop_strategy(settings)],
             ),
             # The disclosures can't be talked over (and an early "hello" isn't a turn).
             user_mute_strategies=[MuteUntilFirstBotCompleteUserMuteStrategy()],
@@ -267,7 +282,12 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
     )
     # Multilingual agents: each reply is spoken by its own language's voice (voice_language.py).
     speech_steps: list[Any] = [tts]
+    hearing_steps: list[Any] = [stt]
     if len(agent.languages) > 1:
+        # Which language to answer in is decided here, not left to the LLM (reply_guide.py).
+        guide = ReplyLanguageGuide(agent.languages, agent.language)
+        guide.attach(llm)
+        hearing_steps.append(guide)
 
         def language_changed(language: str) -> None:
             control.phrases = phrases_for(language)
@@ -281,12 +301,13 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
                 initial=agent.language,
                 make_update=lambda language: tts_language_update(agent, language),
                 on_change=language_changed,
+                wanted=lambda: guide.current,
             ),
         )
     pipeline = Pipeline(
         [
             transport.input(),
-            stt,
+            *hearing_steps,
             user_agg,
             llm,
             *speech_steps,
@@ -341,7 +362,8 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
         tool_calls.append("retrieve_knowledge")
         query = str(params.arguments.get("query") or "")[:500]
         try:
-            items = await with_timeout(io.tools.retrieve(query)) if query else []
+            said = last_caller_words(context.get_messages())
+            items = await with_timeout(io.tools.retrieve(query, said)) if query else []
         except (TimeoutError, Exception):
             log.warning("retrieve_knowledge failed or timed out")
             items = []
@@ -398,9 +420,8 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
         await to_browser({"type": "tool", "name": "book_slot", "ok": result["booked"]})
         await params.result_callback(result)
 
-    async def record_opt_out(params: FunctionCallParams) -> None:
+    async def save_opt_out() -> bool:
         nonlocal opted_out
-        tool_calls.append("record_opt_out")
         opted_out = True
         ok = False
         for _attempt in range(2):  # compliance-critical: one retry
@@ -411,6 +432,11 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
             except Exception:
                 log.error("record_opt_out failed")
         await to_browser({"type": "tool", "name": "record_opt_out", "ok": ok})
+        return ok
+
+    async def record_opt_out(params: FunctionCallParams) -> None:
+        tool_calls.append("record_opt_out")
+        ok = await save_opt_out()
         # Never claim it was saved when it wasn't. The end reason `opt_out` still reaches the
         # api at the end of the call, which records the opt-out there as a backstop.
         note = (
@@ -461,7 +487,7 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
 
     # ---------- observers ----------
 
-    latency = UserBotLatencyObserver()
+    latency = TurnLatencyObserver()
     usage_observer = UsageObserver(report)
     errors = ErrorObserver()
     tts_activity = TTSActivityObserver()
@@ -482,8 +508,13 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
     @latency.event_handler("on_latency_breakdown")
     async def on_latency(_obs: Any, breakdown: Any) -> None:
         greeting = str(getattr(breakdown, "measured_from", "") or "").endswith("connected")
+        if greeting and report.turns:
+            return  # after an interruption it is timed from the call's start: not a reply time
         turn = report.add_turn(breakdown, greeting=greeting)
+        log.info("reply time", extra=asdict(turn))
         await to_browser({"type": "latency", "turn": turn.turn_no, "ms": turn.total_ms})
+
+    told: set[str] = set()  # account problems already sent to the api
 
     @errors.event_handler("on_error")
     async def on_error(_obs: Any, event: Any) -> None:
@@ -493,6 +524,11 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
             extra={"processor": event.processor, "usable": event.processor_usable},
         )
         processor = str(event.processor)
+        account = vendor_errors.account_problem(processor, str(event.message))
+        if account and account not in told:
+            told.add(account)
+            with contextlib.suppress(Exception):
+                await io.on_event("vendor_problem", account)
         if credits_exhausted(str(event.message)) and re.search(r"tts|stt", processor.lower()):
             # The vendor's account is empty: the agent can't speak or listen until someone adds
             # credits, and retrying only repeats it. End now with a reason that says so.
@@ -536,6 +572,11 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
         control.on_user_stopped()
         if text:
             await to_browser({"type": "user", "text": text})
+        if not opted_out and asks_not_to_be_called(text):
+            # Saved at once, whatever the LLM does next (it may forget the tool, or the caller
+            # may hang up). Saving it twice is harmless.
+            log.info("the caller asked not to be called again")
+            await save_opt_out()
 
     @user_agg.event_handler("on_user_turn_idle")
     async def on_user_idle(*_args: Any) -> None:
@@ -569,6 +610,8 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
     runner = WorkerRunner(handle_sigint=False)
     await runner.add_workers(worker)
 
+    background: list[asyncio.Task[None]] = []
+
     @transport.event_handler("on_client_connected")
     async def on_connected(*_args: Any) -> None:
         frames: list[Frame] = []
@@ -578,6 +621,8 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
             )
         if agent.greeting:
             frames.append(fixed_speech(agent.greeting))
+            # The greeting is fixed text: use the time it plays to load Claude's prompt.
+            background.append(asyncio.create_task(prewarm_llm(llm, context)))
         else:
             frames.append(LLMRunFrame())
         await queue(*frames)
@@ -600,7 +645,7 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
         await force_end.wait()
         await control.end("shutdown", control.phrases.shutdown_goodbye)
 
-    background = [asyncio.create_task(flush_loop()), asyncio.create_task(watch_shutdown())]
+    background += [asyncio.create_task(flush_loop()), asyncio.create_task(watch_shutdown())]
     try:
         await runner.run()
     finally:
@@ -609,6 +654,10 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
             task.cancel()
         usage = report.finish()
         end_reason = control.end_reason or "caller_hung_up"
+        if opted_out:
+            # Also when the caller hung up first: the API saves the opt-out from this report if
+            # the request during the call did not get through.
+            end_reason = "opt_out"
         sources = {"stt": agent.stt.label, "llm": agent.llm.label, "tts": agent.tts.label}
         for attempt in range(2):
             try:

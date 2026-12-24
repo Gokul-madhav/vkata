@@ -1,6 +1,8 @@
 import { useTranslation } from "react-i18next";
 import { Navigate, Outlet, useLocation, useSearchParams } from "react-router";
 
+import { atLeast, type Role } from "../api/auth";
+import { ButtonLink, EmptyState } from "../components/kit";
 import { useAuth } from "./AuthProvider";
 import { safeNext, withNext } from "./links";
 
@@ -38,6 +40,25 @@ export function RequireAuth() {
 export function RequireOrg() {
   const { org } = useAuth();
   return org ? <Outlet /> : <Navigate to="/onboarding" replace />;
+}
+
+/** Pages for making or changing things: people with a lower role read why they can't use them
+ * (the api refuses them too). */
+export function RequireRole({ minimum }: { minimum: Role }) {
+  const { t } = useTranslation();
+  const { org } = useAuth();
+  if (!org || atLeast(org.role, minimum)) return <Outlet />;
+  return (
+    <EmptyState
+      title={t("access.title")}
+      body={t("access.body", { role: t(`roles.${org.role}`), needed: t(`roles.${minimum}`) })}
+      action={
+        <ButtonLink to="/" variant="secondary">
+          {t("access.home")}
+        </ButtonLink>
+      }
+    />
+  );
 }
 
 /** Sign-in pages: an already signed-in user skips them (to `?next=` when given). */

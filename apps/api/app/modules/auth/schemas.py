@@ -24,7 +24,9 @@ class RegisterRequest(BaseModel):
     email: Email
     password: Password
     full_name: FullName
-    organization_name: OrgName
+    # Left out by somebody who was invited to a team: they join that business instead.
+    organization_name: OrgName | None = None
+    invite_token: Token | None = None
 
 
 class FirebaseSignIn(BaseModel):
@@ -34,6 +36,7 @@ class FirebaseSignIn(BaseModel):
     id_token: Annotated[str, StringConstraints(min_length=20, max_length=4096)]
     full_name: FullName | None = None
     organization_name: OrgName | None = None
+    invite_token: Token | None = None  # as in RegisterRequest
     # Only used when Firebase knows no email (phone sign-in).
     email: Email | None = None
 

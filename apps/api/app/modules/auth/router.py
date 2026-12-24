@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from fastapi import APIRouter, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Request, Response, status
 from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
     CurrentUser,
@@ -31,6 +32,7 @@ from app.core.security import (
     verify_password,
 )
 from app.core.settings import ApiSettings
+from app.database.tenant import set_tenant
 from app.modules.audit import service as audit
 from app.modules.audit.actions import (
     EMAIL_VERIFIED,
@@ -55,7 +57,8 @@ from app.modules.auth.schemas import (
     UserOut,
     VerifyEmailRequest,
 )
-from app.modules.members.models import OrganizationMember
+from app.modules.members.models import Invitation, OrganizationMember
+from app.modules.members.repository import invitation_status
 from app.modules.organizations.models import Organization
 from app.modules.organizations.service import create_organization
 
@@ -108,6 +111,23 @@ def _refresh_cookie(request: Request, settings: ApiSettings) -> str | None:
     return request.cookies.get(settings.refresh_cookie_name)
 
 
+async def _is_invited(session: AsyncSession, token: str | None, email: str | None) -> bool:
+    """A waiting invitation for this email: the new account needs no business of its own. It
+    joins the team in the next step (POST /invitations/accept)."""
+    if not token or not email:
+        return False
+    digest = token_hash(token)
+    await set_tenant(session, invite_token_hash=digest)
+    inv = (
+        await session.execute(select(Invitation).where(Invitation.token_hash == digest))
+    ).scalar_one_or_none()
+    return (
+        inv is not None
+        and invitation_status(inv, service.now()) == "pending"
+        and inv.email.lower() == email.lower()
+    )
+
+
 @router.post("/register", response_model=AuthTokens, status_code=status.HTTP_201_CREATED)
 async def register(
     body: RegisterRequest,
@@ -121,6 +141,16 @@ async def register(
     _password_login_on(settings)
     await rate_limit.hit(redis, Limit.parse("signup_ip", settings.rate_signup_ip), _ip(request))
     check_password(body.password, body.email)
+    if body.organization_name is None and not await _is_invited(
+        session, body.invite_token, body.email
+    ):
+        raise AppError(
+            "invitation_email_mismatch" if body.invite_token else "organization_name_needed",
+            "Use the email address the invitation was sent to."
+            if body.invite_token
+            else "Enter the name of your organization.",
+            422,
+        )
     exists = await session.scalar(select(User.id).where(User.email == body.email))
     if exists is not None:
         raise AppError("email_taken", "An account with this email already exists", 409)
@@ -132,15 +162,17 @@ async def register(
         await session.flush()
     except IntegrityError as e:  # concurrent signup with the same email
         raise AppError("email_taken", "An account with this email already exists", 409) from e
-    org, _ = await create_organization(
-        session, owner=user, name=body.organization_name, request=request
-    )
+    org = None
+    if body.organization_name is not None:
+        org, _ = await create_organization(
+            session, owner=user, name=body.organization_name, request=request
+        )
     audit.record(
         session,
         action=REGISTERED,
         entity_type="user",
         entity_id=user.id,
-        organization_id=org.id,
+        organization_id=org.id if org else None,
         actor_user_id=user.id,
         request=request,
     )
@@ -197,7 +229,7 @@ NO_PASSWORD = "!firebase"  # noqa: S105
 
 
 @router.post("/firebase", response_model=AuthTokens)
-async def firebase_sign_in(  # noqa: PLR0912  (one branch per account case)
+async def firebase_sign_in(  # noqa: PLR0912, PLR0915  (one branch per account case)
     body: FirebaseSignIn,
     request: Request,
     response: Response,
@@ -220,7 +252,7 @@ async def firebase_sign_in(  # noqa: PLR0912  (one branch per account case)
     created = False
     if user is None and fb.email:
         user = (
-            await session.execute(select(User).where(User.email == fb.email))
+            await session.execute(select(User).where(User.email == fb.email).with_for_update())
         ).scalar_one_or_none()
         if user is not None:
             if user.firebase_uid is not None:
@@ -237,9 +269,18 @@ async def firebase_sign_in(  # noqa: PLR0912  (one branch per account case)
                     409,
                 )
             user.firebase_uid = fb.uid
+            # Nobody had proved this email, so somebody else may have made the account: only the
+            # person signing in now keeps access. A new password hash also ends reset links.
+            unproved = user.email_verified_at is None
+            if unproved:
+                user.password_hash = NO_PASSWORD
+                user.password_changed_at = service.now()
+                user.session_version += 1
+                await service.revoke_all_for_user(session, user.id)
             audit.record(
                 session, action=FIREBASE_LINKED, entity_type="user", entity_id=user.id,
-                actor_user_id=user.id, after={"provider": fb.provider}, request=request,
+                actor_user_id=user.id, request=request,
+                after={"provider": fb.provider, "old_password_and_sessions_ended": unproved},
             )  # fmt: skip
     if user is None:
         email = fb.email or body.email
@@ -249,6 +290,8 @@ async def firebase_sign_in(  # noqa: PLR0912  (one branch per account case)
             "full_name": full_name,
             "organization_name": body.organization_name,
         }
+        if body.organization_name is None and await _is_invited(session, body.invite_token, email):
+            del given["organization_name"]
         missing = [k for k, v in given.items() if not v]
         if missing:
             raise AppError(
@@ -257,7 +300,7 @@ async def firebase_sign_in(  # noqa: PLR0912  (one branch per account case)
                 422,
                 details={"missing": missing, "email": fb.email, "full_name": fb.name},
             )
-        assert email and full_name and body.organization_name  # noqa: S101  (checked above)
+        assert email and full_name  # noqa: S101  (checked above)
         if fb.email is None:
             taken = await session.scalar(select(User.id).where(User.email == email))
             if taken is not None:
@@ -278,12 +321,14 @@ async def firebase_sign_in(  # noqa: PLR0912  (one branch per account case)
             await session.flush()
         except IntegrityError as e:  # the same person signing up twice at once
             raise AppError("email_taken", "An account with this email already exists", 409) from e
-        org, _ = await create_organization(
-            session, owner=user, name=body.organization_name, request=request
-        )
+        org = None
+        if body.organization_name is not None:
+            org, _ = await create_organization(
+                session, owner=user, name=body.organization_name, request=request
+            )
         audit.record(
             session, action=REGISTERED, entity_type="user", entity_id=user.id,
-            organization_id=org.id, actor_user_id=user.id,
+            organization_id=org.id if org else None, actor_user_id=user.id,
             after={"provider": fb.provider}, request=request,
         )  # fmt: skip
         created = True
@@ -293,6 +338,11 @@ async def firebase_sign_in(  # noqa: PLR0912  (one branch per account case)
         user.phone_e164 = fb.phone
     if fb.email_verified and fb.email == user.email.lower() and user.email_verified_at is None:
         user.email_verified_at = service.now()
+        # First proof of the email: sessions from before it may be somebody else's.
+        user.password_hash = NO_PASSWORD
+        user.password_changed_at = service.now()
+        user.session_version += 1
+        await service.revoke_all_for_user(session, user.id)
     user.last_login_at = service.now()
     if not created:
         audit.record(
@@ -353,12 +403,22 @@ async def logout(request: Request, session: SessionDep, settings: SettingsDep) -
 
 @router.post("/verify-email", status_code=status.HTTP_204_NO_CONTENT)
 async def verify_email(
-    body: VerifyEmailRequest, request: Request, session: SessionDep, settings: SettingsDep
+    body: VerifyEmailRequest,
+    user: CurrentUser,
+    request: Request,
+    session: SessionDep,
+    settings: SettingsDep,
 ) -> None:
+    """Only for the person signed in to that account. Anybody can type somebody else's address
+    when signing up: a click by the address's real owner must not confirm that account."""
     claims = decode_token(settings, "verify_email", body.token)
-    user = await session.get(User, claims.user_id)
-    if user is None:
-        raise AppError("invalid_or_expired_link", "This link is invalid or expired", 400)
+    if claims.user_id != user.id:
+        raise AppError(
+            "link_for_another_account",
+            "This link belongs to another Vakta account. Sign in to that account, then open the "
+            "link again. If you didn't create it, ignore the email.",
+            403,
+        )
     if user.email_verified_at is not None:
         return  # already verified: clicking the link twice is harmless
     if not service.verify_fp_matches(settings, user, claims.raw.get("fp")):
@@ -389,8 +449,10 @@ async def forgot_password(
     settings: SettingsDep,
     redis: RedisDep,
     email_sender: EmailDep,
+    background: BackgroundTasks,
 ) -> None:
-    """Always 204, whether or not the account exists (no account enumeration)."""
+    """Always 204, whether or not the account exists (no account enumeration). The email goes out
+    after the answer: waiting for the mail server would show by the time taken that it does."""
     _password_login_on(settings)
     await rate_limit.hit(redis, Limit.parse("reset_ip", settings.rate_reset_ip), _ip(request))
     await rate_limit.hit(redis, Limit.parse("reset_email", settings.rate_reset_email), body.email)
@@ -398,7 +460,7 @@ async def forgot_password(
         await session.execute(select(User).where(User.email == body.email))
     ).scalar_one_or_none()
     if user is not None and user.is_active:
-        await service.send_reset_email(settings, email_sender, user)
+        background.add_task(service.send_reset_email, settings, email_sender, user)
 
 
 @router.post("/reset-password", status_code=status.HTTP_204_NO_CONTENT)
@@ -423,12 +485,19 @@ async def reset_password(
     user.password_hash = hash_password(body.password)
     user.password_changed_at = service.now()
     user.session_version += 1
-    # A reset proves control of the inbox.
-    user.email_verified_at = user.email_verified_at or service.now()
+    # A reset proves control of the inbox. When nobody had proved it before, somebody else may have
+    # made this account with a phone or Google sign-in: only the inbox's owner keeps access.
+    first_proof = user.email_verified_at is None
+    removed = first_proof and user.firebase_uid is not None
+    if first_proof:
+        user.firebase_uid = None
+        user.phone_e164 = None
+        user.email_verified_at = service.now()
     await service.revoke_all_for_user(session, user.id)  # sign out every device
     audit.record(
         session, action=PASSWORD_RESET, entity_type="user", entity_id=user.id,
         actor_user_id=user.id, request=request,
+        after={"email_first_proved": first_proof, "old_sign_in_removed": removed},
     )  # fmt: skip
     await session.commit()
 

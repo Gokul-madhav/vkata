@@ -6,6 +6,7 @@ import pytest
 
 from voice_engine.conversation.vendor_errors import (
     END_REASON,
+    account_problem,
     credits_detail,
     credits_exhausted,
     vendor_of,
@@ -25,6 +26,7 @@ SARVAM = (
         "Insufficient balance on account",
         "HTTP 402 Payment Required",
         "You are out of credits",
+        "No credits available.",  # Sarvam, 2026-12-23
     ],
 )
 def test_credit_problems_are_recognised(message: str) -> None:
@@ -43,6 +45,24 @@ def test_credit_problems_are_recognised(message: str) -> None:
 )
 def test_other_errors_are_not_credit_problems(message: str) -> None:
     assert not credits_exhausted(message)
+
+
+@pytest.mark.parametrize(
+    ("processor", "message", "told"),
+    [
+        ("SarvamTTSService#0", SARVAM, "sarvam:credits"),
+        ("SarvamSTTService#0", "server rejected WebSocket connection: HTTP 403", "sarvam:signin"),
+        ("AnthropicLLMService#0", "401 authentication_error: invalid x-api-key", "claude:signin"),
+        ("AnthropicLLMService#0", "Your credit balance is too low", "claude:credits"),
+        ("AnthropicLLMService#0", "529 overloaded_error", None),
+        ("SarvamTTSService#0", "Rate limit exceeded", None),
+        ("SileroVAD#0", "401", None),
+    ],
+)
+def test_the_operator_is_told_about_our_account(
+    processor: str, message: str, told: str | None
+) -> None:
+    assert account_problem(processor, message) == told
 
 
 def test_vendor_and_detail() -> None:

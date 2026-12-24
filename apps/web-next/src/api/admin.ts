@@ -45,6 +45,20 @@ export interface AdminOrgDetail {
   org: AdminOrg;
   profile: ComplianceProfile;
   numbers: PhoneNumber[];
+  refunds: AdminRefund[];
+}
+
+/** A purchase paid back through Razorpay, in part or in full. */
+export interface AdminRefund {
+  id: string;
+  kind: string;
+  pack: string;
+  credits: number;
+  credits_taken_back: number;
+  amount_paise: number;
+  refunded_paise: number;
+  refunded_at: string;
+  payment_id: string | null;
 }
 
 export interface AdminNumber extends PhoneNumber {
@@ -86,6 +100,8 @@ export interface NumberChange {
   a2p_declared?: boolean;
   dlt_header_status?: HeaderStatus;
   status?: "active" | "inactive";
+  /** Needed to reject: the business reads it. */
+  reason?: string;
 }
 
 const A = "/api/v1/admin";
@@ -100,6 +116,8 @@ export const reviewCompliance = (
   body: {
     kyc_status?: KycStatus;
     a2p_declaration_status?: "not_declared" | "confirmed";
+    /** Needed to reject: the business reads it. */
+    reason?: string;
   },
 ) =>
   apiRequest<ComplianceProfile>("PATCH", `${A}/orgs/${id}/compliance`, {

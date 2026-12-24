@@ -12,7 +12,9 @@ from sqlalchemy import or_, select
 
 from app.api.deps import Admin, Manager, SessionDep, SettingsDep, TasksDep, Viewer
 from app.common.pagination import Page, PageParams, apply_keyset, page_params, split_page
+from app.common.tasks import TaskQueue, try_enqueue
 from app.modules.contacts import service
+from app.modules.contacts.import_files import CLEAN_FILES
 from app.modules.contacts.models import ConsentRecord, Contact, ContactTag, Suppression
 from app.modules.contacts.schemas import (
     ConsentCreate,
@@ -22,10 +24,13 @@ from app.modules.contacts.schemas import (
     ContactOut,
     ContactSummary,
     ContactUpdate,
+    EraseResult,
     OptOutRequest,
     OptOutResult,
+    PhoneIn,
     SuppressionCreate,
     SuppressionOut,
+    SuppressionRemove,
     TagCount,
     TimelineItem,
 )
@@ -128,6 +133,13 @@ async def delete_contact(
     return Response(status_code=204)
 
 
+def _delete_files(tasks: TaskQueue, org_id: uuid.UUID, recordings: list[uuid.UUID]) -> None:
+    """Now if the queue answers, else within the hour (worker task telephony.retention)."""
+    if recordings:
+        try_enqueue(tasks, PURGE_RECORDINGS, str(org_id), *map(str, recordings))
+    try_enqueue(tasks, CLEAN_FILES, str(org_id))
+
+
 @router.post("/contacts/{contact_id}/erase", status_code=204)
 async def erase_contact(
     contact_id: uuid.UUID, ctx: Admin, session: SessionDep, tasks: TasksDep, request: Request
@@ -137,9 +149,20 @@ async def erase_contact(
     contact = await service.get_contact(session, ctx, contact_id, lock=True)
     recordings = await service.erase_contact(session, ctx, contact, request)
     await session.commit()
-    if recordings:
-        tasks.enqueue(PURGE_RECORDINGS, str(ctx.organization_id), *map(str, recordings))
+    _delete_files(tasks, ctx.organization_id, recordings)
     return Response(status_code=204)
+
+
+@router.post("/contacts/erase-by-phone", response_model=EraseResult)
+async def erase_by_phone(
+    body: PhoneIn, ctx: Admin, session: SessionDep, tasks: TasksDep, request: Request
+) -> EraseResult:
+    """A person asks to be erased and their contact is not in the list any more (deleted
+    earlier, or only a lead or a call). Permanent; the number stays on the do-not-call list."""
+    found, recordings = await service.erase_by_phone(session, ctx, body.phone, request)
+    await session.commit()
+    _delete_files(tasks, ctx.organization_id, recordings)
+    return EraseResult(found=found)
 
 
 @router.get("/contacts/{contact_id}/timeline", response_model=list[TimelineItem])
@@ -233,10 +256,14 @@ async def add_suppression(
     return result
 
 
-@router.delete("/suppressions/{suppression_id}", status_code=204)
+@router.post("/suppressions/{suppression_id}/remove", status_code=204)
 async def remove_suppression(
-    suppression_id: uuid.UUID, ctx: Admin, session: SessionDep, request: Request
+    suppression_id: uuid.UUID,
+    body: SuppressionRemove,
+    ctx: Admin,
+    session: SessionDep,
+    request: Request,
 ) -> Response:
-    await service.remove_suppression(session, ctx, suppression_id, request)
+    await service.remove_suppression(session, ctx, suppression_id, body.reason, request)
     await session.commit()
     return Response(status_code=204)

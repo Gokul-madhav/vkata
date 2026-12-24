@@ -10,11 +10,12 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import uuid
+from datetime import datetime
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from sqlalchemy import ColumnElement, exists, func, or_, select
+from sqlalchemy import ColumnElement, case, exists, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
@@ -33,14 +34,15 @@ from app.core.settings import ApiSettings
 from app.modules.agents.models import AgentVersion
 from app.modules.analysis.models import CallAnalysis
 from app.modules.analytics.filters import CallFilters, call_filters
+from app.modules.analytics.service import answer_counts
 from app.modules.appointments.models import Appointment
 from app.modules.appointments.service import load_org
 from app.modules.audit import actions
 from app.modules.audit.service import record
 from app.modules.calls.costs import UsageItem, call_cost
-from app.modules.calls.explain import why_not_called
+from app.modules.calls.explain import called_at, why_not_called
 from app.modules.calls.models import (
-    ACTIVE_STATUSES,
+    IN_FLIGHT_STATUSES,
     Call,
     CallEvent,
     CallWebhookEvent,
@@ -70,7 +72,7 @@ from app.modules.calls.schemas import (
     WebhookOut,
 )
 from app.modules.calls.test_call import place_test_call
-from app.modules.campaigns.models import Campaign
+from app.modules.campaigns.models import Campaign, CampaignContact
 from app.modules.contacts.models import Contact
 from app.modules.conversations.models import (
     FollowUpTask,
@@ -85,7 +87,7 @@ router = APIRouter(tags=["calls"])
 RECORDING_LINK_S = 300
 
 
-def _summary(c: Call) -> CallSummary:
+def _summary(c: Call, due: datetime | None = None) -> CallSummary:
     return CallSummary(
         id=c.id,
         campaign_id=c.campaign_id,
@@ -97,6 +99,7 @@ def _summary(c: Call) -> CallSummary:
         status=c.status,
         outcome=c.outcome,
         queued_at=c.queued_at,
+        called_at=called_at(c, due),
         answered_at=c.answered_at,
         ended_at=c.ended_at,
         duration_s=c.duration_s,
@@ -149,7 +152,10 @@ async def _usage_by_call(
 
 
 SORTS = {
-    "queued_at": Call.queued_at,
+    "queued_at": case(  # the time the list shows: explain.called_at
+        (Call.status == "queued", func.greatest(Call.queued_at, CampaignContact.next_attempt_at)),
+        else_=func.coalesce(Call.dispatched_at, Call.ended_at, Call.queued_at),
+    ),
     "duration": Call.duration_s,
     "status": Call.status,
 }
@@ -162,7 +168,7 @@ GOOD_OUTCOMES = ("interested", "meeting_scheduled")
 def _view(name: str) -> ColumnElement[bool]:
     """The quick views of the calls page."""
     if name == "live":
-        return Call.status.in_(ACTIVE_STATUSES)
+        return Call.status.in_(IN_FLIGHT_STATUSES)  # a queued call is not live yet
     if name == "interested":
         ca = aliased(CallAnalysis)
         return exists().where(ca.call_id == Call.id, ca.outcome.in_(GOOD_OUTCOMES))
@@ -210,13 +216,18 @@ async def call_views(
                 *(func.count().filter(_view(n)) for n in names),
                 func.count().filter(Call.answered_at.is_not(None)),
                 func.coalesce(func.sum(Call.duration_s), 0),
+                *answer_counts(),
             )
             .select_from(Call)
             .where(*cond)
         )
     ).one()
     keys = ("all", *names, "answered", "talk_s")
-    return CallViews(**{k: int(v) for k, v in zip(keys, row, strict=True)})
+    *numbers, picked_up, dialled = (int(v) for v in row)
+    return CallViews(
+        **dict(zip(keys, numbers, strict=True)),
+        answer_rate=round(picked_up / dialled, 4) if dialled else None,
+    )
 
 
 @router.get("/calls", response_model=CallPage)
@@ -249,11 +260,13 @@ async def list_calls(
             CallAnalysis.buying_intent,
             CallAnalysis.sentiment,
             CallAnalysis.summary,
+            CampaignContact.next_attempt_at,
         )
         .outerjoin(Contact, Contact.id == Call.contact_id)
         .outerjoin(Campaign, Campaign.id == Call.campaign_id)
         .outerjoin(AgentVersion, AgentVersion.id == Call.agent_version_id)
         .outerjoin(CallAnalysis, CallAnalysis.call_id == Call.id)
+        .outerjoin(CampaignContact, CampaignContact.id == Call.campaign_contact_id)
         .where(*cond)
         .order_by(order, Call.id)
         .offset((page - 1) * page_size)
@@ -263,7 +276,7 @@ async def list_calls(
     usage = await _usage_by_call(session, [r[0].id for r in rows])
     items = [
         CallListItem(
-            **_summary(c).model_dump(),
+            **_summary(c, due).model_dump(),
             contact_name=person or None,
             campaign_name=campaign_name,
             agent_id=agent_id,
@@ -274,8 +287,9 @@ async def list_calls(
             cost_inr=cost.total_inr if (cost := _cost(settings, c, usage[c.id])) else None,
             summary=text or None,
             reason=why_not_called(c),
+            hangup_cause=c.hangup_cause,
         )
-        for c, person, campaign_name, agent_id, agent_name, outcome, intent, mood, text in rows
+        for c, person, campaign_name, agent_id, agent_name, outcome, intent, mood, text, due in rows
     ]
     return CallPage(items=items, total=total, page=page, page_size=page_size)
 
@@ -285,6 +299,11 @@ async def get_call(
     call_id: uuid.UUID, ctx: Viewer, session: SessionDep, settings: SettingsDep
 ) -> CallDetail:
     call = await _get_call(session, ctx.organization_id, call_id)
+    job = (
+        await session.get(CampaignContact, call.campaign_contact_id)
+        if call.campaign_contact_id
+        else None
+    )
     events = (
         await session.execute(
             select(CallEvent)
@@ -346,7 +365,7 @@ async def get_call(
     campaign = await session.get(Campaign, call.campaign_id) if call.campaign_id else None
     version = await session.get(AgentVersion, call.agent_version_id)
     return CallDetail(
-        **_summary(call).model_dump(),
+        **_summary(call, job.next_attempt_at if job else None).model_dump(),
         contact=NamedRef(id=contact.id, name=contact.name or "(no name)") if contact else None,
         campaign=NamedRef(id=campaign.id, name=campaign.name) if campaign else None,
         agent=AgentRef(id=version.agent_id, name=version.name, version_no=version.version_no)

@@ -32,7 +32,7 @@ function Fact({ icon, label, value, note }: { icon: ReactNode; label: string; va
   );
 }
 
-function Credits({ b, d, onPlans }: { b: Billing; d: BillingDetails; onPlans: () => void }) {
+function Credits({ b, d, canBuy, onPlans }: { b: Billing; d: BillingDetails; canBuy: boolean; onPlans: () => void }) {
   const { t } = useTranslation();
   const label = useValueLabel();
   const [now] = useState(() => Date.now());
@@ -44,7 +44,8 @@ function Credits({ b, d, onPlans }: { b: Billing; d: BillingDetails; onPlans: ()
   const width = (n: number) => `${total > 0 ? Math.min(100, (n / total) * 100) : 0}%`;
 
   const end = new Date(b.period_end).getTime();
-  const days = (now - new Date(b.period_start).getTime()) / DAY;
+  // From the first use: days before the business started would make the pace look tiny.
+  const days = (now - new Date(d.first_use_at ?? b.period_start).getTime()) / DAY;
   const pace = days >= 3 ? d.used_credits / days : null; // the first days say too little
   const outAt = pace ? now + (left / pace) * DAY : Infinity;
   const paceNote =
@@ -52,9 +53,9 @@ function Credits({ b, d, onPlans }: { b: Billing; d: BillingDetails; onPlans: ()
       ? t("billing.paceEarly")
       : left === 0
         ? undefined
-        : outAt < end
+        : outAt < (free ? now + 365 * DAY : end)
           ? t("billing.paceOut", { date: dateOnly(new Date(outAt).toISOString()) })
-          : t("billing.paceOk");
+          : t(free ? "billing.paceOkFree" : "billing.paceOk");
   const legend = [
     { key: "calls", text: t("billing.usedCalls"), n: calls, dot: "bg-series-1" },
     { key: "other", text: t("billing.usedOther"), n: other, dot: "bg-series-2" },
@@ -66,7 +67,7 @@ function Credits({ b, d, onPlans }: { b: Billing; d: BillingDetails; onPlans: ()
         <div>
           <p className="text-sm text-muted">{t(free ? "billing.creditsLeftFree" : "billing.creditsLeft")}</p>
           <p className="mt-1 text-4xl font-semibold tracking-tight tabular-nums">
-            {credits(left)} <span className="text-lg font-normal text-muted">{t("billing.ofTotal", { n: num(total) })}</span>
+            {num(left, 1)} <span className="text-lg font-normal text-muted">{t("billing.ofTotal", { n: num(total) })}</span>
           </p>
           <p className="mt-1 text-sm text-muted">{t("billing.includes", { plan: num(d.plan_credits), bought: num(d.bought_credits) })}</p>
           {free && d.plan_credits === 0 && <p className="mt-1 text-sm text-muted">{t("billing.firstOnly")}</p>}
@@ -76,7 +77,7 @@ function Credits({ b, d, onPlans }: { b: Billing; d: BillingDetails; onPlans: ()
             {t("billing.plan", { name: b.plan.name })}
             <StatusPill tone={b.status === "cancelled" || b.status === "past_due" ? "bad" : "ok"}>{label(b.status)}</StatusPill>
           </p>
-          <Button onClick={onPlans}>{t("billing.buyCredits")}</Button>
+          {canBuy ? <Button onClick={onPlans}>{t("billing.buyCredits")}</Button> : <p className="max-w-56 text-xs text-muted sm:text-right">{t("buy.adminsOnly")}</p>}
         </div>
       </div>
       <div
@@ -136,7 +137,7 @@ function Limit({ label, m }: { label: string; m: Meter }) {
   );
 }
 
-function Overview({ b, d, go }: { b: Billing; d: BillingDetails; go: (t: Tab) => void }) {
+function Overview({ b, d, canBuy, go }: { b: Billing; d: BillingDetails; canBuy: boolean; go: (t: Tab) => void }) {
   const { t } = useTranslation();
   const total = d.plan_credits + d.bought_credits;
   const low = !b.blocked && total > 0 && (total - d.used_credits) / total <= 0.2;
@@ -145,7 +146,7 @@ function Overview({ b, d, go }: { b: Billing; d: BillingDetails; go: (t: Tab) =>
     <div className="flex flex-col gap-5">
       {b.blocked_message && <Notice tone="warn" title={t("billing.paused")} lines={[b.blocked_message, t("billing.pausedNote")]} />}
       {low && <Notice tone="warn" title={t("billing.low")} lines={[t("billing.lowBody")]} />}
-      <Credits b={b} d={d} onPlans={() => go("plans")} />
+      <Credits b={b} d={d} canBuy={canBuy} onPlans={() => go("plans")} />
       <div className="grid items-start gap-5 lg:grid-cols-5">
         <div className="lg:col-span-3">
           <ShareTable title={t("billing.where")} rows={rows} total={d.used_credits} empty={t("billing.nothing")} />
@@ -221,7 +222,7 @@ export function BillingPage() {
         ) : tab === "plans" ? (
           <PlansTab b={b} d={d} isOwner={isOwner} isAdmin={isAdmin} />
         ) : (
-          <Overview b={b} d={d} go={go} />
+          <Overview b={b} d={d} canBuy={isAdmin} go={go} />
         )}
       </Tabs>
     </>

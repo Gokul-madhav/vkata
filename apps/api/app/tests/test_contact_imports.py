@@ -83,11 +83,11 @@ async def test_preview_reports_every_row_problem_without_writing(
     body = r.json()
     assert body["counts"] == {"total": 7, "create": 2, "update": 0, "skip": 2, "error": 3}
     problems = {row["row"]: row["errors"] for row in body["rows"] if row["errors"]}
-    assert problems[2] == ["Email address is not valid"]
-    assert problems[3] == ["Not a valid Indian phone number."]
-    assert problems[4] == ["Same number as row 1"]
-    assert problems[5] == ["Already a contact (skipped)"]
-    assert problems[6] == ["On the suppression list (opted out or erased)"]
+    assert problems[3] == ["Email address is not valid"]
+    assert problems[4] == ["Not a valid Indian phone number."]
+    assert problems[5] == ["Same number as row 2"]
+    assert problems[6] == ["Already a contact (skipped)"]
+    assert problems[7] == ["On the suppression list (opted out or erased)"]
     async with engine.connect() as conn:
         assert (await conn.execute(text("SELECT count(*) FROM contacts"))).scalar_one() == 1
 
@@ -161,9 +161,18 @@ async def test_import_job_creates_contacts_consent_and_an_error_report(
     assert r.status_code == 200 and "attachment" in r.headers["content-disposition"]
     rows = list(csv.reader(io.StringIO(r.content.decode("utf-8-sig"))))
     assert rows[0][:3] == ["row", "result", "problem"]
-    assert [x[0] for x in rows[1:]] == ["2", "3", "4", "5", "6"]
+    assert [x[0] for x in rows[1:]] == ["3", "4", "5", "6", "7"]
+
+    # The file is gone, and the wizard says so.
+    key = f"orgs/{org.id}/contact-imports/{imp['id']}"
+    assert not storage.exists(f"{key}/source.csv") and storage.exists(f"{key}/errors.csv")
+    r = await client.post(
+        f"{API}/contact-imports/{imp['id']}/preview", json={"mapping": MAPPING}, headers=org.h
+    )
+    assert r.status_code == 410 and "Upload it again" in r.json()["error"]["message"]
 
     # Running the job again (a redelivered task) creates nothing new.
+    storage.put_bytes(f"{key}/source.csv", CSV.encode())
     async with engine.begin() as conn:
         await conn.execute(
             text("UPDATE contact_imports SET status = 'importing' WHERE id = :i"), {"i": imp["id"]}
@@ -183,9 +192,28 @@ def test_error_report_neutralises_formulas() -> None:
     report = error_report(
         ["Mobile", "Name"],
         [["1", "=cmd|' /C calc'!A0"]],
-        [Row(number=1, errors=["Not a valid Indian phone number."], action="error")],
+        [Row(number=2, errors=["Not a valid Indian phone number."], action="error")],
     ).decode("utf-8-sig")
     assert "'=cmd" in report
+
+
+def test_an_unknown_language_says_which_ones_we_know() -> None:
+    from app.modules.contacts.imports import Row, _check_optional  # noqa: PLC0415
+
+    row = Row(number=2)
+    _check_optional(row, {"language": "Klingon"})
+    names = (
+        "English, Hindi, Telugu, Tamil, Kannada, Malayalam, Bengali, Marathi, Gujarati, "
+        "Punjabi or Odia"
+    )
+    assert row.errors == [f"We don't know this language. Write {names}"]
+    for name in names.replace(" or", ",").split(", "):  # everything it offers is accepted
+        listed = Row(number=9)
+        _check_optional(listed, {"language": name})
+        assert listed.errors == []
+    good = Row(number=3)
+    _check_optional(good, {"language": "telugu"})
+    assert good.errors == [] and good.values["language"] == "te-IN"
 
 
 def test_xlsx_numbers_are_read_as_phone_numbers() -> None:

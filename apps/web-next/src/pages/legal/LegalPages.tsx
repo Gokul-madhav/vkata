@@ -4,11 +4,12 @@ import { useEffect, type ReactNode } from "react";
 import { Link } from "react-router";
 
 import { Wordmark } from "../../components/kit";
-import { PACKS } from "../landing/copy";
+import { CREDITS_RULE, NUMBER_RULE, PACKS } from "../landing/copy";
 import { INBOUND_ADDON, PLANS } from "../landing/details";
 import "../landing/landing.css";
-import { COMPANY, MISSING, UPDATED } from "./company";
-import { ABOUT, CONTACT_PAGE, DELIVERY, PRICING, PRIVACY, REFUNDS, TERMS, type Block, type Doc } from "./content";
+import { COMPANY, UPDATED } from "./company";
+import { ABOUT, CONTACT_PAGE, DELIVERY, PRICING, PRIVACY, REFUNDS, TERMS, type Block, type Doc, type Line } from "./content";
+import { CompanyReminder } from "./CompanyReminder";
 import { PublicFooter } from "./PublicFooter";
 
 const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
@@ -16,10 +17,17 @@ const linkClass = "text-[var(--lp-warm)] underline underline-offset-2 hover:text
 
 function Value({ k }: { k: string }) {
   const value = (COMPANY as Record<string, string>)[k];
-  if (!value) return <mark className="rounded bg-amber-300 px-1.5 py-0.5 text-black">{`[${MISSING[k] ?? k}: to be added]`}</mark>;
+  if (!value) return null; // lineText() leaves such lines out
   if (k === "email") return <a className={linkClass} href={`mailto:${value}`}>{value}</a>;
   if (k === "phone") return <a className={linkClass} href={`tel:${value.replace(/[^\d+]/g, "")}`}>{value}</a>;
   return value;
+}
+
+/** The text of a line, or null when it needs a company detail that is not filled in yet. */
+function lineText(line: Line): string | null {
+  const versions = typeof line === "string" ? [line] : line.any;
+  const filled = (v: string) => [...v.matchAll(/\{(\w+)\}/g)].every((m) => (COMPANY as Record<string, string>)[m[1] ?? ""]);
+  return versions.find(filled) ?? null;
 }
 
 /** Prints `{key}` company values and `[[/path|words]]` links. */
@@ -34,13 +42,16 @@ function Rich({ text }: { text: string }) {
   });
 }
 
+const isList = (b: Block): b is readonly Line[] => Array.isArray(b);
+
 function BlockView({ block }: { block: Block }) {
-  if (typeof block === "string") return <p><Rich text={block} /></p>;
+  if (!isList(block)) {
+    const text = lineText(block);
+    return text && <p><Rich text={text} /></p>;
+  }
   return (
     <ul className="list-disc space-y-2 pl-5">
-      {block.map((item) => (
-        <li key={item}><Rich text={item} /></li>
-      ))}
+      {block.map(lineText).map((text) => text && <li key={text}><Rich text={text} /></li>)}
     </ul>
   );
 }
@@ -62,10 +73,11 @@ function DocPage({ doc, children }: { doc: Doc; children?: ReactNode }) {
       </header>
       <main className="mx-auto w-full max-w-3xl flex-1 px-5 py-14">
         <h1 className="text-4xl font-bold tracking-tight">{doc.title}</h1>
-        <p className="mt-4 text-lg text-[var(--lp-muted)]">{doc.intro}</p>
+        <p className="mt-4 text-lg text-[var(--lp-muted)]">{lineText(doc.intro)}</p>
         {doc.policy && <p className="mt-2 text-sm text-[var(--lp-muted)]">Last updated: {UPDATED}</p>}
         {children}
-        {doc.sections.map((s) => (
+        <CompanyReminder className="mt-6" />
+        {doc.sections.filter((s) => s.body.some((b) => isList(b) || lineText(b))).map((s) => (
           <section key={s.title} className="mt-10 space-y-3 leading-relaxed">
             <h2 className="text-xl font-semibold">{s.title}</h2>
             {s.body.map((b, i) => (
@@ -120,6 +132,19 @@ export function PricingPage() {
         head={["Add-on", "Price", "Lasts"]}
         rows={[["Incoming calls", inr(INBOUND_ADDON.rupees), `${INBOUND_ADDON.days} days`]]}
       />
+      <section className="mt-10">
+        <h2 className="text-xl font-semibold">Your calling number</h2>
+        <p className="mt-3 text-[var(--lp-muted)]">
+          {NUMBER_RULE}{" "}
+          <Link to="/contact" className="underline">
+            Contact us
+          </Link>
+        </p>
+      </section>
+      <section className="mt-10">
+        <h2 className="text-xl font-semibold">What uses credits</h2>
+        <p className="mt-3 text-[var(--lp-muted)]">{CREDITS_RULE}</p>
+      </section>
     </DocPage>
   );
 }

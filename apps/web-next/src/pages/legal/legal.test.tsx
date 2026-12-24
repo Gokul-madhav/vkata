@@ -1,9 +1,9 @@
 import { screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { mockApi, renderApp } from "../../test/app";
+import { makeMe, mockApi, renderApp } from "../../test/app";
 
-const LAZY = { timeout: 4000 };
+const LAZY = { timeout: 10_000 };
 vi.stubGlobal("scrollTo", vi.fn());
 
 describe("public policy pages", () => {
@@ -20,7 +20,8 @@ describe("public policy pages", () => {
     renderApp(path);
     expect(await screen.findByRole("heading", { level: 1, name: title }, LAZY)).toBeInTheDocument();
     // No raw markup left in the text.
-    expect(document.body.textContent).not.toMatch(/\[\[|\{\w+\}/);
+    expect(document.body.textContent).not.toMatch(/\[\[|\{\w+\}|to be added|undefined/);
+    expect(screen.queryByText(/missing company details/)).not.toBeInTheDocument();
   });
 
   it("the landing page footer links to every policy", async () => {
@@ -29,5 +30,20 @@ describe("public policy pages", () => {
     const nav = await screen.findByRole("navigation", { name: "Company and policies" }, LAZY);
     const hrefs = within(nav).getAllByRole("link").map((a) => a.getAttribute("href"));
     expect(hrefs).toEqual(["/about", "/contact", "/pricing", "/terms", "/privacy", "/refunds", "/delivery"]);
+  });
+
+  it("reminds only the platform admin about missing company details", async () => {
+    const me = makeMe();
+    me.platform_admin = true;
+    mockApi({}, { me });
+    const { COMPANY } = await import("./company");
+    const phone = COMPANY.phone;
+    COMPANY.phone = ""; // whatever the real file says
+    try {
+      renderApp("/contact");
+      expect(await screen.findByText(/missing company details/, {}, LAZY)).toBeInTheDocument();
+    } finally {
+      COMPANY.phone = phone;
+    }
   });
 });

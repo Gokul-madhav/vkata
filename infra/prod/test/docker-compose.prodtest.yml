@@ -1,0 +1,38 @@
+# Rehearsal of the production stack on a developer's computer. NEVER use it on the server.
+# Everything not listed here is the real production setup. What is different:
+#   - ports 18080/18443 instead of 80/443;
+#   - storage is MinIO instead of AWS S3, with throwaway keys instead of the server's IAM role;
+#   - Plivo's address points nowhere, so nothing can reach Plivo and nobody can be called;
+#   - mail goes nowhere.
+# Caddy uses its own test certificates when ACME_EMAIL=internal in the env file.
+x-test-env: &test-env
+  S3_ENDPOINT_URL: http://minio:9000
+  S3_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?}
+  S3_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?}
+  PLIVO_API_BASE: http://127.0.0.1:9/v1
+  SMTP_HOST: 127.0.0.1
+
+services:
+  caddy:
+    ports: !override ["127.0.0.1:18080:80", "127.0.0.1:18443:443"]
+  api: { environment: *test-env }
+  worker: { environment: *test-env }
+  beat: { environment: *test-env }
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    command: ["server", "/data"]
+    environment:
+      MINIO_ROOT_USER: ${AWS_ACCESS_KEY_ID:?}
+      MINIO_ROOT_PASSWORD: ${AWS_SECRET_ACCESS_KEY:?}
+    ports: ["127.0.0.1:19077:9000"]
+    volumes: [miniodata:/data]
+    networks: [edge, data]
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "MC_HOST_local=http://$${MINIO_ROOT_USER}:$${MINIO_ROOT_PASSWORD}@localhost:9000 mc ready local"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  miniodata:

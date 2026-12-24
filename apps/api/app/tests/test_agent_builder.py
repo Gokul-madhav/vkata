@@ -11,7 +11,8 @@ import pytest
 
 from app.modules.agent_builder.llm import BuilderError, FakeBuilder
 from app.modules.agent_builder.schemas import BuildIn
-from app.modules.agent_builder.service import config_from_build
+from app.modules.agent_builder.service import call_languages, config_from_build
+from app.modules.agents.catalog import LANGUAGES
 from app.modules.agents.config import AgentConfig
 from app.modules.agents.prompt import build_system_prompt
 from app.modules.members.roles import Role
@@ -154,6 +155,33 @@ async def test_build_creates_a_draft_with_call_flow_and_capture_fields(
     user = builder.requests[0]["user"]
     assert "Never say or promise: Never quote a final price" in user
     assert "Possible to do a Google Meet" in user
+
+
+async def test_hours_in_the_brief_become_the_booking_hours_once(
+    client: httpx.AsyncClient, factory: Factory, builder: FakeBuilder
+) -> None:
+    h = await manager_headers(factory)
+    brief = {**BRIEF, "brief": "Smile Care Dental, Kukatpally. Mon-Sat 10am to 8pm. Cleaning 800."}
+    facts = {**AGENT, "business_info": "Open Monday to Saturday, 10 am to 8 pm."}
+    builder.replies += [facts, facts, {**AGENT, "business_info": "Open daily 7am to 9pm."}]
+
+    r = await client.post("/api/v1/agent-builder/build", json=brief, headers=h)
+    assert r.status_code == 201, r.text
+    taken = r.json()["calendar_hours"]
+    assert taken[5] == {"open": True, "start": "10:00", "end": "20:00"} and not taken[6]["open"]
+    assert r.json()["agent"]["hours_differ"] == []
+    link = "/api/v1/calendar?from=2027-01-04&to=2027-01-04"
+    assert (await client.get(link, headers=h)).json()["settings"]["hours"] == taken
+
+    # The calendar has its own hours now: a second agent never changes them.
+    r = await client.post("/api/v1/agent-builder/build", json=brief, headers=h)
+    assert r.json()["calendar_hours"] is None and r.json()["agent"]["hours_differ"] == []
+    r = await client.post("/api/v1/agent-builder/build", json=BRIEF, headers=h)
+    assert r.json()["calendar_hours"] is None
+    assert r.json()["agent"]["hours_differ"] == [
+        {"days": [0, 1, 2, 3, 4, 5], "agent": "07:00-21:00", "calendar": "10:00-20:00"},
+        {"days": [6], "agent": "07:00-21:00", "calendar": ""},
+    ]
 
 
 async def test_build_needs_a_manager_and_reports_model_errors(
@@ -319,3 +347,68 @@ def test_build_steps_carry_their_example_line_and_faqs_join_the_facts() -> None:
         "We build web, mobile and AI apps.\n\nCommon questions:\n"
         "Q: Do you do mobile apps? A: Yes, Android and iOS."
     )
+
+
+async def test_assistant_can_add_every_language(
+    client: httpx.AsyncClient, factory: Factory, builder: FakeBuilder
+) -> None:
+    h = await manager_headers(factory)
+    agent = await _agent(client, h)
+    every = [agent["config"]["languages"][0]]
+    every += [code for code in LANGUAGES if code not in every]
+    builder.replies.append(
+        {
+            "reply": "She now speaks all six languages.",
+            "changes": [{"field": "languages", "value_json": json.dumps(every)}],
+        }
+    )
+    r = await client.post(
+        f"/api/v1/agents/{agent['id']}/assistant", json={"message": "add every language"}, headers=h
+    )
+    assert r.status_code == 200, r.text
+    system = builder.requests[0]["system"]
+    assert "1-3" not in system.split("- languages: ")[1].splitlines()[0]
+    assert all(f'"{code}"' in system for code in LANGUAGES)
+    p = r.json()["proposal"]
+    assert p["config"]["languages"] == every
+    r = await client.patch(
+        f"/api/v1/agents/{agent['id']}",
+        json={"config": p["config"], "expected_revision": p["base_revision"]},
+        headers=h,
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["config"]["languages"] == every
+    assert set(r.json()["config"]["voices"]) == set(every)
+
+
+@pytest.mark.parametrize(
+    ("brief", "picked", "want"),
+    [
+        ("Call parents about admissions", "en-IN", ["en-IN"]),
+        ("Call parents and speak Telugu", "en-IN", ["te-IN", "en-IN"]),
+        ("Speak in Telugu, Hindi and English", "en-IN", ["te-IN", "hi-IN", "en-IN"]),
+        ("English first, Tamil if they prefer", "en-IN", ["en-IN", "ta-IN"]),
+        ("Also speak Telugu when asked", "hi-IN", ["hi-IN", "te-IN", "en-IN"]),
+        ("తెలుగులో మాట్లాడాలి", "en-IN", ["te-IN", "en-IN"]),
+        ("ग्राहकों से हिंदी में बात करे", "en-IN", ["hi-IN", "en-IN"]),
+        ("We are an English medium school in Tamil Nadu", "en-IN", ["en-IN"]),
+        ("Hindi classes for children. Do not speak Hindi, talk in Kannada", "en-IN",
+         ["kn-IN", "en-IN"]),
+    ],
+)  # fmt: skip
+def test_languages_named_in_the_brief(brief: str, picked: str, want: list[str]) -> None:
+    body = BuildIn.model_validate({"brief": brief, "language": picked})
+    assert call_languages(body) == want
+    assert config_from_build(AGENT, body)[1]["languages"] == want
+
+
+async def test_a_full_plan_is_told_before_any_paid_question(
+    client: httpx.AsyncClient, factory: Factory, builder: FakeBuilder
+) -> None:
+    owner = await factory.user()
+    h = factory.headers(owner, await factory.org(owner, plan="trial"))  # one agent
+    r = await client.post("/api/v1/agents", json={"name": "Asha"}, headers=h)
+    assert r.status_code == 201, r.text
+    r = await client.post("/api/v1/agent-builder/questions", json=BRIEF, headers=h)
+    assert r.status_code == 402 and r.json()["error"]["code"] == "plan_limit_agents"
+    assert builder.requests == []

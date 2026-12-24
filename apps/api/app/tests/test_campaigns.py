@@ -21,8 +21,14 @@ from app.core.settings import ApiSettings
 from app.database.session import create_sessionmaker
 from app.database.tenant import set_tenant
 from app.modules.calls.models import Call, CallEvent
-from app.modules.campaigns.dispatcher import dispatch_once, handle_provider_event
-from app.modules.campaigns.models import CallSlot, CampaignContact, DispatchRegistry
+from app.modules.campaigns.dispatcher import (
+    VOICE_DOWN_KEY,
+    dispatch_once,
+    handle_provider_event,
+    pause_for_voice_outage,
+)
+from app.modules.campaigns.models import CallSlot, Campaign, CampaignContact, DispatchRegistry
+from app.modules.campaigns.waiting import why_waiting
 from app.modules.compliance.dnd import StaticDnd
 from app.modules.members.roles import Role
 from app.modules.telephony.fake import FakeProvider, script_for
@@ -214,6 +220,23 @@ async def test_other_org_cannot_see_or_start(client: httpx.AsyncClient, factory:
 # ---------- dispatching ----------
 
 
+async def test_nobody_is_rung_while_the_voice_vendor_has_no_credits(
+    client: httpx.AsyncClient,
+    factory: Factory,
+    engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    settings: ApiSettings,
+) -> None:
+    org = await org_with_contacts(client, factory, 1)
+    c = await started(client, org)
+    d = deps(app_engine, settings)
+    await pause_for_voice_outage(d.redis)
+    assert (await dispatch_once(d)).dialled == 0
+    assert await statuses(engine, c["id"]) == {"queued": 1}  # waits, is not lost
+    await d.redis.delete(VOICE_DOWN_KEY)  # the pause expires by itself after 5 minutes
+    assert (await dispatch_once(d)).dialled == 1
+
+
 async def test_dispatch_dials_through_fake_provider_and_completes(
     client: httpx.AsyncClient,
     factory: Factory,
@@ -239,6 +262,98 @@ async def test_dispatch_dials_through_fake_provider_and_completes(
     # Every status change is in the append-only history.
     events = await count(engine, "SELECT count(*) FROM call_events WHERE NOT ignored")
     assert events == 2 * 6  # validating, initiating, ringing, answered, in_progress, completed
+
+
+async def test_results_say_what_came_of_every_person(
+    client: httpx.AsyncClient,
+    factory: Factory,
+    engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    settings: ApiSettings,
+) -> None:
+    org = await org_with_contacts(client, factory, 7)
+    await contact(client, org, mobile(8, 6))  # does not answer
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE organizations SET max_concurrent_calls = 50 WHERE id = :o"), {"o": org.id}
+        )
+    wide = replace_settings(settings, provider_cps=100, provider_max_concurrent=50)
+    c = await started(client, org, max_concurrent=50)
+    url = f"{API}/campaigns/{c['id']}/results"
+    r = (await client.get(url, headers=org.h)).json()
+    assert r["reached"] == 0 and r["counts"]["waiting"] == r["total"] == 8
+
+    provider = FakeProvider()
+    await dispatch_once(deps(app_engine, wide, provider=provider))
+    for req in provider.dialled:
+        await play(app_engine, wide, org, req.call_id)
+    async with engine.begin() as conn:
+        talked = [
+            row.id
+            for row in await conn.execute(
+                text("SELECT id FROM calls WHERE status = 'completed' ORDER BY to_e164")
+            )
+        ]
+        assert len(talked) == 7
+        outcomes = ["interested", "meeting_scheduled", "callback_requested", "not_interested"]
+        for call_id, outcome in zip(
+            talked, [*outcomes, "not_interested", "no_speech", "interested"], strict=True
+        ):
+            await conn.execute(
+                text(
+                    "INSERT INTO call_analytics (id, organization_id, call_id, status, source, "
+                    "outcome, summary, input_tokens, output_tokens, attempts) VALUES "
+                    "(gen_random_uuid(), :o, :c, 'done', 'llm', :r, 'Short.', 0, 0, 1)"
+                ),
+                {"o": org.id, "c": call_id, "r": outcome},
+            )
+        await conn.execute(
+            text("UPDATE calls SET end_reason = 'opt_out' WHERE id = :c"), {"c": talked[4]}
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO appointments (id, organization_id, kind, status, source, starts_at, "
+                "ends_at, name, details, notes, call_id) VALUES (gen_random_uuid(), :o, "
+                "'appointment', 'booked', "
+                "'voice_agent', now(), now() + interval '30 min', 'A', '', '', :c)"
+            ),
+            {"o": org.id, "c": talked[6]},
+        )
+    r = (await client.get(url, headers=org.h)).json()
+    assert {k: v for k, v in r["counts"].items() if v} == {
+        "opted_out": 1,
+        "booked": 2,  # one by the analysis, one in the calendar
+        "interested": 1,
+        "callback": 1,
+        "not_interested": 1,
+        "silent": 1,
+        r["items"][-1]["result"]: 1,  # no answer: waits for its next try, or not reached
+    }
+    # The campaign itself carries the same counts, from the same moment as its progress.
+    got = (await client.get(f"{API}/campaigns/{c['id']}", headers=org.h)).json()
+    assert got["results"] == {"reached": 6, "counts": r["counts"]}
+    progress = got["progress"]
+    assert progress["total"] == 8 == sum(r["counts"].values())
+    assert progress["queued"] + progress["active"] == r["counts"]["waiting"]
+    # A failed call says why, as the calls list does.
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE calls SET status = 'failed', answered_at = NULL, hangup_cause = "
+                "'Invalid Destination' WHERE id = :c"
+            ),
+            {"c": talked[5]},
+        )
+    failed = (await client.get(url, params={"result": "not_reached"}, headers=org.h)).json()
+    assert {(p["status"], p["hangup_cause"]) for p in failed["items"]} >= {
+        ("failed", "Invalid Destination")
+    }
+    assert r["reached"] == 6 and r["items"][-1]["result"] in {"waiting", "not_reached"}
+    one = (await client.get(url, params={"result": "opted_out"}, headers=org.h)).json()
+    assert one["total"] == 1 and one["items"][0]["call_id"] == str(talked[4])
+    assert "*" in one["items"][0]["to_masked"] or "•" in one["items"][0]["to_masked"]
+    other = await ready_org(client, factory)
+    assert (await client.get(url, headers=other.h)).status_code == 404
 
 
 async def test_paused_campaign_dispatches_nothing(
@@ -491,6 +606,58 @@ async def test_outside_the_window_calls_wait_for_it(
     assert len(provider.dialled) == 1
 
 
+async def test_the_campaign_page_says_why_people_wait(
+    client: httpx.AsyncClient,
+    factory: Factory,
+    app_engine: AsyncEngine,
+    settings: ApiSettings,
+) -> None:
+    org = await ready_org(client, factory)
+    # Number ending 6 does not answer; 1 and 2 are ordinary people.
+    for i, last in ((1, 6), (2, 1), (3, 2)):
+        await contact(client, org, mobile(i, last))
+    c = await started(client, org, max_attempts=2, retry_interval_min=30, max_concurrent=1)
+    at = calling_hours()
+
+    async def why(now: datetime) -> dict[str, tuple[int, datetime | None]]:
+        async with create_sessionmaker(app_engine)() as s:
+            await set_tenant(s, org_id=org.id)
+            row = await s.get_one(Campaign, uuid.UUID(c["id"]))
+            return {w.why: (w.people, w.at) for w in await why_waiting(s, settings, row, now)}
+
+    # Nobody rung yet, a free line: they are simply next.
+    assert await why(at) == {"next": (3, None)}
+    provider = FakeProvider()
+    await dispatch_once(deps(app_engine, settings, provider=provider, now=at))
+    assert len(provider.dialled) == 1
+    assert await why(at) == {"lines": (2, None)}  # one line, in use
+    # The one that rang waits for its second try (if it was the one who didn't answer).
+    await play(app_engine, settings, org, provider.dialled[0].call_id, at)
+    for i in (1, 2):
+        then = at + timedelta(seconds=10 * i)  # not within one second: calls per second
+        await dispatch_once(deps(app_engine, settings, provider=provider, now=then))
+        await play(app_engine, settings, org, provider.dialled[-1].call_id, then)
+    got = await why(at)
+    assert list(got) == ["retry"] and got["retry"][0] == 1
+    assert (got["retry"][1] or at) >= at + timedelta(minutes=30)
+
+    # Another campaign with the same three people: just called, so a few minutes' wait.
+    c = await started(client, org, name="Second")
+    late = at + timedelta(minutes=1)
+    got = await why(late)
+    assert got["recent"][0] == 3 and at < (got["recent"][1] or at) <= at + timedelta(minutes=6)
+    # At night they wait for the morning.
+    night = at + timedelta(hours=12)
+    await dispatch_once(deps(app_engine, settings, provider=provider, now=night))
+    assert await why(night) == {"hours": (3, night + timedelta(hours=10, minutes=30))}
+
+    r = await client.get(f"{API}/campaigns/{c['id']}", headers=org.h)
+    assert sum(w["people"] for w in r.json()["waiting"]) == 3
+    await client.post(f"{API}/campaigns/{c['id']}/pause", json={}, headers=org.h)
+    r = await client.get(f"{API}/campaigns/{c['id']}", headers=org.h)
+    assert r.json()["waiting"] == []  # paused: the status already says why
+
+
 async def test_promotional_fails_closed_without_a_dnd_answer(
     client: httpx.AsyncClient,
     factory: Factory,
@@ -549,7 +716,21 @@ async def test_no_answer_is_retried_until_max_attempts(
     )
     assert len(provider.dialled) == 1
     retry_at = at + timedelta(minutes=30)
+
+    async def shown() -> list[tuple[str, datetime]]:
+        listed = (await client.get(f"{API}/calls", headers=org.h)).json()["items"]
+        page = (await client.get(f"{API}/calls/{listed[0]['id']}", headers=org.h)).json()
+        assert page["called_at"] == listed[0]["called_at"]
+        return [(x["status"], datetime.fromisoformat(x["called_at"])) for x in listed]
+
+    # The retry exists since the first call ended: it is listed with the time it is due, and
+    # once dialled with that time; not with the first call's.
+    waits, first = await shown()
+    assert waits[0] == "queued" and waits[1] >= retry_at - timedelta(minutes=1)
+    assert first[1] < waits[1] - timedelta(minutes=29)
+    retry_at = max(retry_at, waits[1])
     await dispatch_once(deps(app_engine, settings, provider=provider, now=retry_at))
+    assert abs((await shown())[0][1] - retry_at) < timedelta(seconds=5)
     assert len(provider.dialled) == 2
     async with engine.connect() as conn:
         keys = sorted(
@@ -704,6 +885,10 @@ async def test_preflight_explains_who_is_blocked(
     await contact(client, org, mobile(2), purpose=None)
     c = await campaign(client, org)
     r = await client.get(f"{API}/campaigns/{c['id']}/preflight", headers=org.h)
+    facts = r.json()
+    assert facts["will_call"] == 1 and facts["called_last_day"] == 0
+    assert facts["credits_max"] == facts["will_call"] * 5  # the agent may talk 5 minutes
+    assert facts["credits_usual"] is None and facts["credits_left"] > 0
     body = r.json()
     assert body["ready"] is True and body["audience_total"] == 2
     assert body["blocked"].get("consent_missing") == 1

@@ -13,6 +13,8 @@ from sqlalchemy import select
 
 from app.api.deps import Manager, SessionDep, SettingsDep, StorageDep, TasksDep, Viewer
 from app.common.pagination import Page, PageParams, apply_keyset, page_params, split_page
+from app.common.storage import StorageError
+from app.common.tasks import try_enqueue
 from app.core.errors import AppError
 from app.modules.audit import actions
 from app.modules.audit.service import record
@@ -79,12 +81,29 @@ async def _get(
     return imp
 
 
+def _gone() -> AppError:
+    return AppError(
+        "import_file_gone",
+        "We don't keep this file any more: files are deleted after the import, or after "
+        "24 hours. Upload it again.",
+        410,
+    )
+
+
 async def _load(
     storage: StorageDep, settings: SettingsDep, imp: ContactImport
 ) -> tuple[list[str], list[list[str]]]:
-    data = await asyncio.to_thread(storage.get_bytes, imp.s3_key)
+    if imp.status != "uploaded" or imp.file_deleted_at is not None:
+        raise _gone()
     try:
-        return imports.read_table(data, imp.file_format, settings.contact_import_max_rows)
+        data = await asyncio.to_thread(storage.get_bytes, imp.s3_key)
+    except StorageError as e:
+        raise _gone() from e
+    try:
+        # In a thread: reading a large file would hold up every other request.
+        return await asyncio.to_thread(
+            imports.read_table, data, imp.file_format, settings.contact_import_max_rows
+        )
     except ImportError_ as e:
         raise AppError("import_unreadable", str(e), 422) from e
 
@@ -224,19 +243,27 @@ async def confirm(
         request=request,
     )
     await session.commit()
-    tasks.enqueue(TASK, str(ctx.organization_id), str(imp.id))
+    # An unreachable queue only delays it: telephony.repair queues it again.
+    try_enqueue(tasks, TASK, str(ctx.organization_id), str(imp.id))
     await session.refresh(imp)
     return _out(imp)
 
 
 @router.get("/{import_id}/errors.csv")
 async def error_report(
-    import_id: uuid.UUID, ctx: Viewer, session: SessionDep, storage: StorageDep
+    import_id: uuid.UUID, ctx: Manager, session: SessionDep, storage: StorageDep
 ) -> Response:
     imp = await _get(session, ctx.organization_id, import_id)
     if imp.error_report_s3_key is None:
-        raise AppError("no_error_report", "This import has no error report", 404)
-    data = await asyncio.to_thread(storage.get_bytes, imp.error_report_s3_key)
+        raise AppError(
+            "no_error_report",
+            "This import has no error report. Reports are kept for 24 hours.",
+            404,
+        )
+    try:
+        data = await asyncio.to_thread(storage.get_bytes, imp.error_report_s3_key)
+    except StorageError as e:
+        raise _gone() from e
     stem = imp.filename.rsplit(".", 1)[0].replace('"', "")[:80] or "contacts"
     return Response(
         content=data,

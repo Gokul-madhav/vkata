@@ -26,7 +26,7 @@ import { Link } from "react-router";
 import { useAuth } from "../../auth/AuthProvider";
 import { Wordmark, cn } from "../../components/kit";
 import { PublicFooter } from "../legal/PublicFooter";
-import { FAQ, FEATURES, PACKS, STEPS } from "./copy";
+import { FAQ, FEATURES, NUMBER_RULE, PACKS, STEPS } from "./copy";
 import { CallDemo, EverythingInside, PlanFinder, RulesCheck } from "./Interactive";
 import { VoiceGlobe } from "./VoiceGlobe";
 import "./landing.css";
@@ -318,7 +318,7 @@ function Nav({ signedIn }: { signedIn: boolean }) {
             </Link>
           ) : (
             <>
-              <Link to="/login" className="hidden px-3 text-sm text-[var(--lp-muted)] hover:text-white sm:inline">
+              <Link to="/login" className="px-3 text-sm text-[var(--lp-muted)] hover:text-white">
                 Sign in
               </Link>
               <Link to="/register" className="lp-btn lp-btn-main py-2 text-sm">
@@ -592,6 +592,12 @@ function Pricing({ cta }: { cta: string }) {
           Start free with 1 agent and 10 free credits (1 credit is 1 minute of calls). Move the sliders to see which plan covers your calls.
         </p>
         <PlanFinder cta={cta} />
+        <p className="mx-auto mt-10 max-w-2xl text-sm text-[var(--lp-muted)]">
+          <b className="font-semibold">Your calling number.</b> {NUMBER_RULE}{" "}
+          <Link to="/contact" className="underline">
+            Contact us
+          </Link>
+        </p>
         <h3 className="mt-20 text-2xl font-bold" data-reveal>
           Need more minutes? Add a credit pack
         </h3>

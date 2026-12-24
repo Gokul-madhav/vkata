@@ -31,7 +31,7 @@ from app.modules.telephony.base import (
     RecordingStarted,
 )
 from app.modules.telephony.callbacks import callback_url
-from app.modules.telephony.plivo.events import hangup_status
+from app.modules.telephony.plivo.events import hangup_status, provider_time
 
 log = logging.getLogger(__name__)
 NAME = "plivo"
@@ -167,6 +167,7 @@ class PlivoProvider:
             duration_s=_int(data.get("call_duration")),
             billed_duration_s=billed,
             cost=cost,
+            ended_at=provider_time(data.get("end_time")),
         )
 
     async def delete_recording(self, provider_recording_id: str) -> None:

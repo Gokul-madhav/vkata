@@ -120,22 +120,26 @@ export function HoursDrawer({ settings, onClose }: { settings: CalendarSettings;
           <Switch label={t("calendar.agentBooking")} checked={f.agent_booking} onChange={(agent_booking) => set({ agent_booking })} />
           <p className="mt-1.5 text-xs text-muted">{t("calendar.agentBookingHint")}</p>
         </div>
+        <div>
+          <Switch label={t("calendar.emailBookings")} checked={f.email_bookings ?? true} onChange={(email_bookings) => set({ email_bookings })} />
+          <p className="mt-1.5 text-xs text-muted">{t("calendar.emailBookingsHint")}</p>
+        </div>
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-2 font-semibold">{t("calendar.openDays")}</legend>
           {f.hours.map((h, i) => {
             const name = formatDay(addDays(MONDAY, i), { weekday: "long" });
             return (
-              <div key={i} className="flex min-h-10 flex-wrap items-center gap-3">
-                <div className="w-32">
+              <div key={i} className="flex min-h-10 flex-wrap items-center gap-x-2 gap-y-1.5 max-sm:border-b max-sm:border-line max-sm:pb-3">
+                <div className="w-full sm:w-32">
                   <Checkbox label={name} checked={h.open} onChange={(e) => setDay(i, { open: e.target.checked })} />
                 </div>
                 {h.open ? (
                   <>
-                    <div className="w-32">
+                    <div className="min-w-0 flex-1 sm:max-w-32">
                       <Input type="time" required aria-label={t("calendar.opens", { day: name })} value={h.start} onChange={(e) => setDay(i, { start: e.target.value })} />
                     </div>
                     <span className="text-muted">–</span>
-                    <div className="w-32">
+                    <div className="min-w-0 flex-1 sm:max-w-32">
                       <Input type="time" required aria-label={t("calendar.closes", { day: name })} value={h.end} onChange={(e) => setDay(i, { end: e.target.value })} />
                     </div>
                   </>
@@ -152,6 +156,16 @@ export function HoursDrawer({ settings, onClose }: { settings: CalendarSettings;
           {number("notice_minutes", t("calendar.notice"), t("calendar.noticeHint"), 0, 10080)}
           {number("max_days_ahead", t("calendar.ahead"), t("calendar.aheadHint"), 1, 90)}
         </div>
+        <fieldset className="flex flex-col gap-4">
+          <legend className="font-semibold">{t("calendar.forCustomers")}</legend>
+          <p className="mt-1 text-xs text-muted">{t("calendar.forCustomersHint")}</p>
+          <Field label={t("calendar.publicPhone")}>
+            {(p) => <Input {...p} type="tel" maxLength={20} value={f.public_phone} onChange={(e) => set({ public_phone: e.target.value })} />}
+          </Field>
+          <Field label={t("calendar.publicAddress")}>
+            {(p) => <Textarea {...p} rows={2} maxLength={200} value={f.public_address} onChange={(e) => set({ public_address: e.target.value })} />}
+          </Field>
+        </fieldset>
         <Notice tone="bad" lines={save.isError ? errorLines(save.error) : []} />
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>

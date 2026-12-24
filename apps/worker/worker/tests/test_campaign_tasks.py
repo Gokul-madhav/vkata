@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 from pydantic import SecretStr
 
+from app.common.tasks import SLOW_TASKS, CeleryTaskQueue
 from app.core.settings import ApiSettings
 from app.modules.telephony.base import DialRequest
 from app.modules.telephony.factory import AllowlistedProvider
@@ -19,6 +20,8 @@ from app.modules.telephony.plivo.provider import PlivoProvider
 from worker.celery_app import celery_app
 from worker.schedulers.beat import beat_schedule
 from worker.tasks import campaigns, contacts
+
+celery_app.loader.import_default_modules()  # as a worker does when it starts
 
 
 def test_beat_runs_reconciliation_every_minute() -> None:
@@ -62,6 +65,31 @@ def test_beat_ticks_the_dispatcher() -> None:
 )
 def test_tasks_are_registered_with_late_acks(name: str) -> None:
     assert celery_app.tasks[name].acks_late is True
+
+
+def test_alarms_are_checked_every_five_minutes() -> None:
+    """It reads every business one by one: not every minute, and never into the next look."""
+    entry = celery_app.conf.beat_schedule["alarms-check"]
+    assert entry["schedule"] == entry["options"]["expires"] == 300.0
+    assert 0 < (celery_app.tasks["alarms.check"].time_limit or 0) < 300
+
+
+def test_long_jobs_wait_in_their_own_line() -> None:
+    """Production has a worker for each queue; api and worker must agree on who does what."""
+    for name, task in celery_app.tasks.items():
+        if name.startswith("celery."):
+            continue
+        queue = celery_app.amqp.router.route({}, name)["queue"].name
+        long = (task.time_limit or 0) >= 90 and name not in (
+            "campaigns.dispatch",
+            "telephony.repair",
+        )
+        assert queue == ("slow" if long else "default"), name
+    api = CeleryTaskQueue("redis://unused")._app
+    for name in SLOW_TASKS:
+        assert name in celery_app.tasks
+        assert api.amqp.router.route({}, name)["queue"].name == "slow"
+    assert {q.name for q in celery_app.conf.task_queues} == {"default", "slow"}
 
 
 def test_provider_follows_telephony_provider() -> None:

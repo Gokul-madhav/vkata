@@ -39,6 +39,8 @@ import {
   type Column,
 } from "../../components/kit";
 import { DEFAULT_FIELDS, fieldsOf } from "../../lib/fields";
+import { clockTime } from "../../lib/format";
+import { collectRows } from "../../lib/exportRows";
 import { TIME_ZONES } from "../../lib/timezones";
 import { PURPOSES } from "../contacts/ContactsPage";
 import { CampaignStatusPill, ProgressBar } from "./parts";
@@ -57,7 +59,7 @@ export function CampaignsPage() {
   const navigate = useNavigate();
   const campaigns = useQuery({
     queryKey: ["campaigns"],
-    queryFn: listCampaigns,
+    queryFn: () => listCampaigns(),
     refetchInterval: (q) => (q.state.data?.items.some((c) => ["running", "stopping", "scheduled"].includes(c.status)) ? 5000 : false),
   });
   const newButton = canEdit && (
@@ -104,7 +106,13 @@ export function CampaignsPage() {
           rows={campaigns.data?.items}
           rowKey={(c) => c.id}
           onRowClick={(c) => navigate(`/campaigns/${c.id}`)}
-          exportName="campaigns"
+          exportName={canEdit ? "campaigns" : undefined}
+          exportAll={() =>
+            collectRows<CampaignSummary, string>(async (cursor) => {
+              const p = await listCampaigns(cursor);
+              return { items: p.items, next: p.next_cursor };
+            })
+          }
           loading={campaigns.isPending}
           error={campaigns.isError ? campaigns.error : undefined}
           onRetry={() => void campaigns.refetch()}
@@ -140,6 +148,12 @@ function CampaignWizard({ initial, campaignId }: { initial: CampaignFields; camp
   });
   const numberFits = !f.phone_number_id || (usable.find((n) => n.id === f.phone_number_id)?.allowed_categories.includes(f.call_category) ?? true);
   const whoOk = f.name.trim() !== "" && f.agent_id !== "" && numberFits && (f.audience.all || f.audience.tags.length > 0);
+  const missing = [
+    f.name.trim() === "" && t("campaignForm.need.name"),
+    f.agent_id === "" && t("campaignForm.need.agent"),
+    !numberFits && t("campaignForm.need.number"),
+    !f.audience.all && f.audience.tags.length === 0 && t("campaignForm.need.audience"),
+  ].filter((x): x is string => Boolean(x));
   const whenOk = f.weekdays.length > 0 && f.window_start < f.window_end;
   const canNext = [whoOk, whenOk, true, true][step] ?? true;
   const key = STEPS[step] ?? "who";
@@ -304,7 +318,7 @@ function CampaignWizard({ initial, campaignId }: { initial: CampaignFields; camp
               { label: t("campaignForm.audience"), value: f.audience.all ? t("campaignForm.allContacts") : f.audience.tags.join(", ") },
               {
                 label: t("campaign.hours"),
-                value: `${f.window_start}–${f.window_end} ${f.timezone}, ${f.weekdays.map((d) => t(`weekdays.${WEEKDAY_KEYS[d] ?? "mon"}`)).join(" ")}`,
+                value: `${clockTime(f.window_start)} – ${clockTime(f.window_end)} ${f.timezone}, ${f.weekdays.map((d) => t(`weekdays.${WEEKDAY_KEYS[d] ?? "mon"}`)).join(" ")}`,
               },
               { label: t("campaignForm.max_concurrent"), value: f.max_concurrent },
               { label: t("campaignForm.max_attempts"), value: f.max_attempts },
@@ -313,6 +327,9 @@ function CampaignWizard({ initial, campaignId }: { initial: CampaignFields; camp
         )}
       </Card>
       <Notice tone="bad" lines={save.isError ? errorLines(save.error) : []} />
+      {key === "who" && missing.length > 0 && (
+        <p className="text-right text-[13px] text-muted">{t("campaignForm.need.line", { list: missing.join(", ") })}</p>
+      )}
       <div className="flex justify-between gap-3">
         {step > 0 ? (
           <Button variant="secondary" onClick={() => setStep(step - 1)}>

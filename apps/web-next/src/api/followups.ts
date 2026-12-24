@@ -19,6 +19,8 @@ export interface FollowUpItem {
   contact_id: string | null;
   contact_name: string | null;
   to_masked: string | null;
+  /** The whole number, for people who may call (agent and above); else null. */
+  phone?: string | null;
   campaign_id: string | null;
   campaign_name: string | null;
   callback_at: string | null;
@@ -52,6 +54,16 @@ export const listFollowUps = (q: FollowUpQuery = {}) =>
   apiRequest<FollowUpPage>("GET", `/api/v1/followups${filterQuery({ ...q })}`);
 
 export const listAssignees = () => apiRequest<Assignee[]>("GET", "/api/v1/followups/assignees");
+
+export interface NewFollowUp {
+  call_id?: string;
+  contact_id?: string;
+  kind: "callback" | "send_information" | "book_slot";
+  details: string;
+  due_at: string | null;
+}
+
+export const createFollowUp = (body: NewFollowUp) => apiRequest<FollowUpItem>("POST", "/api/v1/followups", { body });
 
 export const updateFollowUp = (
   id: string,

@@ -16,7 +16,9 @@ import {
   Smile,
   Sparkles,
   Target,
+  Trash2,
   TriangleAlert,
+  Undo2,
   Upload,
 } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -66,6 +68,9 @@ import { KnowledgePanel } from "./KnowledgePanel";
 import { AssistantPanel } from "./AssistantPanel";
 import { Section, TabIntro } from "./layout";
 import { BasicsSection, ComplianceSection, FlowSection, PersonaSection, RulesSection, useLanguageName, VoiceSection } from "./sections";
+import { greetingMismatch } from "../../lib/greeting";
+import { GreetingWarning } from "./GreetingWarning";
+import { HoursWarning } from "./HoursWarning";
 
 const TABS = ["overview", "flow", "persona", "voice", "rules", "compliance", "knowledge", "instant", "incoming", "versions"] as const;
 type TabKey = (typeof TABS)[number];
@@ -122,7 +127,11 @@ function PublishDialog({ agent, open, onClose }: { agent: Agent; open: boolean; 
         {problems ? (
           <Notice tone="bad" title={t("agent.fixFirst")} lines={agent.publish_problems} />
         ) : (
-          <Field label={t("agent.whatChanged")}>{(p) => <Input {...p} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />}</Field>
+          <>
+            <GreetingWarning greeting={agent.config.greeting} language={agent.config.languages[0]} />
+            {open && <HoursWarning agent={agent} />}
+            <Field label={t("agent.whatChanged")}>{(p) => <Input {...p} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />}</Field>
+          </>
         )}
         <Notice tone="bad" lines={publish.isError ? errorLines(publish.error) : []} />
       </div>
@@ -140,6 +149,8 @@ function OverviewFacts({ agent, canEdit }: { agent: Agent; canEdit: boolean }) {
     enabled: show,
   });
   const problems = agent.publish_problems;
+  // Ready to publish, but the greeting is in another language or the opening hours differ: no green "all set".
+  const mixed = greetingMismatch(agent.config.greeting, agent.config.languages[0]) || !!agent.hours_differ?.length;
   return (
     <div className="flex flex-col gap-5">
       <Section icon={<Gauge />} title={t("agent.ui.glance")}>
@@ -160,9 +171,9 @@ function OverviewFacts({ agent, canEdit }: { agent: Agent; canEdit: boolean }) {
       </Section>
       {canEdit && (
         <Section
-          icon={problems.length ? <TriangleAlert /> : <CheckCircle2 />}
+          icon={problems.length || mixed ? <TriangleAlert /> : <CheckCircle2 />}
           title={t("agent.ui.ready")}
-          hint={problems.length ? t("agent.beforePublish") : t("agent.ui.readyOk")}
+          hint={problems.length ? t("agent.beforePublish") : mixed ? undefined : t("agent.ui.readyOk")}
         >
           {problems.length ? (
             <ul className="flex flex-col gap-2">
@@ -173,10 +184,18 @@ function OverviewFacts({ agent, canEdit }: { agent: Agent; canEdit: boolean }) {
                 </li>
               ))}
             </ul>
-          ) : (
+          ) : mixed ? null : (
             <p className="flex items-center gap-2 rounded-control bg-ok-bg px-3 py-2 text-sm text-ok">
               <CheckCircle2 className="size-4 shrink-0" aria-hidden />
               {t("agent.ui.readyLine")}
+            </p>
+          )}
+          <GreetingWarning className="mt-2" greeting={agent.config.greeting} language={agent.config.languages[0]} />
+          <HoursWarning className="mt-2" agent={agent} />
+          {!agent.config.recording_disclosure_line && (
+            <p className="mt-2 flex items-start gap-2 rounded-control bg-warn-bg px-3 py-2 text-sm text-warn">
+              <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+              {t("agent.ui.noRecording")}
             </p>
           )}
         </Section>
@@ -262,7 +281,8 @@ function Editor({
   agent: Agent;
   catalog: Catalog;
   onDirty: (dirty: boolean) => void;
-  onAssistant: () => void;
+  /** Opens the AI assistant, with a request already typed when given. */
+  onAssistant: (request?: string) => void;
 }) {
   const { t } = useTranslation();
   const { org } = useAuth();
@@ -326,6 +346,9 @@ function Editor({
         : []),
     ];
   }, [t, agent.name, agent.id, canEdit, setParams, navigate]);
+  useEffect(() => {
+    document.title = `${agent.name} · Vakta`;
+  }, [agent.name]);
   usePageTour("agent", tourSteps, params.get("created") === "1");
 
   return (
@@ -353,10 +376,10 @@ function Editor({
               {agent.current_version && agent.has_unpublished_changes && <StatusPill tone="warn">{t("agents.unpublished")}</StatusPill>}
             </div>
             <p className="mt-1 flex flex-wrap items-center gap-x-2 text-sm text-muted">
-              {[agent.description, agent.languages.map((l) => lang(l)).join(", "), t("agent.revision", { n: agent.draft_revision })]
+              {[agent.description, agent.languages.map((l) => lang(l)).join(", ")]
                 .filter(Boolean)
                 .map((part, i) => (
-                  <span key={i} className="flex items-center gap-2">
+                  <span key={i} className="flex max-w-full min-w-0 items-center gap-2">
                     {i > 0 && <span aria-hidden>·</span>}
                     <span className="max-w-md truncate">{part}</span>
                   </span>
@@ -366,7 +389,7 @@ function Editor({
         </div>
         {canEdit && (
           <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" data-tour="agent-assistant" icon={<Sparkles className="size-4" aria-hidden />} onClick={onAssistant}>
+            <Button variant="secondary" data-tour="agent-assistant" icon={<Sparkles className="size-4" aria-hidden />} onClick={() => onAssistant()}>
               {t("builder.assistant.open")}
             </Button>
             <RingMeButton agentId={agent.id} />
@@ -400,7 +423,7 @@ function Editor({
       >
         {tab === "voice" ? (
           // The voice tab brings its own panels (no card around it).
-          <VoiceSection {...props} />
+          <VoiceSection {...props} onRewrite={canEdit ? onAssistant : undefined} dirty={dirty} />
         ) : tab === "overview" ? (
           <>
             <TabIntro icon={<Target />} title={t("agent.ui.overview")} text={t("agent.ui.overviewIntro")} />
@@ -440,9 +463,9 @@ function Editor({
       {save.isError && (
         <Notice tone="bad" className="mt-4" title={t("agent.notSaved")} lines={conflict ? [t("agent.conflict")] : errorLines(save.error)} />
       )}
-      <Notice tone="bad" className="mt-4" lines={remove.isError ? errorLines(remove.error) : []} />
       {canEdit && EDIT_TABS.includes(tab) && (
-        <div className="sticky bottom-3 z-10 mt-4 flex flex-wrap items-center gap-3 rounded-card border border-line bg-surface/95 px-4 py-3 shadow-lg backdrop-blur">
+        // The room on the right is for the two round buttons that float there (setup guide, assistant).
+        <div className="sticky bottom-3 z-10 mt-4 flex items-center gap-3 rounded-card max-sm:gap-2 sm:flex-wrap border border-line bg-surface/95 py-3 pr-[152px] pl-4 shadow-lg backdrop-blur">
           <Button disabled={!dirty || !name.trim() || save.isPending} onClick={() => save.mutate()}>
             {save.isPending ? t("common.saving") : t("agent.saveDraft")}
           </Button>
@@ -455,15 +478,17 @@ function Editor({
                 save.reset();
               }}
             >
-              {t("agent.discard")}
+              <Undo2 className="size-4 sm:hidden" aria-hidden />
+              <span className="max-sm:sr-only">{t("agent.discard")}</span>
             </Button>
           )}
-          <span className="text-sm text-muted" aria-live="polite">
+          <span className={"text-sm text-muted max-sm:sr-only"} aria-live="polite">
             {dirty ? t("agent.unsaved") : t("agent.allSaved")}
           </span>
           {canDelete && !dirty && (
             <Button variant="ghost" className="ml-auto text-bad" onClick={() => setConfirmDelete(true)}>
-              {t("agent.delete")}
+              <Trash2 className="size-4 sm:hidden" aria-hidden />
+              <span className="max-sm:sr-only">{t("agent.delete")}</span>
             </Button>
           )}
         </div>
@@ -472,6 +497,8 @@ function Editor({
         open={confirmDelete}
         onClose={() => setConfirmDelete(false)}
         onConfirm={() => remove.mutate()}
+        busy={remove.isPending}
+        error={remove.error}
         title={t("agent.deleteTitle", { name: agent.name })}
         confirmLabel={t("agent.delete")}
         danger
@@ -488,6 +515,7 @@ export function AgentPage() {
   const catalog = useQuery({ queryKey: ["agent-catalog"], queryFn: getCatalog, staleTime: Infinity });
   const [dirty, setDirty] = useState(false);
   const [assistant, setAssistant] = useState(false);
+  const [request, setRequest] = useState("");
   if (agent.isPending || catalog.isPending) return <LoadingBlock rows={6} />;
   if (agent.isError || catalog.isError) return <ErrorState page error={agent.error ?? catalog.error} onRetry={() => void (agent.isError ? agent : catalog).refetch()} />;
   // key: reset local edits when the server copy changes revision (save, restore, reload)
@@ -498,9 +526,12 @@ export function AgentPage() {
         agent={agent.data}
         catalog={catalog.data}
         onDirty={setDirty}
-        onAssistant={() => setAssistant(true)}
+        onAssistant={(text) => {
+          setRequest(text ?? "");
+          setAssistant(true);
+        }}
       />
-      <AssistantPanel agent={agent.data} dirty={dirty} open={assistant} onClose={() => setAssistant(false)} />
+      <AssistantPanel agent={agent.data} dirty={dirty} request={request} open={assistant} onClose={() => setAssistant(false)} />
     </>
   );
 }

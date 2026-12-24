@@ -14,7 +14,7 @@ class WorkerSettings(BaseServiceSettings):
     celery_result_backend: str = "redis://localhost:6379/1"
     # Must exceed the longest task; unacked tasks are redelivered after this (crash recovery).
     celery_visibility_timeout_s: int = 3600
-    heartbeat_interval_s: float = 300.0
+    heartbeat_interval_s: float = 60.0
     # Campaign dispatcher tick (call-lifecycle.md section 4).
     dispatch_interval_s: float = 2.0
     # Telephony reconciliation tick (docs/telephony.md section 5).

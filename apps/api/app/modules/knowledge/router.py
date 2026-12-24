@@ -347,9 +347,9 @@ async def search(
             embedder,
             organization_id=ctx.organization_id,
             agent_id=agent.id,
-            query=body.query,
+            queries=[body.query],
             k=body.k,
         )
     except EmbeddingError as e:
         raise AppError("embedding_unavailable", str(e), 503) from e
-    return SearchResult(items=[SearchHit(**h.__dict__) for h in hits])
+    return SearchResult(items=[SearchHit.model_validate(h, from_attributes=True) for h in hits])

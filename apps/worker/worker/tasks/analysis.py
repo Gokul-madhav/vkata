@@ -14,6 +14,7 @@ import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 
+from redis.asyncio import Redis
 from sqlalchemy import update
 
 from app.core.settings import ApiSettings
@@ -22,6 +23,7 @@ from app.database.tenant import set_tenant
 from app.modules.analysis.analyzer import AnalysisError, Analyzer, create_analyzer
 from app.modules.analysis.models import AnalysisQueue
 from app.modules.analysis.service import analyse_call, claim, dequeue, failed
+from app.modules.platform_admin.alarms import note_problem, problem_in
 from worker.celery_app import celery_app
 from worker.tasks.telephony import database
 
@@ -70,6 +72,9 @@ async def _analyse(
             what = await analyse_call(s, settings, model, cid)
         except AnalysisError as e:
             await s.rollback()
+            if problem := problem_in(str(e)):
+                async with Redis.from_url(settings.redis_url) as redis:
+                    await note_problem(redis, "claude", problem)
             last = attempt >= settings.analysis_max_attempts
             if e.retryable and not last:
                 async with sm() as q:

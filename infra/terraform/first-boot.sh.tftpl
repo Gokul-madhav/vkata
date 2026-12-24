@@ -1,0 +1,108 @@
+#!/bin/bash
+# Runs once, when the server is made. Log: /var/log/cloud-init-output.log
+# (Terraform fills in the names in $${...}; a double dollar sign is a normal one.)
+set -euxo pipefail
+
+# The network can need a moment on a new server.
+for try in 1 2 3 4 5 6; do
+  if dnf install -y docker amazon-cloudwatch-agent nano; then break; fi
+  if [ "$try" = 6 ]; then exit 1; fi
+  sleep 15
+done
+
+# Docker Compose is not in Amazon Linux: a fixed version, checked against its published checksum.
+compose_version=v5.3.1
+compose_sha256=aa611e811d0ea25897839c404bfb5bf93ce706dc51c500a4457890f5d0606a86
+mkdir -p /usr/local/lib/docker/cli-plugins
+curl -fsSL --retry 8 --retry-all-errors --retry-delay 5 -o /usr/local/lib/docker/cli-plugins/docker-compose \
+  "https://github.com/docker/compose/releases/download/$compose_version/docker-compose-linux-aarch64"
+echo "$compose_sha256  /usr/local/lib/docker/cli-plugins/docker-compose" | sha256sum -c -
+chmod 755 /usr/local/lib/docker/cli-plugins/docker-compose
+systemctl enable --now docker
+
+# 2 GB of swap: a short memory peak slows things down instead of killing a program.
+if [ ! -f /swapfile ]; then
+  dd if=/dev/zero of=/swapfile bs=1M count=2048
+  chmod 600 /swapfile
+  mkswap /swapfile
+  echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
+swapon -a
+printf 'vm.swappiness=10\nvm.overcommit_memory=1\n' > /etc/sysctl.d/90-vakta.conf
+sysctl --system
+
+install -d -m 700 /opt/vakta /opt/vakta/state /opt/vakta/releases
+
+# A database copy every 6 hours, India time. The one at 02:30, before the day's calls, is kept
+# longest (backup.sh).
+cat > /etc/systemd/system/vakta-backup.service <<'UNIT'
+[Unit]
+Description=Vakta database copy to S3
+After=docker.service
+ConditionPathExists=/opt/vakta/state/current_tag
+[Service]
+Type=oneshot
+Environment=HOME=/root
+ExecStart=/opt/vakta/scripts/prod/backup.sh scheduled
+UNIT
+cat > /etc/systemd/system/vakta-backup.timer <<'UNIT'
+[Unit]
+Description=Vakta database copy every 6 hours
+[Timer]
+OnCalendar=*-*-* 02,08,14,20:30:00 Asia/Kolkata
+Persistent=true
+[Install]
+WantedBy=timers.target
+UNIT
+
+# Every Sunday: remove program versions that are not running and older than two weeks.
+cat > /etc/systemd/system/vakta-tidy.service <<'UNIT'
+[Unit]
+Description=Remove old Vakta program versions
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/docker image prune --all --force --filter until=336h
+UNIT
+cat > /etc/systemd/system/vakta-tidy.timer <<'UNIT'
+[Unit]
+Description=Remove old Vakta program versions every week
+[Timer]
+OnCalendar=Sun *-*-* 04:00:00 Asia/Kolkata
+Persistent=true
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now vakta-backup.timer vakta-tidy.timer
+
+# Memory, disk and the programs' logs go to CloudWatch.
+cat > /opt/aws/amazon-cloudwatch-agent/etc/vakta.json <<'JSON'
+{
+  "agent": { "run_as_user": "root", "region": "${region}" },
+  "metrics": {
+    "namespace": "CWAgent",
+    "append_dimensions": { "InstanceId": "$${aws:InstanceId}" },
+    "aggregation_dimensions": [["InstanceId"]],
+    "metrics_collected": {
+      "mem": { "measurement": ["mem_used_percent"], "metrics_collection_interval": 60 },
+      "disk": { "measurement": ["used_percent"], "resources": ["/"], "metrics_collection_interval": 300 }
+    }
+  },
+  "logs": {
+    "logs_collected": {
+      "files": {
+        "collect_list": [
+          {
+            "file_path": "/var/lib/docker/containers/**/*-json.log",
+            "log_group_name": "${log_group}",
+            "log_stream_name": "{instance_id}",
+            "publish_multi_logs": true
+          }
+        ]
+      }
+    }
+  }
+}
+JSON
+/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl \
+  -a fetch-config -m ec2 -s -c file:/opt/aws/amazon-cloudwatch-agent/etc/vakta.json

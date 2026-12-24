@@ -6,6 +6,10 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+# Unix time of the last job that went beat -> Redis -> worker (worker.ping writes, the api reads).
+WORKER_HEARTBEAT_KEY = "vakta:worker:heartbeat"
+SLOW_HEARTBEAT_KEY = "vakta:worker:heartbeat:slow"  # the worker for long jobs
+
 CheckStatus = Literal["ok", "error"]
 
 

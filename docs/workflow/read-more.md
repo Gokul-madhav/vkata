@@ -13,7 +13,10 @@
 | API endpoints | `docs/api-contract.md` |
 | Website screens | `docs/frontend-map.md` |
 | Compliance | `docs/compliance.md` |
-| AWS plan | `docs/aws.md` |
+| AWS plan and costs | `docs/aws.md` |
+| Going live, step by step | `docs/runbooks/deploy.md` |
+| Live problems | `docs/runbooks/`: `incident.md`, `rollback.md`, `backup-restore.md`, `provider-outage.md`, `stuck-calls.md`, `data-deletion-request.md` |
+| Release gate results | `docs/local-release-report.md` |
 | Risks | `docs/risks.md` |
 | Decisions (ADRs) | `docs/decisions/` |
 | How-to guides | `docs/runbooks/` (incl. `redis-recovery.md`: Redis won't start) |

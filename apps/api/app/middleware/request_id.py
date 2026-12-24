@@ -12,6 +12,7 @@ import time
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.core.privacy import scrub
 from shared_schemas.logging import new_request_id, reset_request_id, set_request_id
 
 log = logging.getLogger("app.access")
@@ -51,7 +52,7 @@ class RequestIdMiddleware:
                     "request",
                     extra={
                         "method": scope.get("method"),
-                        "path": scope.get("path"),
+                        "path": scrub(str(scope.get("path"))),
                         "status": status,
                         "duration_ms": round((time.perf_counter() - started) * 1000, 1),
                     },

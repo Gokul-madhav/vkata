@@ -33,7 +33,10 @@ def body_for(data: dict[str, Any]) -> dict[str, Any]:
     lines = [
         f"Phone: {data['phone']}" if data.get("phone") else "",
         str(data.get("details") or ""),
-        "Booked by the Vakta voice agent" if data.get("source") == "voice_agent" else "",
+        {
+            "voice_agent": "Booked by the Vakta voice agent",
+            "booking_page": "Booked by the customer on your booking page",
+        }.get(str(data.get("source")), ""),
     ]
     return {
         "summary": data.get("name") or "Booking",

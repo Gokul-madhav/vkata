@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from collections import defaultdict
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import Request
@@ -19,6 +19,7 @@ from app.core.settings import ApiSettings
 from app.modules.agents.models import Agent, AgentVersion
 from app.modules.audit import actions
 from app.modules.audit.service import record
+from app.modules.billing import service as billing
 from app.modules.calls.models import IN_FLIGHT_STATUSES, Call
 from app.modules.calls.service import cancel_queued
 from app.modules.calls.state import TERMINAL
@@ -41,6 +42,8 @@ from app.modules.compliance.models import PhoneNumber
 from app.modules.contacts.models import Contact, ContactTag
 
 PREFLIGHT_LIMIT = 10_000
+USUAL_FROM = 10  # calls needed before we say what a campaign usually uses
+START_GRACE = timedelta(minutes=2)  # filling in the form took a moment
 
 
 def _reasons(reasons: Sequence[Reason]) -> list[ReasonOut]:
@@ -382,13 +385,16 @@ async def preflight(
     views = await checks.gate_contacts(session, c.organization_id, contacts, c, dnd)
     blocked: dict[str, int] = defaultdict(int)
     callable_now = 0
+    will_call: list[uuid.UUID] = []
     for contact in contacts:
         result = inputs.check(views[contact.id], now)
         if result.allowed:
             callable_now += 1
-        for r in result.reasons:
-            if r in checks.CONTACT_REASONS:
-                blocked[r.value] += 1
+        hers = [r for r in result.reasons if r in checks.CONTACT_REASONS]
+        for r in hers:
+            blocked[r.value] += 1
+        if not set(hers) - checks.TIME_REASONS:  # outside the hours = called later
+            will_call.append(contact.id)
     reasons = _reasons(campaign_reasons)
     if version is None:
         reasons.append(
@@ -406,7 +412,55 @@ async def preflight(
         blocked=dict(sorted(blocked.items(), key=lambda kv: -kv[1])),
         temporary=sorted(r.value for r in checks.TIME_REASONS),
         window={"start": start, "end": end},
+        **await _launch_facts(
+            session, c, version, will_call, more=max(0, total - len(contacts)), now=now
+        ),
     )
+
+
+async def _launch_facts(
+    session: AsyncSession,
+    c: Campaign,
+    version: AgentVersion | None,
+    people: list[uuid.UUID],
+    *,
+    more: int,
+    now: datetime,
+) -> dict[str, Any]:
+    """How many people a start calls, what it can cost, and who was rung only just now."""
+    n = len(people) + more
+    max_s = int((version.config if version else {}).get("max_call_duration_s") or 300)
+    pulses = -(-max_s // billing.PULSE_S)  # the phone company bills every started 30 seconds
+    recent = await session.scalar(
+        select(func.count(func.distinct(Call.contact_id))).where(
+            Call.organization_id == c.organization_id,
+            Call.dispatched_at >= now - timedelta(hours=24),
+            Call.contact_id.in_(people),
+        )
+    )
+    calls, used_s = (
+        await session.execute(
+            select(func.count(), func.coalesce(func.sum(billing.billed_seconds()), 0))
+            .select_from(Call)
+            .join(AgentVersion, AgentVersion.id == Call.agent_version_id)
+            .where(
+                Call.organization_id == c.organization_id,
+                Call.campaign_id.is_not(None),
+                Call.dispatched_at >= now - timedelta(days=90),
+                Call.ended_at.is_not(None),
+                AgentVersion.agent_id == c.agent_id,
+            )
+        )
+    ).one()
+    return {
+        "will_call": n,
+        "called_last_day": int(recent or 0),
+        "credits_left": float(await billing.credits_left(session, c.organization_id, now)),
+        "credits_max": n * pulses * billing.PULSE_S / 60,
+        "credits_usual": (
+            round(n * int(used_s) / int(calls) / 60, 1) if calls >= USUAL_FROM else None
+        ),
+    }
 
 
 async def launch(
@@ -429,6 +483,13 @@ async def launch(
             {"status": c.status},
         )
     now = datetime.now(UTC)
+    if start_at is not None and start_at < now - START_GRACE:
+        raise AppError(
+            "start_in_past",
+            "This start time is already over. Pick a later time, or start the campaign now.",
+            422,
+            {"field": "start_at"},
+        )
     inputs = await checks.load_inputs(session, c, settings)
     reasons = _reasons(inputs.campaign_reasons(now))
     if await checks.published_version(session, c.agent_version_id) is None:

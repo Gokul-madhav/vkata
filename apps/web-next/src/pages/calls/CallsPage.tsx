@@ -6,7 +6,6 @@ import { Link, useSearchParams } from "react-router";
 
 import { atLeast } from "../../api/auth";
 import { CALL_VIEWS, formatDuration, getCallViews, LIVE_STATUSES, listCalls, type CallListItem } from "../../api/calls";
-import { saveBlob } from "../../api/client";
 import { useAuth } from "../../auth/AuthProvider";
 import {
   Button,
@@ -23,15 +22,17 @@ import {
   StatTile,
   StatusPill,
   cn,
-  toCsv,
+  useCsvExport,
   type Column,
 } from "../../components/kit";
 import { FILTER_KEYS, useCallFilters } from "../../lib/callFilters";
-import { dateOnly, num, pct } from "../../lib/format";
-import { callStatusTone, useValueLabel } from "../../lib/labels";
+import { collectPages } from "../../lib/exportRows";
+import { csvDate, dateOnly, num, pct, timeOnly } from "../../lib/format";
+import { callStatusTone, callWho, useValueLabel } from "../../lib/labels";
 import { outcomeTone } from "../../lib/status";
 import { CallDetailView } from "./CallDetail";
 import { CallFilters } from "./CallFilters";
+import { FailedLine } from "./CallProblem";
 import { PhoneCallPanel } from "./PhoneCall";
 
 const PAGE_SIZE = 25;
@@ -40,7 +41,7 @@ const PAGE_SIZE = 25;
 function byDay(items: CallListItem[]): { day: string; date: Date; items: CallListItem[] }[] {
   const out: { day: string; date: Date; items: CallListItem[] }[] = [];
   for (const c of items) {
-    const date = new Date(c.queued_at);
+    const date = new Date(c.called_at);
     const day = date.toDateString();
     const last = out[out.length - 1];
     if (last?.day === day) last.items.push(c);
@@ -60,7 +61,7 @@ function useDayLabel() {
 }
 
 function CallIcon({ c }: { c: CallListItem }) {
-  const live = LIVE_STATUSES.includes(c.status);
+  const live = c.status !== "queued" && LIVE_STATUSES.includes(c.status);
   const problem = ["failed", "blocked_compliance", "cancelled"].includes(c.status);
   const missed = ["no_answer", "busy"].includes(c.status);
   const Icon = live ? PhoneCall : problem ? PhoneOff : missed ? PhoneMissed : c.direction === "inbound" ? PhoneIncoming : PhoneOutgoing;
@@ -80,11 +81,13 @@ function CallIcon({ c }: { c: CallListItem }) {
 function CallRow({ c, href, showDate }: { c: CallListItem; href: string; showDate: boolean }) {
   const { t } = useTranslation();
   const label = useValueLabel();
-  const who = c.contact_name || c.to_masked || t("call.hiddenCaller");
+  const who = callWho(c, t);
   const happened =
-    c.summary || c.reason || t(`calls.happened.${c.status === "completed" && !c.duration_s ? "short" : c.status}`, { defaultValue: label(c.status) });
+    c.status === "failed" ? (
+      <FailedLine call={c} />
+    ) : c.summary || c.reason || t(`calls.happened.${c.status === "completed" && !c.duration_s ? "short" : c.status}`, { defaultValue: label(c.status) });
   const source = c.campaign_name ?? t(c.direction === "inbound" ? "calls.incomingCall" : c.campaign_id ? "calls.campaign" : "call.testCall");
-  const at = new Date(c.queued_at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const at = timeOnly(c.called_at);
   return (
     <li>
       <Link to={href} className="flex items-start gap-3.5 px-4 py-3.5 transition-colors hover:bg-surface-2/60 sm:px-5">
@@ -92,7 +95,7 @@ function CallRow({ c, href, showDate }: { c: CallListItem; href: string; showDat
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <span className="font-semibold tabular-nums">{who}</span>
-            {c.analysis_outcome ? (
+            {c.analysis_outcome && c.analysis_outcome !== "other" && c.status !== "blocked_compliance" ? (
               <StatusPill tone={outcomeTone(c.analysis_outcome)}>{label(c.analysis_outcome)}</StatusPill>
             ) : (
               <StatusPill tone={callStatusTone(c.status)}>{label(c.status)}</StatusPill>
@@ -103,7 +106,7 @@ function CallRow({ c, href, showDate }: { c: CallListItem; href: string; showDat
           <span className="mt-1 block text-xs text-muted">{[c.contact_name && c.to_masked, c.agent_name, source].filter(Boolean).join(" · ")}</span>
         </span>
         <span className="shrink-0 text-right text-sm tabular-nums">
-          <span className="block">{showDate ? `${dateOnly(c.queued_at)}, ${at}` : at}</span>
+          <span className="block">{showDate ? `${dateOnly(c.called_at)}, ${at}` : at}</span>
           <span className="block text-xs text-muted">{c.duration_s ? formatDuration(c.duration_s) : "—"}</span>
         </span>
       </Link>
@@ -122,6 +125,7 @@ export function CallsPage() {
   const used = FILTER_KEYS.filter((k) => filters[k]).length;
   const [showFilters, setShowFilters] = useState(used > 0);
   const [calling, setCalling] = useState(false);
+  const csv = useCsvExport();
   const q = params.get("q") ?? "";
   const view = CALL_VIEWS.find((v) => v === params.get("view"));
   const sort = params.get("sort") ?? "-queued_at";
@@ -168,7 +172,7 @@ export function CallsPage() {
   function exportCsv() {
     const col = (header: string, csv: Column<CallListItem>["csv"]): Column<CallListItem> => ({ key: header, header, csv, cell: () => null });
     const columns = [
-      col(t("calls.csv.when"), (c) => c.queued_at),
+      col(t("calls.csv.when"), (c) => csvDate(c.called_at)),
       col(t("calls.csv.number"), (c) => c.to_masked),
       col(t("calls.csv.name"), (c) => c.contact_name),
       col(t("calls.csv.direction"), (c) => c.direction),
@@ -180,7 +184,7 @@ export function CallsPage() {
       col(t("calls.csv.seconds"), (c) => c.duration_s),
       col(t("calls.cost"), (c) => c.cost_inr),
     ];
-    saveBlob(new Blob([toCsv(columns, items)], { type: "text/csv;charset=utf-8" }), "calls.csv");
+    void csv.save("calls", columns, () => collectPages((n) => listCalls({ ...filters, q, view, sort, page: n, page_size: 200 })));
   }
 
   const makeCall = canCall && (
@@ -198,7 +202,7 @@ export function CallsPage() {
           <StatTile
             label={t("calls.tiles.answered")}
             value={v ? num(v.answered) : "—"}
-            note={v && v.answered + v.unanswered > 0 ? t("calls.tiles.answeredNote", { pct: pct(v.answered / (v.answered + v.unanswered)) }) : undefined}
+            note={v?.answer_rate != null ? t("calls.tiles.answeredNote", { pct: pct(v.answer_rate) }) : undefined}
           />
           <StatTile label={t("calls.tiles.interested")} value={v ? num(v.interested) : "—"} note={t("calls.tiles.interestedNote")} />
           <StatTile
@@ -223,7 +227,7 @@ export function CallsPage() {
                   )}
                 >
                   {t(`calls.views.${x ?? "all"}`)}{" "}
-                  {v && <span className="text-xs tabular-nums opacity-80">{num(v[x ?? "all"])}</span>}
+                  {v && <span className="text-xs tabular-nums">{num(v[x ?? "all"])}</span>}
                 </button>
               ))}
             </div>
@@ -248,9 +252,11 @@ export function CallsPage() {
                 </Select>
                 </span>
                 <SavedViews id="calls" />
-                <Button size="sm" variant="secondary" disabled={items.length === 0} onClick={exportCsv} icon={<Download className="size-4" aria-hidden />}>
-                  {t("table.export")}
-                </Button>
+                {canCall && (
+                  <Button size="sm" variant="secondary" disabled={items.length === 0 || csv.busy} onClick={exportCsv} icon={<Download className="size-4" aria-hidden />}>
+                    {t(csv.busy ? "table.exporting" : "table.export")}
+                  </Button>
+                )}
               </div>
             </div>
             {showFilters && <CallFilters />}

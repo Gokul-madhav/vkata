@@ -7,7 +7,9 @@ import { Link, Navigate, useNavigate } from "react-router";
 import { buildAgent, getBuilderQuestions, type BuildAnswers, type BuilderQuestions } from "../../api/agentBuilder";
 import { ApiError, errorLines } from "../../api/client";
 import { buildLeadPage, updateInstant } from "../../api/instant";
-import { Button, ErrorState, Input, Notice, Stepper, Textarea, cn, useToast } from "../../components/kit";
+import { Button, ErrorState, Input, LoadingBlock, Notice, PlanLink, Stepper, Textarea, cn, useToast } from "../../components/kit";
+import { hoursLine } from "../../lib/hours";
+import { PlanFull, useAgentRoom } from "../home/PlanFull";
 import { clearBrief, loadBrief, uiLanguage, type DraftBrief } from "../home/builderBrief";
 
 const BASE_STEPS = ["business", "next", "collect", "objection", "never"] as const;
@@ -146,7 +148,9 @@ function Building({ error, onRetry }: { error: unknown; onRetry: () => void }) {
       </ul>
       {error != null && (
         <div className="mt-6 w-full">
-          <Notice tone="bad" title={t("builder.building.failed")} lines={errorLines(error)} />
+          <Notice tone="bad" title={t("builder.building.failed")} lines={errorLines(error)}>
+            <PlanLink error={error} />
+          </Notice>
           <Button className="mt-3" onClick={onRetry}>
             {t("common.retry")}
           </Button>
@@ -184,11 +188,15 @@ function Flow({ draft }: { draft: DraftBrief }) {
   }
   const build = useMutation({
     mutationFn: () => buildAgent({ ...body, answers }),
-    onSuccess: async ({ agent }) => {
+    onSuccess: async ({ agent, calendar_hours: hours }) => {
       clearBrief();
       qc.setQueryData(["agent", agent.id], agent);
       await qc.invalidateQueries({ queryKey: ["agents"] });
       toast(t("builder.built", { name: agent.name }), "ok");
+      if (hours) {
+        void qc.invalidateQueries({ queryKey: ["calendar"] });
+        toast(t("builder.hoursTaken", { hours: hoursLine(hours) }), "ok");
+      }
       if (!instant) {
         navigate(`/agents/${agent.id}?created=1&tab=${draft.mode === "inbound" ? "incoming" : "flow"}`);
         return;
@@ -212,7 +220,7 @@ function Flow({ draft }: { draft: DraftBrief }) {
 
   if (build.isPending || build.isError) {
     if (build.isError && build.error instanceof ApiError && build.error.code.startsWith("plan_")) {
-      return <ErrorState error={build.error} />;
+      return <ErrorState page error={build.error} />;
     }
     return <Building error={build.isError ? build.error : null} onRetry={() => build.mutate()} />;
   }
@@ -244,6 +252,8 @@ function Flow({ draft }: { draft: DraftBrief }) {
       </div>
     );
   }
+  // The plan is full, or no credits are left: say so with a way on, before any question.
+  if (questions.error instanceof ApiError && questions.error.status === 402) return <ErrorState page error={questions.error} />;
   if (questions.isError) {
     return (
       <div className="mx-auto max-w-2xl">
@@ -373,12 +383,16 @@ function Flow({ draft }: { draft: DraftBrief }) {
 export function BuildAgentPage() {
   const { t } = useTranslation();
   const draft = loadBrief();
+  const room = useAgentRoom();
   if (!draft) return <Navigate to="/" replace />;
+  if (room.asking) return <LoadingBlock rows={4} />;
+  // Before the questions, not after them. The brief stays for when there is room.
+  if (room.full) return <PlanFull limit={room.limit} />;
   return (
     <>
       <Flow draft={draft} />
       <p className="mt-12 text-center text-xs text-muted">
-        {t("builder.note")} <Link to="/agents/new" className="text-accent hover:underline">{t("builder.manual")}</Link>
+        {t("builder.note")} {t("builder.usesCredits")} <Link to="/agents/new" className="text-accent hover:underline">{t("builder.manual")}</Link>
       </p>
     </>
   );

@@ -93,7 +93,7 @@ export function SearchBox({
   return (
     <form
       role="search"
-      className="flex min-w-0 flex-1 items-end gap-2 sm:max-w-md"
+      className="col-span-2 flex min-w-64 flex-1 items-end gap-2 sm:max-w-md"
       onSubmit={(e) => {
         e.preventDefault();
         onSearch(draft.trim());

@@ -15,6 +15,21 @@ from shared_schemas.logging import get_request_id
 log = logging.getLogger(__name__)
 
 PROCESS_DOCUMENT = "knowledge.process_document"
+# Jobs that may take minutes wait in their own line, so dialling and hang-ups never wait for
+# them. Production has one worker program per line; a worker started without `-Q` does both.
+DEFAULT_QUEUE, SLOW_QUEUE = "default", "slow"
+SLOW_TASKS = (
+    PROCESS_DOCUMENT,
+    "contacts.import_file",
+    "contacts.clean_files",
+    "analysis.analyse_call",
+    "deliveries.deliver",
+    "telephony.fetch_recording",
+    "telephony.purge_recordings",
+    "telephony.retention",
+    "usage.aggregate",
+)
+TASK_ROUTES = {name: {"queue": SLOW_QUEUE} for name in SLOW_TASKS}
 
 
 class TaskQueue(Protocol):
@@ -29,7 +44,8 @@ class CeleryTaskQueue:
             accept_content=["json"],
             broker_connection_retry_on_startup=False,
             broker_connection_timeout=3,
-            task_default_queue="default",
+            task_default_queue=DEFAULT_QUEUE,
+            task_routes=TASK_ROUTES,
         )
 
     def enqueue(self, name: str, *args: str) -> None:
@@ -47,6 +63,17 @@ class RecordingTaskQueue:
 
     def enqueue(self, name: str, *args: str) -> None:
         self.sent.append((name, args))
+
+
+def try_enqueue(tasks: TaskQueue, name: str, *args: str) -> bool:
+    """For work that a scheduled task also finds in the database: the request is already saved,
+    so an unreachable queue only delays it."""
+    try:
+        tasks.enqueue(name, *args)
+    except Exception as e:  # kombu, redis or socket errors
+        log.warning("task not enqueued", extra={"task": name, "reason": type(e).__name__})
+        return False
+    return True
 
 
 def create_task_queue(settings: ApiSettings) -> TaskQueue:

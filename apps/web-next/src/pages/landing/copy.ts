@@ -24,7 +24,7 @@ export const STEPS = [
   {
     tag: "Incoming calls",
     title: "Never miss a call again.",
-    body: "Point your business number at an agent and it picks up day or night. It answers questions, takes callback requests and notes what the caller wanted. Incoming calls are a monthly add-on.",
+    body: "Your agent answers the number we connect for you. It picks up day or night. It answers questions, takes callback requests and notes what the caller wanted. Incoming calls are a monthly add-on.",
   },
   {
     tag: "Campaigns",
@@ -44,7 +44,7 @@ export const STEPS = [
 ] as const;
 
 export const FEATURES = [
-  { icon: "languages", title: "Speaks like your customers", body: "English, Hindi, Telugu, Tamil, Kannada and Malayalam, including mixed speech like Telugu + English." },
+  { icon: "languages", title: "Speaks like your customers", body: "English, Hindi, Telugu, Tamil, Kannada, Malayalam, Bengali, Marathi, Gujarati, Punjabi and Odia, including mixed speech like Telugu + English." },
   { icon: "shield", title: "Compliance built in", body: "Consent, do-not-call and calling-hour rules are checked before every campaign and lead call." },
   { icon: "zap", title: "Fast callbacks", body: "Leads hear from you in about 5 minutes, while they still care." },
   { icon: "phone", title: "Your own numbers", body: "Outgoing and incoming calls on numbers you own." },
@@ -58,12 +58,19 @@ export const PACKS = [
   { credits: 1000, rupees: 3999 },
 ] as const;
 
+export const NUMBER_RULE =
+  "Your own business number. Automated calls to customers must come from a landline, 140 or 1600 number; a mobile number can't be used. If you don't have one, contact us and we help you get one.";
+
+export const CREDITS_RULE =
+  "1 credit is 1 minute of calls. Building a lead page uses 2 credits. Testing by text or web call uses a small part of a credit. Building an agent with AI, and changing it with AI, also uses credits: as much as that AI work costs, shown under Billing. A paid plan's credits renew each month, and credits you buy are added to the current month.";
+
 export const FAQ = [
   { q: "Do I need any technical skills?", a: "No. You describe your business in plain words, and Vakta builds the agent. Everything else is buttons." },
-  { q: "Which languages does the agent speak?", a: "English, Hindi, Telugu, Tamil, Kannada and Malayalam. You choose the languages for each agent, and mixed speech such as Telugu + English works too." },
+  { q: "Which languages does the agent speak?", a: "English, Hindi, Telugu, Tamil, Kannada, Malayalam, Bengali, Marathi, Gujarati, Punjabi and Odia. You choose the languages for each agent, and mixed speech such as Telugu + English works too." },
   { q: "Is it legal to call my leads?", a: "Vakta is for calling people who agreed to hear from you. Before every campaign or lead call it checks consent, your do-not-call list, your business approval and the 9 am to 9 pm window. Promotional campaigns also need a DND lookup, and are held back until that is available." },
-  { q: "How do credits work?", a: "1 credit is 1 minute of calls. Building a lead page uses 2 credits. Testing by text or web call uses a small part of a credit. Your plan's credits renew each month, and credits you buy are added to the current month." },
+  { q: "Which number do the calls come from?", a: NUMBER_RULE },
+  { q: "How do credits work?", a: CREDITS_RULE },
   { q: "Can it answer calls to my number?", a: "Yes, with the Incoming calls add-on. The phone rings for a few seconds, then your agent answers with a greeting you write." },
   { q: "Can I get the results into my own tools?", a: "Yes. Send them to Google Sheets, or to your own software with signed webhooks." },
-  { q: "Can I hear the calls?", a: "Yes. Each call has a recording, a transcript and a short summary of what happened." },
+  { q: "Can I hear the calls?", a: "Yes. Each call has a transcript and a short summary. It also has a recording when your agent tells callers that the call is recorded: you switch that on for each agent." },
 ] as const;

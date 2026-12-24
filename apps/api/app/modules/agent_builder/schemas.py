@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.modules.agents.catalog import LanguageCode
 from app.modules.agents.schemas import AgentOut, ChatMessage
+from app.modules.appointments.service import DayHours
 
 Brief = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=2000)]
 Text200 = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
@@ -83,3 +84,5 @@ class AssistOut(BaseModel):
 class BuildOut(BaseModel):
     agent: AgentOut
     model: str
+    # The booking calendar had no hours of its own yet: it now has the ones from the brief.
+    calendar_hours: list[DayHours] | None = None

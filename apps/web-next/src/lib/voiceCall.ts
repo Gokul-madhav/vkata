@@ -28,28 +28,6 @@ export interface VoiceCallHandlers {
   onClose: (code: number) => void;
 }
 
-const WORKLET = `
-class Mic extends AudioWorkletProcessor {
-  constructor() { super(); this.buf = []; this.pos = 0; this.ratio = sampleRate / ${SAMPLE_RATE}; }
-  process(inputs) {
-    const ch = inputs[0][0]; if (!ch) return true;
-    let peak = 0;
-    for (; this.pos < ch.length; this.pos += this.ratio) {
-      const i = Math.floor(this.pos), f = this.pos - i, a = ch[i], b = ch[Math.min(i + 1, ch.length - 1)];
-      const v = a + (b - a) * f; this.buf.push(v); if (Math.abs(v) > peak) peak = Math.abs(v);
-    }
-    this.pos -= ch.length;
-    while (this.buf.length >= ${FRAME}) {
-      const out = new Int16Array(${FRAME});
-      for (let i = 0; i < ${FRAME}; i++) { const s = Math.max(-1, Math.min(1, this.buf[i])); out[i] = s < 0 ? s * 32768 : s * 32767; }
-      this.buf.splice(0, ${FRAME});
-      this.port.postMessage({ pcm: out.buffer, peak }, [out.buffer]);
-    }
-    return true;
-  }
-}
-registerProcessor("mic", Mic);`;
-
 /** PCM16 little-endian -> float samples. */
 export function pcm16ToFloat(buffer: ArrayBuffer): Float32Array<ArrayBuffer> {
   const pcm = new Int16Array(buffer);
@@ -98,12 +76,10 @@ export class VoiceCall {
     });
     const ctx = new AudioContext();
     this.ctx = ctx;
-    await ctx.audioWorklet.addModule(
-      URL.createObjectURL(
-        new Blob([WORKLET], { type: "application/javascript" }),
-      ),
-    );
-    const node = new AudioWorkletNode(ctx, "mic");
+    await ctx.audioWorklet.addModule("/mic-worklet.js");
+    const node = new AudioWorkletNode(ctx, "mic", {
+      processorOptions: { rate: SAMPLE_RATE, frame: FRAME },
+    });
     ctx.createMediaStreamSource(this.mic).connect(node);
     const silent = new Int16Array(FRAME).buffer;
 

@@ -115,8 +115,10 @@ async def update_agent(
 async def delete_agent(
     agent_id: uuid.UUID, ctx: Admin, session: SessionDep, request: Request
 ) -> Response:
-    """Soft delete. Its versions stay (calls will reference them); it disappears from lists."""
+    """Soft delete. Its versions stay (calls will reference them); it disappears from lists.
+    Refused while it still calls or answers people: deleting must not leave calls going."""
     agent = await service.get_agent(session, ctx, agent_id, lock=True)
+    await service.require_not_in_use(session, ctx, agent)
     agent.deleted_at = datetime.now(UTC)
     await instant.agent_deleted(session, ctx, agent)
     await inbound.agent_deleted(session, ctx, agent)

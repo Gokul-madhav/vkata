@@ -42,7 +42,7 @@ export function KnowledgePage() {
           <EmptyState
             title={t("knowledge.noAgent")}
             body={t("knowledge.noAgentBody")}
-            action={<ButtonLink to="/agents/new">{t("agents.new")}</ButtonLink>}
+            action={canEdit && <ButtonLink to="/agents/new">{t("agents.new")}</ButtonLink>}
           />
         </Card>
       ) : (

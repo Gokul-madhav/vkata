@@ -6,6 +6,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.common.tasks import SLOW_QUEUE
+
+# It reads every business one by one (row security), so not every minute.
+ALARMS_INTERVAL_S = 300.0
+
 
 def beat_schedule(  # noqa: PLR0917  (one interval per scheduled task)
     heartbeat_interval_s: float,
@@ -17,7 +22,7 @@ def beat_schedule(  # noqa: PLR0917  (one interval per scheduled task)
     repair_interval_s: float = 300.0,
     retention_interval_s: float = 3600.0,
 ) -> dict[str, dict[str, Any]]:
-    return {
+    schedule: dict[str, dict[str, Any]] = {
         "telephony-repair": {
             "task": "telephony.repair",
             "schedule": repair_interval_s,
@@ -32,6 +37,11 @@ def beat_schedule(  # noqa: PLR0917  (one interval per scheduled task)
             "task": "deliveries.sweep",
             "schedule": delivery_sweep_interval_s,
             "options": {"expires": delivery_sweep_interval_s},
+        },
+        "alarms-check": {
+            "task": "alarms.check",
+            "schedule": ALARMS_INTERVAL_S,
+            "options": {"expires": ALARMS_INTERVAL_S},
         },
         "usage-aggregate": {
             "task": "usage.aggregate",
@@ -60,4 +70,13 @@ def beat_schedule(  # noqa: PLR0917  (one interval per scheduled task)
             "kwargs": {"source": "beat"},
             "options": {"expires": heartbeat_interval_s},
         },
+        "slow-worker-heartbeat": {
+            "task": "worker.ping",
+            "schedule": heartbeat_interval_s,
+            "kwargs": {"source": "beat-slow"},
+            "options": {"expires": heartbeat_interval_s, "queue": SLOW_QUEUE},
+        },
     }
+    for entry in schedule.values():
+        entry["options"]["ignore_result"] = True  # see `task_ignore_result` in celery_app.py
+    return schedule

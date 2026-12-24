@@ -40,6 +40,8 @@ echo       Docker is running.
 
 echo.
 echo [2/4] Building and starting all services (first run can take a few minutes)...
+rem The old web app may still hold the web address of the new one.
+docker compose --profile legacy rm -sf web >nul 2>&1
 docker compose up -d --build --wait
 if not %errorlevel%==0 (
   echo.
@@ -57,14 +59,13 @@ echo       The tunnel opens in its own window. Keep that window open during call
 
 :open_browser
 echo.
-echo [4/4] Opening the new web app...
+echo [4/4] Opening the web app...
 start "" http://localhost:5174
 
 echo.
 echo ============================================================
 echo  Vakta is running.
-echo    New web app   http://localhost:5174
-echo    Old web app   http://localhost:5173
+echo    Web app       http://localhost:5174
 echo    API docs      http://localhost:8000/api/v1/docs
 echo    Storage       http://localhost:9001   (MinIO console)
 echo  To stop everything: double-click stop-vakta.bat

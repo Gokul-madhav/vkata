@@ -1,6 +1,7 @@
 """Follow-ups API (Phase 8).
 
 - GET   /followups                     viewer+: filter by status, kind, assignee, due
+- POST  /followups                     agent+: add one by hand, from a call or a contact
 - PATCH /followups/{id}                agent+: status, assignee, due date, priority, notes
 - POST  /followups/{id}/callback       manager+: schedule a callback call (compliance gate
                                        and calling window apply when it is dialled)
@@ -15,7 +16,7 @@ from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Query, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import func, or_, select
 
 from app.api.deps import Manager, OrgContext, SessionDep, Viewer, require_role
@@ -25,6 +26,7 @@ from app.modules.audit import actions
 from app.modules.audit.service import record
 from app.modules.auth.models import User
 from app.modules.calls.models import Call
+from app.modules.calls.service import cancel_queued
 from app.modules.campaigns.models import Campaign
 from app.modules.contacts.models import Contact
 from app.modules.conversations.models import (
@@ -33,6 +35,7 @@ from app.modules.conversations.models import (
     FollowUpTask,
 )
 from app.modules.followups.service import check_assignee, schedule_callback
+from app.modules.integrations.events import emit
 from app.modules.members.models import OrganizationMember
 from app.modules.members.roles import Role
 from app.modules.organizations.models import Organization
@@ -60,6 +63,7 @@ class FollowUpItem(BaseModel):
     contact_id: uuid.UUID | None
     contact_name: str | None
     to_masked: str | None
+    phone: str | None  # the whole number, to call back; agents and above only
     campaign_id: uuid.UUID | None
     campaign_name: str | None
     callback_at: datetime | None
@@ -84,6 +88,23 @@ class FollowUpPatch(BaseModel):
     notes: str | None = Field(default=None, max_length=4000)
 
 
+class FollowUpCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    call_id: uuid.UUID | None = None
+    contact_id: uuid.UUID | None = None
+    kind: Literal["callback", "send_information", "book_slot"] = "callback"
+    details: str = Field(default="", max_length=2000)
+    due_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def _source(self) -> FollowUpCreate:
+        if (self.call_id is None) == (self.contact_id is None):
+            raise ValueError("Give the call or the contact this follow-up is for")
+        if self.due_at is not None and self.due_at.tzinfo is None:
+            raise ValueError("Give the due time with a time zone")
+        return self
+
+
 class CallbackIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     at: datetime
@@ -95,8 +116,11 @@ class Assignee(BaseModel):
     role: str
 
 
-async def _items(session: SessionDep, tasks: list[FollowUpTask]) -> list[FollowUpItem]:
+async def _items(
+    session: SessionDep, ctx: OrgContext, tasks: list[FollowUpTask]
+) -> list[FollowUpItem]:
     out = []
+    may_call = ctx.role.at_least(Role.AGENT)
     for t in tasks:
         call = await session.get(Call, t.call_id) if t.call_id else None
         contact = await session.get(Contact, t.contact_id) if t.contact_id else None
@@ -105,6 +129,7 @@ async def _items(session: SessionDep, tasks: list[FollowUpTask]) -> list[FollowU
         )
         user = await session.get(User, t.assigned_to) if t.assigned_to else None
         cb = await session.get(Call, t.callback_call_id) if t.callback_call_id else None
+        phone = (contact.phone_e164 if contact else None) or (call.to_e164 if call else None)
         out.append(
             FollowUpItem(
                 id=t.id,
@@ -121,7 +146,8 @@ async def _items(session: SessionDep, tasks: list[FollowUpTask]) -> list[FollowU
                 call_id=t.call_id,
                 contact_id=t.contact_id,
                 contact_name=(contact.name or None) if contact else None,
-                to_masked=mask(call.to_e164) if call else None,
+                to_masked=mask(phone) if phone else None,
+                phone=phone if may_call else None,
                 campaign_id=campaign.id if campaign else None,
                 campaign_name=campaign.name if campaign else None,
                 callback_at=t.callback_at,
@@ -201,7 +227,7 @@ async def list_followups(
         .all()
     )
     return FollowUpPage(
-        items=await _items(session, list(rows)), total=total, page=page, page_size=page_size
+        items=await _items(session, ctx, list(rows)), total=total, page=page, page_size=page_size
     )
 
 
@@ -219,6 +245,50 @@ async def assignees(ctx: Viewer, session: SessionDep) -> list[Assignee]:
     return [Assignee(user_id=u, name=n, role=r) for u, n, r in rows.all()]
 
 
+@router.post("/followups", response_model=FollowUpItem, status_code=201)
+async def create_followup(
+    body: FollowUpCreate, ctx: AgentPlus, session: SessionDep, request: Request
+) -> FollowUpItem:
+    contact_id = body.contact_id
+    if body.call_id is not None:
+        call = await session.get(Call, body.call_id)
+        if call is None or call.organization_id != ctx.organization_id:
+            raise AppError("call_not_found", "Call not found", 404)
+        contact_id = call.contact_id
+    if contact_id is not None:
+        contact = await session.get(Contact, contact_id)
+        if contact is None or contact.organization_id != ctx.organization_id:
+            raise AppError("contact_not_found", "Contact not found", 404)
+        if contact.status == "erased":
+            raise AppError("contact_erased", "This person's data was erased.", 409)
+    t = FollowUpTask(
+        id=uuid.uuid4(),
+        organization_id=ctx.organization_id,
+        call_id=body.call_id,
+        contact_id=contact_id,
+        kind=body.kind,
+        status="open",
+        details=body.details.strip(),
+        due_at=body.due_at,
+        source="manual",
+    )
+    session.add(t)
+    await session.flush()
+    await emit(session, ctx.organization_id, "followup.created", {"followup_id": str(t.id)})
+    record(
+        session,
+        action=actions.FOLLOWUP_CREATED,
+        entity_type="followup",
+        entity_id=t.id,
+        organization_id=ctx.organization_id,
+        actor_user_id=ctx.user.id,
+        after={"kind": t.kind},  # the details are free text about the person
+        request=request,
+    )
+    await session.commit()
+    return (await _items(session, ctx, [t]))[0]
+
+
 @router.patch("/followups/{task_id}", response_model=FollowUpItem)
 async def update_followup(
     task_id: uuid.UUID, body: FollowUpPatch, ctx: AgentPlus, session: SessionDep, request: Request
@@ -233,14 +303,11 @@ async def update_followup(
         if f in ("status", "priority") and value is None:
             raise AppError("invalid_value", f"{f} can't be empty", 422)
         setattr(t, f, value if f != "notes" else (value or ""))
-    if body.status == "cancelled" and t.callback_call_id:
-        cb = await session.get(Call, t.callback_call_id)
-        if cb is not None and cb.status == "queued":
-            raise AppError(
-                "callback_pending",
-                "A callback is still queued for this follow-up; cancel it from the campaign.",
-                409,
-            )
+    if t.status != "open" and "status" in changed and t.callback_call_id:
+        # Settled: the person must not get the call that was planned for it.
+        await cancel_queued(
+            session, ctx.organization_id, reason="followup_closed", call_id=t.callback_call_id
+        )
     t.updated_at = datetime.now(UTC)
     record(
         session,
@@ -255,7 +322,7 @@ async def update_followup(
         request=request,
     )
     await session.commit()
-    return (await _items(session, [t]))[0]
+    return (await _items(session, ctx, [t]))[0]
 
 
 @router.post("/followups/{task_id}/callback", response_model=FollowUpItem)
@@ -275,4 +342,4 @@ async def callback(
         request=request,
     )
     await session.commit()
-    return (await _items(session, [t]))[0]
+    return (await _items(session, ctx, [t]))[0]

@@ -178,6 +178,12 @@ def test_1600_is_only_for_bfsi() -> None:
     assert check(number=number, profile=replace(PROFILE, is_bfsi=True)).allowed
 
 
+def test_landline_waits_until_the_platform_confirms_it() -> None:
+    for status in ("pending", "rejected"):
+        number = Number(series="landline", a2p_declared=True, dlt_header_status=status)
+        assert check(number=number).reasons == (Reason.number_not_confirmed,)
+
+
 def test_landline_switch_blocks_landlines() -> None:
     number = Number(series="landline", a2p_declared=True, dlt_header_status="not_required")
     policy = replace(POLICY, allow_landline_commercial=False)
@@ -370,6 +376,7 @@ def test_every_failing_reason_is_reported() -> None:
         Reason.a2p_not_declared,
         Reason.number_not_in_a2p_declaration,
         Reason.series_not_allowed,
+        Reason.number_not_confirmed,
         Reason.content_category_missing,
         Reason.contact_not_active,
         Reason.suppressed,

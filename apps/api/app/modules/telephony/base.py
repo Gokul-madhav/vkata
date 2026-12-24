@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from typing import Literal, Protocol
 
@@ -23,10 +24,9 @@ class DialRequest:
     idempotency_key: str
     time_limit_s: int = 3600  # hard stop at the provider
     ring_timeout_s: int = 30
-    # A test call or an instant lead's call to one of the org's approved test numbers
-    # (test_numbers table), or a test call whose caller confirmed the person agreed: the
-    # local dial guard lets it through like a DIAL_ALLOWLIST number. Never set for ordinary
-    # campaigns.
+    # A test call to a saved test number or whose caller confirmed the person agreed, or an
+    # instant lead's call (the lead ticked consent): the local dial guard lets it through like
+    # a DIAL_ALLOWLIST number. Never set for ordinary campaigns.
     approved_test_number: bool = False
 
 
@@ -64,6 +64,7 @@ class ProviderCallStatus:
     duration_s: int | None = None
     billed_duration_s: int | None = None
     cost: Decimal | None = None
+    ended_at: datetime | None = None
 
 
 @dataclass(frozen=True)

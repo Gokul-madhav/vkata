@@ -18,10 +18,9 @@ class CallToolBackend:
         self._api = api
         self._timeout = timeout_s
 
-    async def retrieve(self, query: str) -> list[dict[str, Any]]:
-        data = await self._api.post(
-            "tools/retrieve-knowledge", {"query": query, "k": 4}, timeout_s=self._timeout
-        )
+    async def retrieve(self, query: str, also: str) -> list[dict[str, Any]]:
+        body = {"query": query, "also": also, "k": 4}
+        data = await self._api.post("tools/retrieve-knowledge", body, timeout_s=self._timeout)
         items: list[dict[str, Any]] = data.get("items", [])
         return items
 

@@ -10,7 +10,7 @@ export interface Booking {
   id: string;
   kind: "appointment" | "blocked";
   status: BookingStatus;
-  source: "voice_agent" | "manual";
+  source: "voice_agent" | "manual" | "booking_page";
   date: string;
   time: string;
   minutes: number;
@@ -36,6 +36,11 @@ export interface CalendarSettings {
   capacity: number;
   notice_minutes: number;
   max_days_ahead: number;
+  /** Email the owner and managers when a customer books online. */
+  email_bookings?: boolean;
+  /** Shown to customers on the booking page; "" = not shown. */
+  public_phone: string;
+  public_address: string;
 }
 
 export interface CalendarData {
@@ -67,6 +72,17 @@ export const updateBooking = (
   id: string,
   body: Partial<Omit<BookingInput, "kind"> & { status: BookingStatus; notes: string }>,
 ) => apiRequest<Booking>("PATCH", `/api/v1/calendar/appointments/${id}`, { body });
+
+export interface BookingLink {
+  enabled: boolean;
+  /** null: never switched on. */
+  url: string | null;
+}
+
+export const getBookingLink = () => apiRequest<BookingLink>("GET", "/api/v1/calendar/link");
+
+export const saveBookingLink = (body: { enabled: boolean; new_address?: boolean }) =>
+  apiRequest<BookingLink>("PUT", "/api/v1/calendar/link", { body });
 
 export const saveCalendarSettings = (body: CalendarSettings) =>
   apiRequest<CalendarSettings>("PUT", "/api/v1/calendar/settings", { body });

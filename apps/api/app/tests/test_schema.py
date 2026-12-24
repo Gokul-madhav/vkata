@@ -20,6 +20,7 @@ GLOBAL_WITH_ORG_ID = {
     "analysis_queue",
     "delivery_queue",
     "instant_routes",  # public page / intake key -> org (migration 0011)
+    "booking_links",  # public booking address -> org (migration 0023)
     "inbound_routes",  # dialled number -> org (migration 0012)
     "payment_routes",  # Razorpay order id -> org, for webhooks (migration 0015)
 }

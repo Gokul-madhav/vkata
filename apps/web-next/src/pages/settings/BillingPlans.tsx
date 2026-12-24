@@ -8,7 +8,8 @@ import { changePlan, listPayments, listPlans, orderPlan, verifyCreditPayment, ty
 import { errorLines } from "../../api/client";
 import { useAuth } from "../../auth/AuthProvider";
 import { Button, Card, ConfirmDialog, DataTable, Notice, StatusPill, cn, useToast, type Column } from "../../components/kit";
-import { dateOnly, dateTime, num } from "../../lib/format";
+import { csvDate, dateOnly, dateTime, num } from "../../lib/format";
+import { collectPages } from "../../lib/exportRows";
 import { loadCheckout, openCheckout } from "../../lib/razorpay";
 import { AddonCard } from "./AddonCard";
 import { BuyCredits } from "./BuyCredits";
@@ -73,8 +74,8 @@ function Plans({ b, d, isOwner, isAdmin }: { b: Billing; d: BillingDetails; isOw
           const lines = [
             t(free ? "billing.planOnce" : "billing.planMinutes", { n: num(p.minutes_per_month) }),
             t("billing.planConcurrent", { n: p.max_concurrent_calls }),
-            t("billing.planAgents", { n: p.max_agents }),
-            t("billing.planSeats", { n: p.max_seats }),
+            t("billing.planAgents", { count: p.max_agents }),
+            t("billing.planSeats", { count: p.max_seats }),
           ];
           return (
             <div key={p.code} className={cn("flex flex-col rounded-card border p-5", current ? "border-accent bg-accent-soft" : "border-line")}>
@@ -154,12 +155,12 @@ export function PaymentsTab() {
   const { t } = useTranslation();
   const [page, setPage] = useState(1);
   const q = useQuery({ queryKey: ["payments", page], queryFn: () => listPayments(page), placeholderData: keepPreviousData });
-  const item = (p: Payment) => (p.kind === "plan" ? t("billing.pay.plan", { name: p.pack.charAt(0).toUpperCase() + p.pack.slice(1) }) : p.pack === "carried_over" ? t("billing.pay.carried", { n: num(p.credits) }) : p.pack === "admin_set" ? t("billing.pay.adjusted", { n: `${p.credits > 0 ? "+" : ""}${num(p.credits)}` }) : p.kind === "credits" ? t("billing.pay.credits", { n: num(p.credits) }) : t(`billing.pay.${p.kind}`, { defaultValue: p.kind }));
-  const amount = (p: Payment) => (p.free ? t("billing.pay.free") : `₹${num(p.amount_paise / 100, 2)}`);
-  const by = (p: Payment) => (p.free ? t("billing.pay.given") : (p.bought_by ?? "—"));
-  const status = (p: Payment) => t(`billing.pay.st.${p.status}`);
+  const item = (p: Payment) => (p.kind === "plan" ? t("billing.pay.plan", { name: p.pack.charAt(0).toUpperCase() + p.pack.slice(1) }) : p.pack === "carried_over" ? t("billing.pay.carried", { n: num(p.credits) }) : p.pack === "admin_set" ? t("billing.pay.adjusted", { n: `${p.credits > 0 ? "+" : ""}${num(p.credits)}` }) : p.pack === "refund" ? t("billing.pay.takenBack", { n: num(-p.credits) }) : p.kind === "credits" ? t("billing.pay.credits", { n: num(p.credits) }) : t(`billing.pay.${p.kind}`, { defaultValue: p.kind }));
+  const amount = (p: Payment) => (p.pack === "refund" ? "—" : p.free ? t("billing.pay.free") : `₹${num(p.amount_paise / 100, 2)}`);
+  const by = (p: Payment) => (p.pack === "refund" ? "—" : p.free ? t("billing.pay.given") : (p.bought_by ?? "—"));
+  const status = (p: Payment) => (p.refunded ? t("billing.pay.st.refunded") : p.pack === "refund" ? t("billing.pay.st.done") : t(`billing.pay.st.${p.status}`));
   const columns: Column<Payment>[] = [
-    { key: "at", header: t("billing.pay.date"), cell: (p) => <span className="whitespace-nowrap">{dateTime(p.at)}</span>, csv: (p) => p.at, optional: false },
+    { key: "at", header: t("billing.pay.date"), cell: (p) => <span className="whitespace-nowrap">{dateTime(p.at)}</span>, csv: (p) => csvDate(p.at), optional: false },
     {
       key: "item",
       header: t("billing.pay.item"),
@@ -175,7 +176,7 @@ export function PaymentsTab() {
       optional: false,
     },
     { key: "amount", header: t("billing.pay.amount"), align: "right", cell: amount, csv: (p) => p.amount_paise / 100 },
-    { key: "status", header: t("billing.pay.status"), cell: (p) => <StatusPill tone={TONE[p.status]}>{status(p)}</StatusPill>, csv: status },
+    { key: "status", header: t("billing.pay.status"), cell: (p) => <StatusPill tone={p.refunded ? "neutral" : TONE[p.status]}>{status(p)}</StatusPill>, csv: status },
     { key: "by", header: t("billing.pay.by"), hideBelow: "md", cell: by, csv: by },
     { key: "id", header: t("billing.pay.id"), hideBelow: "md", cell: (p) => <code className="text-xs">{p.payment_id ?? "—"}</code>, csv: (p) => p.payment_id },
   ];
@@ -188,6 +189,7 @@ export function PaymentsTab() {
         rows={q.data?.items}
         rowKey={(p) => p.id}
         exportName="vakta-payments"
+        exportAll={() => collectPages(listPayments)}
         loading={q.isPending}
         error={q.error}
         onRetry={() => void q.refetch()}

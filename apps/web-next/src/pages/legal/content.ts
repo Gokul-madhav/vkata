@@ -1,8 +1,11 @@
 /** Text of the public pages Razorpay asks for (About, Contact, Pricing, Terms, Privacy, Refunds)
  * plus Delivery. Plain data: a string is a paragraph, an array is a bullet list.
- * `{key}` prints a COMPANY value; `[[/path|words]]` is a link.
+ * `{key}` prints a COMPANY value (a line whose value is empty is left out); `[[/path|words]]` is a link.
  * Every line must match what the product does: change both together. */
-export type Block = string | readonly string[];
+export type Block = Line | readonly Line[];
+/** `any`: the first version whose company details are all filled in (company.ts); a line with no
+ * such version is left out, so the public pages never show a gap. */
+export type Line = string | { any: readonly string[] };
 export interface Section {
   title: string;
   body: readonly Block[];
@@ -10,7 +13,7 @@ export interface Section {
 export interface Doc {
   path: string;
   title: string;
-  intro: string;
+  intro: Line;
   /** Shows "Last updated". */
   policy: boolean;
   sections: readonly Section[];
@@ -18,7 +21,12 @@ export interface Doc {
 
 const CONTACT: Section = {
   title: "Contact us",
-  body: ["{legalName}, {address}", "Email: {email}", "Phone: {phone} ({hours})"],
+  body: [
+    { any: ["{legalName}, {address}", "{legalName}"] },
+    "Email: {email}",
+    "Phone: {phone} ({hours})",
+    "All the ways to reach us are on the [[/contact|contact page]].",
+  ],
 };
 
 export const ABOUT: Doc = {
@@ -30,7 +38,7 @@ export const ABOUT: Doc = {
     {
       title: "What we do",
       body: [
-        "Vakta is online software. A business describes what it sells and who it calls, and Vakta builds a voice agent that can hold a phone conversation in English, Hindi, Telugu, Tamil, Kannada or Malayalam.",
+        "Vakta is online software. A business describes what it sells and who it calls, and Vakta builds a voice agent that can hold a phone conversation in English, Hindi, Telugu, Tamil, Kannada, Malayalam, Bengali, Marathi, Gujarati, Punjabi or Odia.",
         "Businesses use it to:",
         [
           "call back people who asked to be contacted",
@@ -48,7 +56,7 @@ export const ABOUT: Doc = {
     },
     {
       title: "Who runs Vakta",
-      body: ["Vakta is owned and run by {legalName}, based at {address}.", "Questions? See the [[/contact|contact page]]."],
+      body: [{ any: ["Vakta is owned and run by {legalName}, based at {address}.", "Vakta is owned and run by {legalName}."] }, "Questions? See the [[/contact|contact page]]."],
     },
   ],
 };
@@ -56,28 +64,34 @@ export const ABOUT: Doc = {
 export const CONTACT_PAGE: Doc = {
   path: "/contact",
   title: "Contact us",
-  intro: "Write or call. We reply to emails within 2 working days.",
+  intro: "How to reach us about your account, a payment, or a call you received.",
   policy: false,
   sections: [
-    { title: "Customer support", body: ["Email: {email}", "Phone: {phone}", "Hours: {hours}"] },
+    { title: "Customer support", body: ["Email: {email}", "Phone: {phone} ({hours})"] },
     { title: "Registered business", body: ["{legalName}", "{address}"] },
     {
       title: "Payments and refunds",
       body: [
-        "Email {email} with your Vakta account email and the Razorpay payment ID, which starts with pay_. See the [[/refunds|refund policy]] for what we refund and how long it takes.",
+        {
+          any: [
+            "Email {email} with your Vakta account email and the Razorpay payment ID, which starts with pay_. See the [[/refunds|refund policy]] for what we refund and how long it takes.",
+            "Keep the Razorpay payment ID, which starts with pay_: we use it to find your payment. See the [[/refunds|refund policy]] for what we refund and how long it takes.",
+          ],
+        },
       ],
     },
     {
       title: "Got a call you did not want?",
       body: [
-        "Tell the agent to stop calling, and your number goes on that business's do-not-call list. You can also email {email} with your number, the number that called you and the time of the call, and we will look into it.",
+        "Tell the agent to stop calling, and your number goes on that business's do-not-call list.",
+        "You can also email {email} with your number, the number that called you and the time of the call, and we will look into it.",
       ],
     },
     {
       title: "Complaints",
       body: [
         "{grievanceName}, {grievanceTitle}",
-        "Email: {email}. Phone: {phone}.",
+        { any: ["Email: {email}. Phone: {phone}.", "Email: {email}.", "Phone: {phone}."] },
         "We confirm a complaint within 48 hours and aim to settle it within one month.",
       ],
     },
@@ -93,7 +107,12 @@ export const TERMS: Doc = {
     {
       title: "Who these terms are between",
       body: [
-        "Vakta is run by {legalName}, {address} (\"we\", \"us\"). \"You\" means the business that opens an account and everyone who uses it for that business.",
+        {
+          any: [
+            "Vakta is run by {legalName}, {address} (\"we\", \"us\"). \"You\" means the business that opens an account and everyone who uses it for that business.",
+            "\"We\" and \"us\" mean the company that runs Vakta. \"You\" means the business that opens an account and everyone who uses it for that business.",
+          ],
+        },
         "By creating an account or paying for Vakta, you accept these terms, the [[/privacy|privacy policy]] and the [[/refunds|refund policy]]. If you accept for a business, you confirm you are allowed to. You must be at least 18.",
       ],
     },
@@ -111,7 +130,7 @@ export const TERMS: Doc = {
           "Give correct details, including the business documents we ask for, and keep them up to date.",
           "Keep your sign-in details safe. You are responsible for what happens in your account.",
           "We must approve your business before you can run campaigns, and we may refuse or withdraw approval.",
-          "Tell us straight away at {email} if you think someone else has used your account.",
+          { any: ["Tell us straight away at {email} if you think someone else has used your account.", "Tell us straight away if you think someone else has used your account."] },
         ],
       ],
     },
@@ -183,7 +202,7 @@ export const TERMS: Doc = {
     {
       title: "Closing or pausing an account",
       body: [
-        "You can stop using Vakta at any time, and can ask us to close your account by emailing {email}.",
+        { any: ["You can stop using Vakta at any time, and can ask us to close your account by emailing {email}.", "You can stop using Vakta at any time, and can ask us to close your account."] },
         "We may pause or close an account that breaks these terms or the law, is used for fraud, or puts people or other customers at risk. Where we can, we will tell you first and give you a chance to fix the problem.",
       ],
     },
@@ -197,7 +216,12 @@ export const TERMS: Doc = {
     },
     {
       title: "Law and disputes",
-      body: ["Indian law applies. Please contact us first so we can try to settle things. If we cannot, the courts in {courtCity}, India will decide."],
+      body: [{
+          any: [
+            "Indian law applies. Please contact us first so we can try to settle things. If we cannot, the courts in {courtCity}, India will decide.",
+            "Indian law applies. Please contact us first so we can try to settle things. If we cannot, the courts in India will decide.",
+          ],
+        }],
     },
     {
       title: "Changes to these terms",
@@ -216,7 +240,7 @@ export const PRIVACY: Doc = {
     {
       title: "Who is responsible for the data",
       body: [
-        "Vakta is run by {legalName}, {address}.",
+        { any: ["Vakta is run by {legalName}, {address}.", "Vakta is run by {legalName}."] },
         [
           "For data about our own customers and website visitors, we decide how it is used.",
           "For data about the people our customers call, or who call them, that business decides. We handle the data for that business, on its instructions.",
@@ -271,7 +295,7 @@ export const PRIVACY: Doc = {
     {
       title: "If you got a call from a business using Vakta",
       body: [
-        "That business holds your details and decides how they are used. Ask it to correct or delete them, or tell the agent to stop calling. You can also write to us at {email} and we will pass your request to the business.",
+        { any: ["That business holds your details and decides how they are used. Ask it to correct or delete them, or tell the agent to stop calling. You can also write to us at {email} and we will pass your request to the business.", "That business holds your details and decides how they are used. Ask it to correct or delete them, or tell the agent to stop calling. You can also write to us and we will pass your request to the business."] },
       ],
     },
     {
@@ -302,7 +326,7 @@ export const PRIVACY: Doc = {
     {
       title: "Your rights",
       body: [
-        "You can ask us for a copy of your personal data, to correct or delete it, or to withdraw your consent. You can also name someone to use these rights if you die or are unable to. Email {email} from your account's email address. We may need to check who you are.",
+        { any: ["You can ask us for a copy of your personal data, to correct or delete it, or to withdraw your consent. You can also name someone to use these rights if you die or are unable to. Email {email} from your account's email address. We may need to check who you are.", "You can ask us for a copy of your personal data, to correct or delete it, or to withdraw your consent. You can also name someone to use these rights if you die or are unable to. Write to us from your account's email address. We may need to check who you are."] },
         "If you withdraw consent that a feature needs, that feature will stop working for you.",
       ],
     },
@@ -310,7 +334,12 @@ export const PRIVACY: Doc = {
     {
       title: "Complaints",
       body: [
-        "Write to {grievanceName}, {grievanceTitle}, at {email} or call {phone}. We confirm a complaint within 48 hours and aim to settle it within one month. If you are not satisfied, you can complain to the Data Protection Board of India.",
+        {
+          any: [
+            "Write to {grievanceName}, {grievanceTitle}, at {email} or call {phone}. We confirm a complaint within 48 hours and aim to settle it within one month. If you are not satisfied, you can complain to the Data Protection Board of India.",
+            "We confirm a complaint within 48 hours and aim to settle it within one month. If you are not satisfied, you can complain to the Data Protection Board of India.",
+          ],
+        },
       ],
     },
     { title: "Changes to this policy", body: ["New versions go on this page with a new date. We will email account owners about important changes."] },
@@ -361,7 +390,13 @@ export const REFUNDS: Doc = {
     },
     {
       title: "How to ask",
-      body: ["Email {email} from your account's email address with the Razorpay payment ID (it starts with pay_) and the reason. You can also call {phone}, {hours}."],
+      body: [{
+          any: [
+            "Email {email} from your account's email address with the Razorpay payment ID (it starts with pay_) and the reason. You can also call {phone}, {hours}.",
+            "Email {email} from your account's email address with the Razorpay payment ID (it starts with pay_) and the reason.",
+            "Write to us from your account's email address with the Razorpay payment ID (it starts with pay_) and the reason. See the [[/contact|contact page]].",
+          ],
+        }],
     },
     {
       title: "How long it takes",
@@ -403,7 +438,7 @@ export const DELIVERY: Doc = {
     {
       title: "If something does not arrive",
       body: [
-        "Refresh the Billing page first. If your credits are still missing after 1 hour, email {email} with the Razorpay payment ID. We will add them or refund you under the [[/refunds|refund policy]].",
+        { any: ["Refresh the Billing page first. If your credits are still missing after 1 hour, email {email} with the Razorpay payment ID. We will add them or refund you under the [[/refunds|refund policy]].", "Refresh the Billing page first. If your credits are still missing after 1 hour, send us the Razorpay payment ID. We will add them or refund you under the [[/refunds|refund policy]]."] },
       ],
     },
     CONTACT,

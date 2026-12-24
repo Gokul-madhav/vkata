@@ -62,6 +62,7 @@ export const FIELD_OPTIONS: Record<string, string[] | null> = {
     "no_answer",
     "busy",
     "failed",
+    "no_speech",
     "other",
   ],
   buying_intent: ["high", "medium", "low", "unknown"],

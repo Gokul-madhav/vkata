@@ -26,18 +26,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.settings import ApiSettings
 from app.modules.agents.models import AgentVersion
 from app.modules.billing.service import talk_limit_s
-from app.modules.calls.models import Call, CallWebhookEvent, Recording
+from app.modules.calls.models import PHONE_KEYS, Call, CallWebhookEvent, Recording
 from app.modules.calls.state import TERMINAL
 from app.modules.campaigns.dispatcher import handle_provider_event
 from app.modules.telephony.callbacks import callback_url, session_token
 from app.modules.telephony.plivo import xml
 from app.modules.telephony.plivo.events import PlivoEvent, parse
+from app.modules.telephony.recordings import PURGE_RECORDINGS
 
 log = logging.getLogger(__name__)
 
 START_RECORDING = "telephony.start_recording"
 FETCH_RECORDING = "telephony.fetch_recording"
 PROCESS_WEBHOOK = "telephony.process_webhook"
+CLOCK_SLACK = timedelta(minutes=5)
+NO_STREAM_KEYS = ("no_charge", "no_stream")
 LIVE_FOR_ANSWER = ("initiating", "ringing", "answered", "in_progress")
 REENQUEUE_AFTER = timedelta(seconds=30)
 
@@ -62,8 +65,13 @@ async def record_webhook(
     unless the stored copy is still unprocessed after REENQUEUE_AFTER (its task was lost, for
     example while Redis was down): then that copy's id comes back so the caller enqueues it
     again. Callbacks with a bad signature are kept for inspection under their own key, so a
-    forged request can never take the dedupe key of the real one."""
-    exists = await s.scalar(select(Call.id).where(Call.id == call_id))
+    forged request can never take the dedupe key of the real one. A person erased while the call
+    is live: the callbacks still come and end the call (they carry our call id), but the phone
+    numbers in them are not stored again."""
+    known = (await s.execute(select(Call.id, Call.to_e164).where(Call.id == call_id))).first()
+    exists = known.id if known else None
+    if known and known.to_e164 is None:
+        payload = {k: v for k, v in payload.items() if k not in PHONE_KEYS}
     key = event.dedupe_key if signature_valid else f"invalid:{uuid.uuid4().hex}"
     stmt = (
         insert(CallWebhookEvent)
@@ -232,33 +240,53 @@ async def process_webhook(  # noqa: PLR0912  (one branch per callback kind)
     elif event.kind == "answer":
         pass  # applied inline by the Answer URL
     elif event.kind == "hangup":
-        _enrich(call, event)
         target = event.target_status or "failed"
         if call.status in ("answered", "in_progress") and target in ("no_answer", "busy"):
             target = "completed"  # we saw the answer ourselves
+        if call.status == "answered" and not call.stream_id and call.end_reason is None:
+            # Picked up, but our voice never connected: they heard silence. Not charged.
+            call.error = {**(call.error or {}), "no_charge": True, "no_stream": True}
         outcome = await handle_provider_event(
             s,
             call.id,
             target,
             settings,
             hangup_cause=event.hangup_cause,
-            occurred_at=when,
+            occurred_at=end_time(call, event.ended_at, when),
             reason=event.hangup_cause or "",
         )
+        _enrich(call, event)  # the provider's talk time wins over our own clock
         if not outcome.applied and call.status in TERMINAL:
             log.info("hangup for an ended call; details kept", extra={"call_id": str(call.id)})
     elif event.kind == "stream":
         if event.stream_id and not call.stream_id:
             call.stream_id = event.stream_id
+        if (call.error or {}).get("no_stream"):  # the news came late: it did connect
+            kept = {k: v for k, v in (call.error or {}).items() if k not in NO_STREAM_KEYS}
+            call.error = kept or None
         if event.stream_event == "started":
             await handle_provider_event(
                 s, call.id, "in_progress", settings, occurred_at=when, reason="stream started"
             )
     elif event.kind == "recording":
         rec_id = await upsert_recording(s, call, row.provider, event)
-        if rec_id is not None:
+        if rec_id is not None and call.to_e164 is None:  # erased during the call
+            follow.append(FollowUp(PURGE_RECORDINGS, (str(call.organization_id), str(rec_id))))
+        elif rec_id is not None:
             follow.append(FollowUp(FETCH_RECORDING, (str(call.organization_id), str(rec_id))))
     return follow
+
+
+def end_time(call: Call, reported: datetime | None, now: datetime) -> datetime:
+    """When the call ended: the provider's time, so a late callback (busy worker) does not
+    stretch the call. Never in the future or before the answer (theirs has whole seconds); a time
+    far from the call itself is not trusted."""
+    if reported is None:
+        return now
+    began = call.answered_at or call.dispatched_at or call.queued_at
+    if reported > now + CLOCK_SLACK or (began is not None and reported < began - CLOCK_SLACK):
+        return now
+    return min(now, max(reported, began) if began is not None else reported)
 
 
 def _enrich(call: Call, event: PlivoEvent) -> None:
@@ -271,7 +299,7 @@ def _enrich(call: Call, event: PlivoEvent) -> None:
         call.hangup_source = event.hangup_source[:30]
     if event.hangup_cause:
         call.hangup_cause = event.hangup_cause[:60]
-    if event.duration_s is not None and call.answered_at is not None:
+    if event.duration_s is not None and (event.answered or call.answered_at is not None):
         call.duration_s = event.duration_s
 
 
@@ -305,5 +333,7 @@ async def upsert_recording(
     rec.source_url = event.recording_url[:1000]
     rec.duration_s = event.recording_duration_s
     rec.status = "pending"
+    if call.to_e164 is None:  # the person was erased: never copied, removed at the provider
+        rec.status, rec.source_url = "deleted", None
     await s.flush()
     return rec.id

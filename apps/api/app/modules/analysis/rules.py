@@ -33,6 +33,8 @@ def _details(row: CallAnalysis) -> str:
     text = str(row.summary or summary.get("short") or "")
     if steps:
         text = f"{text}\nNext steps: " + "; ".join(steps)
+    if at := str(summary.get("call_back_at") or "").strip():  # the owner must see it first
+        text = f"Asked to be called: {at}\n{text}"
     return text.strip()[:2000]
 
 

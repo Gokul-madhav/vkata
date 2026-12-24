@@ -245,15 +245,37 @@ async def test_manual_suppression_and_removal_rules(
     supp = (await client.get(f"{API}/suppressions?q=00001", headers=org.h)).json()["items"]
     assert len(supp) == 1 and supp[0]["phone_e164"] == "+919876500001"
     manager = await as_role(factory, org, Role.MANAGER)
-    r = await client.delete(f"{API}/suppressions/{supp[0]['id']}", headers=manager)
+    url, why = f"{API}/suppressions/{supp[0]['id']}/remove", {"reason": "He asked by email"}
+    r = await client.post(url, json=why, headers=manager)
     assert r.status_code == 403
-    r = await client.delete(f"{API}/suppressions/{supp[0]['id']}", headers=org.h)
+    for no_reason in ({}, {"reason": "  "}):
+        assert (await client.post(url, json=no_reason, headers=org.h)).status_code == 422
+    r = await client.post(url, json=why, headers=org.h)
     assert r.status_code == 204
+    log = (await client.get(f"{API}/audit-logs", headers=org.h)).json()["items"]
+    removed = next(a for a in log if a["action"] == "suppression.removed")
+    assert removed["after"] == {"why": "He asked by email"}
     r = await client.post(
         f"{API}/suppressions", json={"phone": "98765 00002", "reason": "complaint"}, headers=org.h
     )
     locked = (await client.get(f"{API}/suppressions?q=00002", headers=org.h)).json()["items"][0]
-    r = await client.delete(f"{API}/suppressions/{locked['id']}", headers=org.h)
+    r = await client.post(f"{API}/suppressions/{locked['id']}/remove", json=why, headers=org.h)
+    assert r.status_code == 409
+
+
+async def test_an_erased_person_stays_on_the_list_for_good(
+    client: httpx.AsyncClient, factory: Factory
+) -> None:
+    """Also when they had opted out before, which alone could be undone."""
+    org = await ready_org(client, factory)
+    phone = {"phone": "98765 00001"}
+    await client.post(f"{API}/suppressions", json=phone, headers=org.h)
+    await client.post(f"{API}/contacts/erase-by-phone", json=phone, headers=org.h)
+    entry = (await client.get(f"{API}/suppressions", headers=org.h)).json()["items"][0]
+    assert entry["reason"] == "erasure"
+    r = await client.post(
+        f"{API}/suppressions/{entry['id']}/remove", json={"reason": "changed"}, headers=org.h
+    )
     assert r.status_code == 409
 
 

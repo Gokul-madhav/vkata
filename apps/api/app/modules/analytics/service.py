@@ -4,8 +4,10 @@
 Definitions (also shown on the Analytics page):
 - total: calls created in the range (queued_at), any status.
 - dialled: handed to the phone provider (dispatched_at set).
-- answered: the person picked up (answered_at set). answer_rate = answered / dialled.
-- successful: answered and ended normally (status completed).
+- answered: the person picked up (answered_at set).
+- answer_rate: of the calls we dialled, how many were picked up (`answer_counts`). The one
+  definition, also on the calls page; calls that people make to the business don't count here.
+- successful: a conversation: answered, ended normally (status completed) and the person spoke.
 - failed: status failed or blocked_compliance.
 - avg_duration_s: mean talk time of answered calls. total_minutes: billed seconds (talk
   seconds when the provider sent no billing) / 60.
@@ -27,9 +29,11 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import and_, func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.agents.models import AgentVersion
+from app.modules.agents.models import Agent, AgentVersion
 from app.modules.analysis.models import CallAnalysis
+from app.modules.analysis.schema import NO_SPEECH
 from app.modules.analytics.filters import CallFilters
+from app.modules.billing.service import billed_seconds
 from app.modules.calls.models import Call
 from app.modules.campaigns.models import Campaign
 from app.modules.conversations.models import FollowUpTask, TurnMetric
@@ -43,6 +47,24 @@ def _ratio(a: int, b: int) -> float | None:
     return round(a / b, 4) if b else None
 
 
+def answer_counts() -> tuple[Any, Any]:
+    """(picked up, dialled): the two sides of the answer rate."""
+    dialled = Call.dispatched_at.is_not(None) & (Call.direction == "outbound")
+    return (
+        func.count(Call.id).filter(dialled, Call.answered_at.is_not(None)),
+        func.count(Call.id).filter(dialled),
+    )
+
+
+def _conversation() -> Any:
+    """Needs CallAnalysis outer-joined."""
+    return and_(
+        Call.answered_at.is_not(None),
+        Call.status == "completed",
+        func.coalesce(CallAnalysis.outcome, "") != NO_SPEECH,
+    )
+
+
 @dataclass
 class Group:
     id: uuid.UUID | None
@@ -50,22 +72,25 @@ class Group:
     calls: int
     dialled: int
     answered: int
+    picked_up: int
     successful: int
     positive: int
     avg_duration_s: float | None
 
     @property
     def answer_rate(self) -> float | None:
-        return _ratio(self.answered, self.dialled)
+        return _ratio(self.picked_up, self.dialled)
 
 
 def _counts() -> list[Any]:
     answered = Call.answered_at.is_not(None)
+    picked_up, dialled = answer_counts()
     return [
         func.count(Call.id).label("calls"),
-        func.count(Call.id).filter(Call.dispatched_at.is_not(None)).label("dialled"),
+        dialled.label("dialled"),
         func.count(Call.id).filter(answered).label("answered"),
-        func.count(Call.id).filter(and_(answered, Call.status == "completed")).label("ok"),
+        picked_up.label("picked_up"),
+        func.count(Call.id).filter(_conversation()).label("ok"),
         func.count(Call.id).filter(CallAnalysis.outcome.in_(POSITIVE)).label("positive"),
         func.avg(Call.duration_s).filter(answered).label("avg_d"),
     ]
@@ -82,22 +107,27 @@ async def summary(
     at = now or datetime.now(UTC)
     cond = f.conditions(org_id)
     answered = Call.answered_at.is_not(None)
+    picked_up, dialled_calls = answer_counts()
 
     row = (
         await session.execute(
             select(
                 func.count(Call.id),
-                func.count(Call.id).filter(Call.dispatched_at.is_not(None)),
+                dialled_calls,
                 func.count(Call.id).filter(answered),
-                func.count(Call.id).filter(and_(answered, Call.status == "completed")),
+                func.count(Call.id).filter(_conversation()),
                 func.count(Call.id).filter(Call.status.in_(("failed", "blocked_compliance"))),
                 func.count(Call.id).filter(Call.status == "no_answer"),
                 func.count(Call.id).filter(Call.status == "busy"),
                 func.avg(Call.duration_s).filter(answered),
-                func.coalesce(func.sum(func.coalesce(Call.billed_duration_s, Call.duration_s)), 0),
+                func.coalesce(func.sum(billed_seconds()), 0),
                 func.coalesce(func.sum(Call.cost_amount), 0),
                 func.count(Call.id).filter(Call.cost_amount.is_not(None)),
-            ).where(*cond)
+                picked_up,
+            )
+            .select_from(Call)
+            .outerjoin(CallAnalysis, CallAnalysis.call_id == Call.id)
+            .where(*cond)
         )
     ).one()
     total, dialled, n_answered, ok, failed, no_answer, busy = (int(x) for x in row[:7])
@@ -171,11 +201,12 @@ async def summary(
                 calls=int(c),
                 dialled=int(dl),
                 answered=int(a),
+                picked_up=int(up),
                 successful=int(s),
                 positive=int(p),
                 avg_duration_s=round(float(d), 1) if d is not None else None,
             )
-            for k, n, c, dl, a, s, p, d in (await session.execute(stmt)).all()
+            for k, n, c, dl, a, up, s, p, d in (await session.execute(stmt)).all()
         ]
 
     by_campaign = await groups(
@@ -183,8 +214,11 @@ async def summary(
     )
     by_agent = await groups(
         AgentVersion.agent_id,
-        AgentVersion.name,
-        [(AgentVersion, AgentVersion.id == Call.agent_version_id)],
+        Agent.name,  # today's name: a renamed agent stays one line
+        [
+            (AgentVersion, AgentVersion.id == Call.agent_version_id),
+            (Agent, Agent.id == AgentVersion.agent_id),
+        ],
     )
 
     local = func.timezone(f.tz, Call.queued_at)
@@ -195,8 +229,10 @@ async def summary(
                 period.label("p"),
                 func.count(Call.id),
                 func.count(Call.id).filter(answered),
-                func.count(Call.id).filter(and_(answered, Call.status == "completed")),
+                func.count(Call.id).filter(_conversation()),
             )
+            .select_from(Call)
+            .outerjoin(CallAnalysis, CallAnalysis.call_id == Call.id)
             .where(*cond)
             .group_by("p")
             .order_by("p")
@@ -231,7 +267,7 @@ async def summary(
             "failed": failed,
             "no_answer": no_answer,
             "busy": busy,
-            "answer_rate": _ratio(n_answered, dialled),
+            "answer_rate": _ratio(int(row[11]), dialled),
             "success_rate": _ratio(ok, dialled),
             "avg_duration_s": round(float(avg_d), 1) if avg_d is not None else None,
             "total_minutes": round(billed_s / 60, 1),

@@ -13,12 +13,18 @@ from __future__ import annotations
 
 import html
 import json
+import re
+from collections.abc import Sequence
+from datetime import datetime, time
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from app.core.errors import AppError
 from app.modules.agent_builder.llm import BuilderError, BuilderModel
+
+IST = ZoneInfo("Asia/Kolkata")
 
 ACCENTS = {
     "violet": "#6d4aed",
@@ -43,7 +49,14 @@ FORM_FIELDS: dict[str, str] = {
     "budget": "Budget",
     "message": "Anything we should know?",
 }
-BEST_TIMES = ("Morning (9-12)", "Afternoon (12-4)", "Evening (4-8)", "Any time")
+# "Best time to call": only the parts that lie inside the calling hours are offered (best_times).
+SLOTS = {
+    "morning": (time(9), time(12)),
+    "afternoon": (time(12), time(16)),
+    "evening": (time(16), time(20)),
+}
+ASAP = "As soon as possible"
+_MIN_SLOT_MIN = 30
 
 
 def _squash_text(v: Any) -> str:
@@ -316,7 +329,7 @@ SCHEMA: dict[str, Any] = {
 
 SYSTEM = """You are a top conversion copywriter. You write a one-page website for a small Indian
 business. Its single goal: a visitor trusts the business and leaves their phone number, and the
-business's AI phone assistant calls them back within minutes.
+business's AI phone assistant calls them back.
 
 Make the owner's plain notes sound premium, confident and inviting: turn features into clear
 customer benefits, lead with what the customer gets, use vivid but simple words, short
@@ -326,6 +339,8 @@ Hard rules:
 - Use only facts from the brief. Never invent prices, discounts, awards, years in business,
   numbers of customers, addresses, phone numbers, reviews, ratings or guarantees. Polish the
   wording of real facts; if a fact is missing, write around it.
+- Never say how fast the call comes ("in minutes", "now", "instantly"): calls keep to calling
+  hours. The page itself adds the true time.
 - Clear English a customer in India understands at a glance. No emojis, no ALL CAPS, no
   cliches like "revolutionary", "best in class", "one-stop shop".
 
@@ -337,12 +352,12 @@ Fields:
 - highlights: 3-4 reasons to choose them. title 2-4 words, text one short sentence.
 - services: 3-6 things they offer. title 2-5 words, text one benefit-led line.
 - steps: exactly 3 steps of how it works, ending with the call (e.g. "Share your number",
-  "We call in minutes", "Get your plan"). title 2-4 words, text one line.
+  "We call you", "Get your plan"). title 2-4 words, text one line.
 - faqs: 3-5 questions a customer asks before calling, answered only from the brief (if the
   brief has no answer, say the team will explain on the call).
 - cta_title, cta_text: a closing band that invites them to leave their number now.
-- form_title (e.g. "Get a free call back"), form_note (e.g. "We'll call you within minutes.
-  No spam."), button_label (2-3 words, action, e.g. "Call me now").
+- form_title (e.g. "Get a free call back"), form_note (one short line, e.g.
+  "Free, and no obligation."; never how often or how fast we call), button_label (2-3 words, action, e.g. "Call me back").
 - question: one useful question that helps the call, with 2-6 short options; label "" and no
   options if the owner said no question or nothing fits.
 - form_fields, style: copy exactly from the owner's choices.
@@ -457,12 +472,12 @@ THEMES: dict[str, dict[str, str]] = {
     "fresh": {
         "bg": "#f6f7fb", "ink": "#14131a", "muted": "#5b5966", "card": "#ffffff", "line": "#e6e5ee",
         "hero": "radial-gradient(1200px 500px at 10% -10%,color-mix(in srgb,var(--a) 22%,transparent),transparent),radial-gradient(900px 500px at 110% 10%,color-mix(in srgb,var(--a) 14%,transparent),transparent),#ffffff",
-        "hero_ink": "#14131a", "hero_muted": "#4a4855", "r": "22px", "head": SANS, "band": "linear-gradient(120deg,var(--a),color-mix(in srgb,var(--a) 55%,#14131a))",
+        "hero_ink": "#14131a", "hero_muted": "#4a4855", "r": "22px", "head": SANS, "band": "linear-gradient(120deg,var(--ad),color-mix(in srgb,var(--a) 55%,#14131a))",
     },
     "bold": {
         "bg": "#0c0b10", "ink": "#f5f4f8", "muted": "#a9a6b4", "card": "#16151d", "line": "#26242f",
-        "hero": "radial-gradient(900px 520px at 85% 0%,color-mix(in srgb,var(--a) 55%,transparent),transparent),radial-gradient(700px 420px at 0% 100%,color-mix(in srgb,var(--a) 30%,transparent),transparent),#0c0b10",
-        "hero_ink": "#ffffff", "hero_muted": "#c9c6d4", "r": "18px", "head": SANS, "band": "linear-gradient(120deg,var(--a),#0c0b10)",
+        "hero": "radial-gradient(900px 520px at 85% 0%,color-mix(in srgb,var(--a) 42%,transparent),transparent),radial-gradient(700px 420px at 0% 100%,color-mix(in srgb,var(--a) 30%,transparent),transparent),#0c0b10",
+        "hero_ink": "#ffffff", "hero_muted": "#c9c6d4", "r": "18px", "head": SANS, "band": "linear-gradient(120deg,var(--ad),#0c0b10)",
     },
     "elegant": {
         "bg": "#faf7f2", "ink": "#1f1b16", "muted": "#6b6258", "card": "#fffdf9", "line": "#e9e1d6",
@@ -472,7 +487,7 @@ THEMES: dict[str, dict[str, str]] = {
     "warm": {
         "bg": "#fff8f1", "ink": "#2a1d14", "muted": "#7a6352", "card": "#ffffff", "line": "#f1e2d3",
         "hero": "radial-gradient(1000px 520px at 0% 0%,#ffe1c7,transparent),radial-gradient(800px 480px at 100% 20%,color-mix(in srgb,var(--a) 20%,#ffe9d6),transparent),#fff3e6",
-        "hero_ink": "#2a1d14", "hero_muted": "#6c5444", "r": "26px", "head": SANS, "band": "linear-gradient(120deg,var(--a),color-mix(in srgb,var(--a) 60%,#ff9a3c))",
+        "hero_ink": "#2a1d14", "hero_muted": "#573f30", "r": "26px", "head": SANS, "band": "linear-gradient(120deg,var(--ad),color-mix(in srgb,var(--a) 70%,#7a2e00))",
     },
     "minimal": {
         "bg": "#ffffff", "ink": "#111111", "muted": "#5f5f66", "card": "#ffffff", "line": "#e7e7ea",
@@ -481,7 +496,7 @@ THEMES: dict[str, dict[str, str]] = {
 }  # fmt: skip
 
 STYLE = """
-*{box-sizing:border-box}html{scroll-behavior:smooth}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:90px}
 body{margin:0;font-family:var(--sans);color:var(--ink);background:var(--bg);line-height:1.6;-webkit-font-smoothing:antialiased;overflow-x:hidden}
 a{color:inherit}img{display:block;max-width:100%}.wrap{max-width:1160px;margin:0 auto;padding:0 22px}
 h1,h2,h3{font-family:var(--head);letter-spacing:-.025em;line-height:1.1;margin:0}
@@ -491,19 +506,17 @@ h1,h2,h3{font-family:var(--head);letter-spacing:-.025em;line-height:1.1;margin:0
 .logo{width:44px;height:44px;border-radius:12px;object-fit:contain;background:#fff;border:1px solid var(--line);padding:3px;flex:none}
 .brand{font-weight:780;font-size:17px;font-family:var(--head)}.top .where{color:var(--muted);font-size:12.5px}
 .go{margin-left:auto;background:var(--a);color:#fff;text-decoration:none;font-weight:700;font-size:14px;padding:11px 20px;border-radius:999px;white-space:nowrap;display:inline-flex;align-items:center;gap:8px;box-shadow:0 10px 22px -12px var(--a);transition:transform .2s,filter .2s}
-.go:hover{transform:translateY(-1px);filter:brightness(1.08)}.go:before{content:"\\260E";font-size:15px}
-.hero{position:relative;overflow:hidden;background:var(--hero);color:var(--hero-ink);isolation:isolate}
+.go:hover{transform:translateY(-1px);filter:brightness(.92)}.go:before{content:"\\260E";font-size:15px}
+.hero{position:relative;overflow:hidden;overflow:clip;background:var(--hero);color:var(--hero-ink);isolation:isolate}
 .hero:before{content:"";position:absolute;inset:0;z-index:-1;background-image:radial-gradient(color-mix(in srgb,var(--hero-ink) 14%,transparent) 1px,transparent 1.4px);background-size:22px 22px;-webkit-mask-image:linear-gradient(180deg,#000,transparent 75%);mask-image:linear-gradient(180deg,#000,transparent 75%);opacity:.55}
-.orb{position:absolute;z-index:-1;border-radius:50%;filter:blur(60px);opacity:.5;background:var(--a);animation:float 14s ease-in-out infinite}
-.orb.one{width:420px;height:420px;top:-140px;right:-80px}.orb.two{width:300px;height:300px;bottom:-120px;left:-90px;opacity:.28;animation-delay:-6s}
-.hero.photo{background:linear-gradient(100deg,rgba(9,8,16,.9) 0%,rgba(9,8,16,.7) 42%,rgba(9,8,16,.25) 100%),var(--cover) center/cover no-repeat;color:#fff;--hero-ink:#fff;--hero-muted:rgba(255,255,255,.82)}
-.hero.photo:before,.hero.photo .orb{display:none}
+.hero.photo{background:linear-gradient(100deg,rgba(9,8,16,.9) 0%,rgba(9,8,16,.78) 62%,rgba(9,8,16,.35) 100%),var(--cover) center/cover no-repeat;color:#fff;--hero-ink:#fff;--hero-muted:rgba(255,255,255,.82)}
+.hero.photo:before{display:none}
 .hero .wrap{display:grid;grid-template-columns:1.1fr .9fr;gap:56px;align-items:center;padding-top:76px;padding-bottom:92px}
-.eyebrow{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:750;letter-spacing:.06em;text-transform:uppercase;color:var(--a);background:color-mix(in srgb,var(--a) 12%,transparent);border:1px solid color-mix(in srgb,var(--a) 30%,transparent);padding:7px 14px;border-radius:999px;margin-bottom:20px}
+.eyebrow{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:750;letter-spacing:.06em;text-transform:uppercase;color:var(--at);background:color-mix(in srgb,var(--a) 12%,var(--card));border:1px solid color-mix(in srgb,var(--a) 30%,transparent);padding:7px 14px;border-radius:999px;margin-bottom:20px}
 .hero.photo .eyebrow{color:#fff;background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.3);backdrop-filter:blur(8px)}
 .eyebrow:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;box-shadow:0 0 0 4px color-mix(in srgb,currentColor 25%,transparent)}
 .hero h1{font-size:clamp(34px,5.6vw,64px);font-weight:820;margin-bottom:20px;overflow-wrap:anywhere}
-.hero h1 em{font-style:normal;background:linear-gradient(100deg,var(--a),color-mix(in srgb,var(--a) 50%,#ff8a3d));-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero h1 em{font-style:normal;background:linear-gradient(100deg,var(--at),color-mix(in srgb,var(--at) 60%,var(--hero-ink)));-webkit-background-clip:text;background-clip:text;color:transparent}
 .hero.photo h1 em{background:none;color:#fff;text-decoration:underline;text-decoration-color:var(--a);text-decoration-thickness:6px;text-underline-offset:6px}
 .hero .sub{font-size:clamp(17px,1.6vw,20px);color:var(--hero-muted);margin:0 0 28px;max-width:560px}
 .ticks{list-style:none;padding:0;margin:0 0 30px;display:grid;gap:12px}
@@ -515,25 +528,26 @@ h1,h2,h3{font-family:var(--head);letter-spacing:-.025em;line-height:1.1;margin:0
 .rise{animation:rise .8s cubic-bezier(.2,.7,.2,1) both}.d1{animation-delay:.08s}.d2{animation-delay:.16s}.d3{animation-delay:.24s}.d4{animation-delay:.32s}
 .fwrap{position:relative}
 .bubble{position:absolute;z-index:2;top:-22px;left:22px;display:flex;align-items:center;gap:10px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:8px 16px 8px 8px;font-size:13px;font-weight:700;box-shadow:0 14px 30px -14px rgba(10,5,30,.45)}
-.bubble i{position:relative;width:30px;height:30px;border-radius:50%;background:#16a34a;color:#fff;display:grid;place-items:center;font-style:normal;font-size:14px}
+.bubble i{position:relative;width:30px;height:30px;border-radius:50%;background:#15803d;color:#fff;display:grid;place-items:center;font-style:normal;font-size:14px}
 .bubble i:after{content:"";position:absolute;inset:0;border-radius:50%;border:2px solid #16a34a;animation:ping 1.8s ease-out infinite}
-form{position:relative;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:calc(var(--r) + 6px);padding:34px 28px 26px;box-shadow:0 40px 80px -36px rgba(15,8,40,.55),0 2px 6px rgba(0,0,0,.05);scroll-margin-top:96px}
+form{position:relative;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:calc(var(--r) + 6px);padding:34px 28px 26px;box-shadow:0 40px 80px -36px rgba(15,8,40,.55),0 2px 6px rgba(0,0,0,.05);scroll-margin-top:6px}
 form h2{font-size:23px;margin-bottom:6px}form .note{margin:0 0 4px;color:var(--muted);font-size:14px}
 label{display:block;font-size:13.5px;font-weight:650;margin:14px 0 6px}
 input[type=text],input[type=tel],input[type=email],select,textarea{width:100%;min-height:50px;border:1.5px solid var(--line);border-radius:14px;padding:0 15px;font:inherit;font-size:16px;background:var(--bg);color:var(--ink);transition:border-color .15s,box-shadow .15s}
-textarea{padding:12px 15px;min-height:92px;resize:vertical}
+textarea{padding:12px 15px;min-height:92px;resize:vertical}::placeholder{color:var(--muted);opacity:1}
 input:focus,select:focus,textarea:focus{outline:none;box-shadow:0 0 0 4px color-mix(in srgb,var(--a) 22%,transparent);border-color:var(--a)}
 .consent{display:flex;gap:10px;align-items:flex-start;font-weight:400;font-size:12.5px;color:var(--muted);margin-top:16px;line-height:1.45}
+.hint{font-size:12.5px;color:var(--muted);margin:6px 0 0;line-height:1.45}
 .consent input{margin-top:2px;width:18px;height:18px;accent-color:var(--a);flex:none}
-button{margin-top:18px;width:100%;height:56px;border:0;border-radius:999px;background:linear-gradient(135deg,var(--a),color-mix(in srgb,var(--a) 70%,#000));color:#fff;font:inherit;font-size:17px;font-weight:780;cursor:pointer;box-shadow:0 16px 30px -14px var(--a);transition:transform .2s,filter .2s}
-button:hover{filter:brightness(1.08);transform:translateY(-1px)}.secure{text-align:center;font-size:12px;color:var(--muted);margin:12px 0 0}
+button{margin-top:18px;width:100%;height:56px;border:0;border-radius:999px;background:linear-gradient(135deg,var(--a),color-mix(in srgb,var(--a) 70%,#000));color:#fff;font:inherit;font-size:17px;font-weight:780;cursor:pointer;box-shadow:0 8px 14px -10px var(--a);transition:transform .2s,filter .2s}
+button:hover{filter:brightness(.92);transform:translateY(-1px)}.secure{text-align:center;font-size:12px;color:var(--muted);margin:12px 0 0}
 .secure:before{content:"\\1F512  "}
 .trust{position:relative;z-index:3;margin-top:-34px}
 .trust .wrap>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:calc(var(--r) + 2px);overflow:hidden;box-shadow:0 24px 50px -36px rgba(15,8,40,.5)}
 .trust p{margin:0;background:var(--card);padding:18px 20px;display:flex;gap:12px;align-items:center;font-weight:650;font-size:14.5px}
-.trust b{flex:none;width:38px;height:38px;border-radius:12px;display:grid;place-items:center;background:color-mix(in srgb,var(--a) 12%,transparent);color:var(--a);font-size:17px}
+.trust b{flex:none;width:38px;height:38px;border-radius:12px;display:grid;place-items:center;background:color-mix(in srgb,var(--a) 12%,transparent);color:var(--at);font-size:17px}
 section{padding:88px 0}section.alt{background:color-mix(in srgb,var(--card) 55%,var(--bg))}
-.kicker{display:inline-flex;align-items:center;gap:10px;font-size:12.5px;font-weight:750;letter-spacing:.1em;text-transform:uppercase;color:var(--a);margin:0 0 12px}
+.kicker{display:inline-flex;align-items:center;gap:10px;font-size:12.5px;font-weight:750;letter-spacing:.1em;text-transform:uppercase;color:var(--at);margin:0 0 12px}
 .kicker:before{content:"";width:24px;height:2px;border-radius:2px;background:var(--a)}
 section h2{font-size:clamp(28px,3.4vw,42px);margin-bottom:14px}.lead{color:var(--muted);font-size:17.5px;max-width:640px;margin:0 0 40px}
 .head2{display:flex;justify-content:space-between;align-items:end;gap:24px;flex-wrap:wrap;margin-bottom:36px}.head2 .lead{margin:0}
@@ -541,11 +555,11 @@ section h2{font-size:clamp(28px,3.4vw,42px);margin-bottom:14px}.lead{color:var(-
 .card{position:relative;background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:28px;transition:transform .25s,box-shadow .25s,border-color .25s}
 .card:hover{transform:translateY(-4px);box-shadow:0 26px 50px -30px rgba(15,8,40,.45);border-color:color-mix(in srgb,var(--a) 40%,var(--line))}
 .card h3{font-size:19px;margin:0 0 8px}.card p{margin:0;color:var(--muted);font-size:15.5px}
-.num{width:46px;height:46px;border-radius:14px;display:grid;place-items:center;font-weight:800;color:var(--a);background:color-mix(in srgb,var(--a) 12%,transparent);margin-bottom:18px;font-family:var(--head);font-size:15px}
-.card.feat{background:linear-gradient(150deg,var(--a),color-mix(in srgb,var(--a) 55%,#0b0614));color:#fff;border-color:transparent;box-shadow:0 30px 60px -34px var(--a)}
-.card.feat p{color:rgba(255,255,255,.85)}.card.feat .num{background:rgba(255,255,255,.18);color:#fff}
-.svc{display:flex;flex-direction:column}.svc .ic{width:52px;height:52px;border-radius:16px;margin-bottom:18px;display:grid;place-items:center;font-weight:800;font-size:20px;color:#fff;background:linear-gradient(135deg,var(--a),color-mix(in srgb,var(--a) 50%,#ff8a3d));font-family:var(--head)}
-.svc .ask{margin-top:auto;padding-top:16px;font-weight:700;font-size:14px;color:var(--a);text-decoration:none}.svc .ask:after{content:" \\2192";transition:margin .2s}.svc:hover .ask:after{margin-left:4px}
+.num{width:46px;height:46px;border-radius:14px;display:grid;place-items:center;font-weight:800;color:var(--at);background:color-mix(in srgb,var(--a) 12%,transparent);margin-bottom:18px;font-family:var(--head);font-size:15px}
+.card.feat{background:linear-gradient(150deg,var(--ad),color-mix(in srgb,var(--a) 55%,#0b0614));color:#fff;border-color:transparent;box-shadow:0 30px 60px -34px var(--a)}
+.card.feat p{color:rgba(255,255,255,.9)}.card.feat .num{background:rgba(0,0,0,.25);color:#fff}
+.svc{display:flex;flex-direction:column}.svc .ic{width:52px;height:52px;border-radius:16px;margin-bottom:18px;display:grid;place-items:center;font-weight:800;font-size:20px;color:#fff;background:linear-gradient(135deg,var(--a),color-mix(in srgb,var(--a) 60%,#000));font-family:var(--head)}
+.svc .ask{margin-top:auto;padding-top:16px;font-weight:700;font-size:14px;color:var(--at);text-decoration:none}.svc .ask:after{content:" \\2192";transition:margin .2s}.svc:hover .ask:after{margin-left:4px}
 .gal{display:grid;gap:14px;grid-template-columns:repeat(4,1fr);grid-auto-rows:200px}
 .gal div{border-radius:var(--r);background:var(--line) center/cover no-repeat;transition:transform .4s;box-shadow:0 20px 40px -30px rgba(15,8,40,.5)}
 .gal div:hover{transform:scale(1.015)}.gal .g0{grid-column:span 2;grid-row:span 2}
@@ -555,8 +569,7 @@ section h2{font-size:clamp(28px,3.4vw,42px);margin-bottom:14px}.lead{color:var(-
 .about .text{font-size:18.5px;margin:0 0 26px;color:var(--ink)}
 .pic{border-radius:calc(var(--r) + 8px);min-height:420px;background:var(--line) center/cover no-repeat;box-shadow:0 40px 80px -40px rgba(15,8,40,.55)}
 .side{position:relative;overflow:hidden;background:var(--card);border:1px solid var(--line);border-radius:calc(var(--r) + 6px);padding:30px;box-shadow:0 30px 60px -40px rgba(15,8,40,.45)}
-.side:before{content:"";position:absolute;width:220px;height:220px;right:-80px;top:-80px;border-radius:50%;background:color-mix(in srgb,var(--a) 14%,transparent)}
-.side b{position:relative;display:block;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-bottom:4px}.side p{position:relative;font-size:17px;font-weight:650;margin:0 0 20px}
+.side b{display:block;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-bottom:4px}.side p{font-size:17px;font-weight:650;margin:0 0 20px}
 .facts{display:flex;flex-wrap:wrap;gap:10px;margin:0;padding:0;list-style:none}
 .facts li{padding:8px 14px;border-radius:999px;background:color-mix(in srgb,var(--a) 10%,transparent);color:var(--ink);font-weight:650;font-size:14px}
 .steps{counter-reset:s;display:grid;gap:22px;grid-template-columns:repeat(3,1fr);position:relative}
@@ -568,38 +581,85 @@ section h2{font-size:clamp(28px,3.4vw,42px);margin-bottom:14px}.lead{color:var(-
 details{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px 24px;margin-bottom:12px;transition:border-color .2s,box-shadow .2s}
 details[open]{border-color:color-mix(in srgb,var(--a) 45%,var(--line));box-shadow:0 18px 40px -30px rgba(15,8,40,.45)}
 summary{font-weight:700;font-size:16.5px;cursor:pointer;list-style:none;display:flex;justify-content:space-between;gap:12px;align-items:center}
-summary::-webkit-details-marker{display:none}summary:after{content:"+";flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:color-mix(in srgb,var(--a) 12%,transparent);color:var(--a);font-size:20px;line-height:1;transition:transform .25s}
+summary::-webkit-details-marker{display:none}summary:after{content:"+";flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:color-mix(in srgb,var(--a) 12%,transparent);color:var(--at);font-size:20px;line-height:1;transition:transform .25s}
 details[open] summary:after{transform:rotate(45deg)}details p{margin:12px 0 0;color:var(--muted)}
 .band{position:relative;overflow:hidden;background:var(--band);color:#fff;border-radius:calc(var(--r) + 12px);padding:60px 56px;display:flex;gap:28px;align-items:center;justify-content:space-between;flex-wrap:wrap;box-shadow:0 40px 80px -40px var(--a)}
 .band:before,.band:after{content:"";position:absolute;border-radius:50%;border:1.5px solid rgba(255,255,255,.18)}
 .band:before{width:380px;height:380px;right:-120px;top:-160px}.band:after{width:240px;height:240px;right:40px;bottom:-150px}
-.band>*{position:relative}.band h2{color:#fff;font-size:clamp(26px,3.2vw,40px);margin-bottom:10px}.band p{margin:0;opacity:.9;max-width:560px;font-size:17px}
+.band>*{position:relative}.band>div{max-width:600px}.band h2{color:#fff;font-size:clamp(26px,3.2vw,40px);margin-bottom:10px}.band p{margin:0;opacity:.9;max-width:560px;font-size:17px}
 .band a{background:#fff;color:#14131a;text-decoration:none;font-weight:780;padding:17px 30px;border-radius:999px;white-space:nowrap;box-shadow:0 14px 30px -14px rgba(0,0,0,.5);transition:transform .2s}.band a:hover{transform:translateY(-2px)}
 footer{border-top:1px solid var(--line);padding:34px 0 46px;color:var(--muted);font-size:13.5px}
 footer .wrap{display:flex;align-items:center;gap:12px;flex-wrap:wrap}footer .brand{color:var(--ink)}footer .r{margin-left:auto}
-.mbar{display:none}
+.mbar{display:none}@keyframes aside{0%,100%{opacity:1;visibility:visible}1%,99%{opacity:0;visibility:hidden}}
 .msg{background:var(--card);border:1px solid var(--line);border-radius:28px;padding:52px 32px;text-align:center;max-width:560px;margin:90px auto;box-shadow:0 40px 80px -44px rgba(15,8,40,.5)}
 .msg .ok{width:72px;height:72px;border-radius:50%;background:var(--a);color:#fff;font-size:32px;display:grid;place-items:center;margin:0 auto 20px;box-shadow:0 0 0 10px color-mix(in srgb,var(--a) 15%,transparent);animation:pop .5s cubic-bezier(.2,.9,.3,1.4) both}
 .msg h1{font-size:32px;margin-bottom:10px}.msg p{color:var(--muted);margin:0;font-size:17px}
-.err{color:#b42318;font-size:14px;margin:12px 0 0;font-weight:600}
+.err{color:#9f1c12;background:#fdecea;border:1px solid #f3b8b2;border-radius:10px;padding:10px 14px;font-size:14px;margin:12px 0 0;font-weight:600}[aria-invalid]{outline:2px solid #d92d20;outline-offset:2px}
 @keyframes rise{from{transform:translateY(16px)}to{transform:none}}
-@keyframes float{0%,100%{transform:translate(0,0)}50%{transform:translate(-30px,24px)}}
 @keyframes ping{0%{transform:scale(1);opacity:.8}100%{transform:scale(1.9);opacity:0}}
 @keyframes pop{from{transform:scale(.4);opacity:0}to{transform:none;opacity:1}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}
+@media(max-width:1100px){.band:before,.band:after{display:none}}
 @media(max-width:900px){.hero .wrap,.about,.faq{grid-template-columns:minmax(0,1fr);gap:40px}.hero .wrap{padding-top:44px;padding-bottom:76px}
 .steps{grid-template-columns:1fr;gap:30px}.steps:before{display:none}section{padding:64px 0}.band{padding:38px 28px}.top .where{display:none}
 .gal,.gal.n3{grid-template-columns:1fr 1fr;grid-auto-rows:160px}.gal.n3 .g0{grid-column:span 2;grid-row:auto}.gal.n2{grid-auto-rows:200px}.pic{min-height:260px}
 .hero.photo{background:linear-gradient(180deg,rgba(9,8,16,.72),rgba(9,8,16,.88)),var(--cover) center/cover no-repeat}
-.trust .wrap>div{grid-template-columns:1fr 1fr}.trust p{padding:14px;font-size:13px;gap:10px}.trust b{width:32px;height:32px;font-size:15px}.mbar{display:block;position:fixed;z-index:30;left:12px;right:12px;bottom:12px}.mbar a{display:flex;justify-content:center;align-items:center;gap:8px;height:54px;border-radius:999px;background:var(--a);color:#fff;font-weight:780;text-decoration:none;box-shadow:0 16px 34px -12px rgba(0,0,0,.45)}
-.mbar a:before{content:"\\260E"}footer{padding-bottom:96px}.top .go{padding:10px 14px}}
+.trust .wrap>div{grid-template-columns:1fr 1fr}.trust p{padding:14px;font-size:13px;gap:10px}.trust b{width:32px;height:32px;font-size:15px}.mbar{display:block;position:fixed;z-index:30;left:12px;right:12px;bottom:12px}.mbar button{font-size:16px;font-family:inherit;border:0;width:100%;cursor:pointer;display:flex;justify-content:center;align-items:center;gap:8px;height:54px;border-radius:999px;background:var(--a);color:#fff;font-weight:780;text-decoration:none;box-shadow:0 16px 34px -12px rgba(0,0,0,.45)}
+html{scroll-padding-bottom:90px}body:has(#form:focus-within) .mbar{display:none}
+@supports(animation-timeline:view()){body{timeline-scope:--form}#form{view-timeline:--form}.mbar{animation:aside linear both;animation-timeline:--form}}
+.mbar button:before{content:"\\260E"}footer{padding-bottom:96px}.top .go{padding:10px 14px}}
 """
 
 
+def _rgb(colour: str) -> tuple[float, ...]:
+    return tuple(int(colour[i : i + 2], 16) for i in (1, 3, 5))
+
+
+def mix(a: str, share: float, b: str) -> str:
+    """CSS color-mix(in srgb, a share%, b)."""
+    both = zip(_rgb(a), _rgb(b), strict=True)
+    return "#" + "".join(f"{round(x * share + y * (1 - share)):02x}" for x, y in both)
+
+
+def contrast(a: str, b: str) -> float:
+    """WCAG contrast of two colours: 4.5 is needed for normal text, 3 for large text."""
+
+    def light(colour: str) -> float:
+        parts = [v / 255 for v in _rgb(colour)]
+        r, g, b = (v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in parts)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+    x, y = light(a), light(b)
+    return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+
+
+# The strongest colour each look's hero gradient can have behind words: share of the accent, base.
+HERO_TINT = {
+    "fresh": (0.22, "#ffffff"), "bold": (0.42, "#0c0b10"), "elegant": (0.0, "#f3ece2"),
+    "warm": (0.2, "#ffe9d6"), "minimal": (0.0, "#ffffff"),
+}  # fmt: skip
+
+
+def word_colour(style: str, accent: str) -> str:
+    """The accent, made darker (or lighter on a dark page) until words in it can be read on every
+    background they stand on."""
+    t = THEMES[style]
+    behind = [t["bg"], t["card"]]
+    behind += [mix(accent, 0.12, c) for c in behind]
+    share = 1.0
+    while share > 0:
+        colour = mix(accent, share, t["ink"])
+        if all(contrast(colour, c) >= 4.6 for c in behind):
+            break
+        share -= 0.05
+    return colour
+
+
 def _vars(style: str, accent: str) -> str:
-    t = THEMES.get(style, THEMES["fresh"])
+    style = style if style in THEMES else "fresh"
+    t = THEMES[style]
     return (
-        f"--a:{accent};--sans:{SANS};--head:{t['head']};--bg:{t['bg']};--ink:{t['ink']};"
+        f"--a:{accent};--at:{word_colour(style, accent)};--ad:{mix(accent, 0.85, '#000000')};--sans:{SANS};--head:{t['head']};--bg:{t['bg']};--ink:{t['ink']};"
         f"--muted:{t['muted']};--card:{t['card']};--line:{t['line']};--hero:{t['hero']};"
         f"--hero-ink:{t['hero_ink']};--hero-muted:{t['hero_muted']};--r:{t['r']};--band:{t['band']}"
     )
@@ -622,7 +682,27 @@ def _select(name: str, fid: str, label: str, options: list[str], value: str) -> 
     )
 
 
-def _extra_fields(page: dict[str, Any], values: dict[str, str]) -> str:
+def _clock(t: time) -> str:
+    return f"{t.hour % 12 or 12}{f':{t.minute:02d}' if t.minute else ''}"
+
+
+def best_times(window: tuple[time, time]) -> list[str]:
+    """What a visitor may choose, e.g. "Evening (4-6)" for a business that calls until 6 PM."""
+    out = [ASAP]
+    for name, (start, end) in SLOTS.items():
+        a, b = max(start, window[0]), min(end, window[1])
+        if (b.hour - a.hour) * 60 + b.minute - a.minute >= _MIN_SLOT_MIN:
+            out.append(f"{name.capitalize()} ({_clock(a)}-{_clock(b)})")
+    return out
+
+
+def chosen_slot(text: str) -> tuple[time, time] | None:
+    """The part of the day somebody chose; None = as soon as possible, or not understood."""
+    first = re.match(r"\s*([a-z]+)", str(text or "").lower())
+    return SLOTS.get(first[1]) if first else None
+
+
+def _extra_fields(page: dict[str, Any], values: dict[str, str], times: Sequence[str]) -> str:
     out = []
     services = [s["title"] for s in page.get("services") or [] if s.get("title")]
     for f in page.get("form_fields") or []:
@@ -632,7 +712,16 @@ def _extra_fields(page: dict[str, Any], values: dict[str, str]) -> str:
                 f'<label for="f-email">{label}</label><input type="email" id="f-email" name="email" maxlength="160" autocomplete="email" value="{_e(v)}">'
             )
         elif f == "best_time":
-            out.append(_select("best_time", "f-time", label, list(BEST_TIMES), v))
+            opts = "".join(
+                f"<option{' selected' if v == o else ''}>{_e(o)}</option>" for o in times
+            )
+            out.append(
+                f'<label for="f-time">{label}</label>'
+                f'<select id="f-time" name="best_time" aria-describedby="f-time-h">{opts}</select>'
+                f'<p class="hint" id="f-time-h">{ASAP}: we call you soon, or when our calling '
+                "hours start. Another choice: at that time today, or on the next day we make "
+                "calls.</p>"
+            )
         elif f == "service" and services:
             out.append(_select("service", "f-svc", label, [*services, "Something else"], v))
         elif f == "message":
@@ -647,8 +736,15 @@ def _extra_fields(page: dict[str, Any], values: dict[str, str]) -> str:
     return "".join(out)
 
 
-def _form(
-    page: dict[str, Any], consent_text: str, error: str, values: dict[str, str], action: str
+def _form(  # noqa: PLR0917
+    page: dict[str, Any],
+    consent_text: str,
+    error: str,
+    values: dict[str, str],
+    action: str,
+    call: str,
+    times: Sequence[str],
+    legal: str,
 ) -> str:
     q = page.get("question") or None
     extra = ""
@@ -661,29 +757,142 @@ def _form(
                 f'<input type="text" id="q" name="question" maxlength="200" value="{_e(values.get("question"))}">'
             )
     err = f'<p class="err" role="alert">{_e(error)}</p>' if error else ""
+    bad = {
+        f: ' aria-invalid="true"' if values.get("bad") == f else "" for f in ("phone", "consent")
+    }
+    ticked = " checked" if values.get("consent") else ""  # only when they ticked it themselves
+    note = _true_note(page.get("form_note") or "", call)
     return (
-        f'<form id="form" method="post" action="{_e(action)}">'
+        # "#form": after a mistake the browser opens the answer at the form, not at the top.
+        f'<form id="form" method="post" action="{_e(action)}#form">'
         f"<h2>{_e(page.get('form_title') or 'Get a call back')}</h2>"
-        f'<p class="note">{_e(page.get("form_note"))}</p>'
+        f'<p class="note">{_e(note)}</p>{err}'
         '<label for="n">Your name</label>'
         f'<input type="text" id="n" name="name" maxlength="120" autocomplete="name" required value="{_e(values.get("name"))}">'
         '<label for="p">Mobile number</label>'
-        f'<input type="tel" id="p" name="phone" maxlength="20" autocomplete="tel" inputmode="tel" placeholder="98765 43210" required value="{_e(values.get("phone"))}">'
-        f"{_extra_fields(page, values)}{extra}"
-        '<label class="consent"><input type="checkbox" name="consent" value="yes" required>'
+        f'<input type="tel" id="p" name="phone" maxlength="20" autocomplete="tel" inputmode="tel" placeholder="98765 43210" required{bad["phone"]} value="{_e(values.get("phone"))}">'
+        f"{_extra_fields(page, values, times)}{extra}"
+        f'<label class="consent"><input type="checkbox" name="consent" value="yes" required{bad["consent"]}{ticked}>'
         f"<span>{_e(consent_text)}</span></label>"
         '<input type="text" name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true">'
-        f'<button type="submit">{_e(page.get("button_label") or "Call me")}</button>{err}'
-        '<p class="secure">Your number is only used to call you back.</p>'
+        f'<button type="submit">{_e(page.get("button_label") or "Call me")}</button>'
+        f'<p class="secure">{legal}</p>'
         "</form>"
     )
 
 
 DEFAULT_STEPS = [
     {"title": "Share your number", "text": "Fill in the short form. It takes ten seconds."},
-    {"title": "We call you in minutes", "text": "A friendly assistant calls you back quickly."},
+    {"title": "We call you in minutes", "text": "A friendly assistant calls you back."},
     {"title": "Get what you need", "text": "Ask anything and take the next step on the call."},
 ]
+
+
+# When a lead who sends the form now is called: QUICK, "today after 10 AM", or "" (no call set).
+QUICK = "in a few minutes"
+QUICK_S = 900
+_SOON = re.compile(
+    r"\s*,?\s*\b(?:(?:with)?in\s+(?:just\s+)?(?:a\s+few\s+|a\s+|\d+\s+|few\s+)?(?:minutes?|moments?|seconds?)"
+    r"|instantly|immediately|right\s+away|straight\s+away|right\s+now|shortly|very\s+soon)\b",
+    re.I,
+)
+_CALLS = re.compile(r"\b(?:call|calls|calling|called|ring|rings|phone|callback)\b", re.I)
+
+
+def when_text(call_at: datetime | None, now: datetime) -> str:
+    """The true time of a call, as a customer in India says it."""
+    if call_at is None:
+        return ""
+    if (call_at - now).total_seconds() <= QUICK_S:
+        return QUICK
+    t, today = call_at.astimezone(IST), now.astimezone(IST).date()
+    hour = f"{t.hour % 12 or 12}{f':{t.minute:02d}' if t.minute else ''} {'AM' if t.hour < 12 else 'PM'}"
+    days = (t.date() - today).days
+    day = {0: "today", 1: "tomorrow"}.get(days) or f"on {t:%A}, {t.day} {t:%B}"
+    return f"{day} after {hour}"
+
+
+def plain_promise(text: str) -> str:
+    """The page's own words without "in minutes", for sentences about the call."""
+    parts = re.split(r"(?<=[.!?])\s+", str(text or ""))
+    return " ".join(_SOON.sub("", p) if _CALLS.search(p) else p for p in parts)
+
+
+def _when_line(call: str) -> str:
+    return f"We'll call you {call}." if call else "The team will see your details."
+
+
+SAVED = "Thanks. We have your details."  # after the form, when no call is planned
+
+
+def thanks_text(when: str, business: str) -> str:
+    """After the form. The same words for everybody, also for a number on the do-not-call list:
+    who types somebody else's number learns nothing about that person."""
+    if not when:
+        return SAVED
+    return (
+        f"Thanks! We'll call you {when}. If this number once asked for no more calls, we keep to "
+        f"that and don't call it: contact {business} if you want calls again."
+    )
+
+
+# "We call you in a few minutes": the owner's own sentence about when the call comes.
+_PROMISE = re.compile(
+    r"\b(?:call|calls|calling|ring|rings|phone|phones)\s+you\b|\byou(?:'ll|\s+will)?\s+(?:get|receive)\b.*\bcall"
+    r"|\b(?:we|team|someone|assistant)\b.*\b(?:call|ring|phone)\b"
+    r"|(?:కాల్|ఫోన్|call|phone)\s*చేస్తా|(?:कॉल|फ़ोन|फोन|call|phone)\s*(?:करेंगे|करते|करेगी|करेगा)",
+    re.I,
+)
+
+
+# "One friendly call. No spam.": how often we call is said by our own line, with the real number.
+_ONE_CALL = re.compile(
+    r"\b(?:one|1|a\s+single|just\s+one|only\s+one)\b[^.!?]*\bcalls?\b|\bno\s+spam\b", re.I
+)
+
+
+def _legal(business: str, attempts: int, privacy_url: str) -> str:
+    """The small print under the form (HTML): true for every page and every visitor."""
+    tries = (
+        "We call you once."
+        if attempts <= 1
+        else f"If you don't pick up, we try again, {attempts} calls at most."
+    )
+    link = (
+        f' <a href="{_e(privacy_url)}" target="_blank" rel="noopener">Privacy</a>'
+        if privacy_url
+        else ""
+    )
+    return (
+        f"Your number is only used to call you back. {tries} To stop calls, say so on the call "
+        f"or tell {_e(business)}.{link}"
+    )
+
+
+def _true_note(note: str, call: str) -> str:
+    """The owner's note under the form. Their own sentence about the call gives way to the true
+    time, so the two never disagree and it is said once."""
+    parts = [p for p in re.split(r"(?<=[.!?।])\s+", note.strip()) if p]
+    parts = [p for p in parts if not _ONE_CALL.search(p)]
+    kept = [plain_promise(p) if call != QUICK else p for p in parts if not _PROMISE.search(p)]
+    if call != QUICK or not kept or len(kept) < len(parts):
+        kept = [p if p[-1:] in ".!?।" else f"{p}." for p in kept]
+        kept.append(_when_line(call))
+    return " ".join(kept)
+
+
+def _true_page(page: dict[str, Any], call: str) -> dict[str, Any]:
+    """The page with every promise of a quick call taken out (form_note: see _form)."""
+    if call == QUICK:
+        return page
+    out = dict(page)
+    for k in ("tagline", "headline", "subheadline", "about", "cta_title", "cta_text", "form_title"):
+        out[k] = plain_promise(page.get(k) or "")
+    for k, a, b in (("highlights", "title", "text"), ("services", "title", "text"),
+                    ("steps", "title", "text"), ("faqs", "q", "a")):  # fmt: skip
+        items = page.get(k) or (DEFAULT_STEPS if k == "steps" else [])
+        out[k] = [{**i, a: plain_promise(i[a]), b: plain_promise(i[b])} for i in items]
+    return out
 
 
 def _headline(text: str) -> str:
@@ -721,17 +930,28 @@ def render_page(
     action: str = "lead",
     media: dict[str, Any] | None = None,
     img_base: str = "",
+    call: str = QUICK,
+    times: Sequence[str] = (ASAP,),
+    attempts: int = 1,
+    privacy_url: str = "",
 ) -> str:
     """The full page, or (no page built: the owner uses their own site) just the form."""
     vals = values or {}
+    legal = _legal((page or {}).get("business_name") or business, attempts, privacy_url)
     if not page:
         simple = {
             "form_title": f"Get a call back from {business}",
-            "form_note": "Leave your number and we'll call you shortly.",
+            "form_note": "Leave your number." + (f" {_when_line(call)}" if call == QUICK else ""),
             "button_label": "Call me",
         }
-        body = f'<div class="wrap" style="max-width:520px;padding-top:56px">{_form(simple, consent_text, error, vals, action)}</div>'
+        body = f'<div class="wrap" style="max-width:520px;padding-top:56px">{_form(simple, consent_text, error, vals, action, call, times, legal)}</div>'
         return _doc(business, ACCENTS["violet"], body)
+    page = _true_page(page, call)
+    back = (
+        f"We call you back {'in minutes' if call == QUICK else call}"
+        if call
+        else "Your details go to the team"
+    )
     m = media or {}
     logo = m.get("logo") if img_base else None
     photos: list[str] = list(m.get("photos") or []) if img_base else []
@@ -773,7 +993,7 @@ def render_page(
         ("hero photo", f' style="--cover:{_img(img_base, cover)}"') if cover else ("hero", "")
     )
     trust = [
-        ("⚡", "Call back in minutes"),
+        ("⚡", "Call back in minutes" if call == QUICK else back),
         ("✓", "Free, no obligation"),
         ("\U0001f512", "Your number stays private"),
     ]
@@ -786,7 +1006,9 @@ def render_page(
         if about_pic
         else '<div class="side">'
         + (f"<b>Where</b><p>{_e(loc)}</p>" if loc else "")
-        + "<b>How it works</b><p>Leave your number. We call you back in minutes.</p>"
+        + "<b>How it works</b><p>Leave your number. "
+        + back
+        + ".</p>"
         + (f'<ul class="facts">{facts}</ul>' if facts else "")
         + "</div>"
     )
@@ -795,12 +1017,14 @@ def render_page(
         f'<span class="name"><span class="brand">{_e(name)}</span>'
         + (f'<br><span class="where">{_e(loc)}</span>' if loc else "")
         + f'</span><a class="go" href="#form">{button}</a></div></header>'
-        f'<div class="{hero_cls}"{hero_style}><span class="orb one"></span><span class="orb two"></span><div class="wrap"><div>'
+        f'<div class="{hero_cls}"{hero_style}><div class="wrap"><div>'
         + (f'<span class="eyebrow rise">{_e(tagline)}</span>' if tagline else "")
         + f'<h1 class="rise d1">{_headline(page["headline"])}</h1><p class="sub rise d2">{_e(page.get("subheadline"))}</p>'
         + (f'<ul class="ticks rise d3">{ticks}</ul>' if ticks else "")
-        + '</div><div class="fwrap rise d2"><div class="bubble" aria-hidden="true"><i>☎</i>We call you back in minutes</div>'
-        + f"{_form(page, consent_text, error, vals, action)}</div></div></div>"
+        + '</div><div class="fwrap rise d2"><div class="bubble" aria-hidden="true"><i>☎</i>'
+        + back
+        + "</div>"
+        + f"{_form(page, consent_text, error, vals, action, call, times, legal)}</div></div></div>"
         f'<div class="trust"><div class="wrap"><div>{trust_html}</div></div></div>'
         + (
             f'<section><div class="wrap"><p class="kicker">Why choose us</p><h2>Why people pick {_e(name)}</h2><p class="lead">{_e(page.get("subheadline"))}</p><div class="grid">{hi}</div></div></section>'
@@ -820,11 +1044,11 @@ def render_page(
         )
         + (
             f'<section{" class=" + chr(34) + "alt" + chr(34) if gallery else ""}><div class="wrap about"><div><p class="kicker">About us</p><h2>About {_e(name)}</h2><p class="text">{_e(page.get("about"))}</p>'
-            f'<div class="cta2"><a class="big" href="#form">{button}</a><span>We call you back in minutes.</span></div></div>{side}</div></section>'
+            f'<div class="cta2"><a class="big" href="#form">{button}</a><span>{back}.</span></div></div>{side}</div></section>'
             if page.get("about")
             else ""
         )
-        + f'<section class="alt"><div class="wrap" style="text-align:center"><p class="kicker">How it works</p><h2>Three simple steps</h2><p class="lead" style="margin-left:auto;margin-right:auto">{_e(page.get("form_note") or "Quick, simple and free.")}</p><div class="steps">{st}</div></div></section>'
+        + f'<section class="alt"><div class="wrap" style="text-align:center"><p class="kicker">How it works</p><h2>Three simple steps</h2><p class="lead" style="margin-left:auto;margin-right:auto">{_e(_true_note(page.get("form_note") or "Quick, simple and free.", call))}</p><div class="steps">{st}</div></div></section>'
         + (
             f'<section><div class="wrap faq"><div><p class="kicker">Questions</p><h2>Good to know</h2><p class="lead">Still unsure? Leave your number and ask us on the call.</p>'
             f'<div class="cta2"><a class="big" href="#form">{button}</a></div></div><div>{fq}</div></div></section>'
@@ -832,12 +1056,13 @@ def render_page(
             else ""
         )
         + f'<section style="padding-top:12px"><div class="wrap"><div class="band"><div><h2>{_e(page.get("cta_title") or "Ready to talk?")}</h2>'
-        f"<p>{_e(page.get('cta_text') or 'Leave your number and we will call you back in minutes.')}</p></div>"
+        f"<p>{_e(page.get('cta_text') or f'Leave your number. {back}.')}</p></div>"
         f'<a href="#form">{button}</a></div></div></section>'
         f'<footer><div class="wrap">{mark}<span class="brand">{_e(name)}</span>'
         + (f"<span>· {_e(loc)}</span>" if loc else "")
         + f'<span class="r">© {_e(name)}</span></div></footer>'
-        f'<div class="mbar"><a href="#form">{button}</a></div>'
+        # Sends the form; the browser goes to the first field that is still missing.
+        f'<div class="mbar"><button type="submit" form="form">{button}</button></div>'
     )
     return _doc(name, accent, body, style)
 

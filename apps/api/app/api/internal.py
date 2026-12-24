@@ -11,6 +11,7 @@ Not for browsers: the path is blocked at the load balancer in AWS (Phase 10), an
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import uuid
@@ -29,6 +30,7 @@ from app.common.embeddings import EmbeddingError
 from app.core.errors import AppError
 from app.core.settings import ApiSettings
 from app.database.tenant import set_tenant
+from app.modules.agents.call_reason import call_reason
 from app.modules.agents.models import AgentVersion
 from app.modules.agents.personalize import for_incoming, personalize
 from app.modules.agents.platform import with_platform_providers
@@ -37,7 +39,7 @@ from app.modules.billing.service import talk_limit_s
 from app.modules.calls.models import Call
 from app.modules.calls.state import apply_transition
 from app.modules.contacts.models import Contact
-from app.modules.knowledge.service import retrieve
+from app.modules.knowledge.service import relevant, retrieve
 from app.modules.telephony.callbacks import verify_session_token
 from app.modules.telephony.processing import START_RECORDING, records_silently, should_record
 
@@ -48,6 +50,7 @@ AUDIENCE = "vkata:internal"
 ISSUER = "vkata-voice-engine"
 MAX_TOKEN_LIFETIME_S = 300
 CACHE_PREFIX = "agent-config:v1:"
+SESSION_PREFIX = "voice-session:v1:"  # call tokens already used
 _bearer = HTTPBearer(auto_error=False)
 
 
@@ -98,11 +101,14 @@ class AgentRuntimeConfig(BaseModel):
     system_prompt: str
     prompt_template_version: str
     config: dict[str, Any]
+    about_call: str = ""  # one call's own facts, kept out of the cached system prompt
 
 
 class RetrieveRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+    # The caller's own words, searched too; `query` is what the agent made of them in English.
+    also: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] = ""
     k: int = Field(default=4, ge=1, le=8)
 
 
@@ -209,7 +215,7 @@ async def retrieve_knowledge(
             embedder,
             organization_id=org_id,
             agent_id=v.agent_id,
-            query=body.query,
+            queries=[body.query, body.also],
             k=body.k,
         )
     except EmbeddingError as e:
@@ -217,8 +223,7 @@ async def retrieve_knowledge(
     return RetrieveResponse(
         items=[
             RetrievedOut(document_title=h.document_title, content=h.content, score=h.score)
-            for h in hits
-            if h.score >= settings.knowledge_min_score
+            for h in relevant(hits, settings.knowledge_min_score)
         ]
     )
 
@@ -245,6 +250,22 @@ class VoiceSessionOut(BaseModel):
     disclosures_spoken_by_provider: bool
 
 
+async def _use_token(redis: Redis, settings: ApiSettings, body: VoiceSessionRequest) -> bool:
+    """A call token opens one voice stream. The same stream may ask again (a repeated request);
+    another stream with a used token is a replay. A real new connection has a new token: Plivo
+    asks the Answer URL again. Redis down: let the call through, a customer is on the line."""
+    key = SESSION_PREFIX + hashlib.sha256(body.token.encode()).hexdigest()
+    stream = body.stream_id or f"none:{uuid.uuid4().hex}"
+    try:
+        if await redis.set(key, stream, nx=True, ex=settings.voice_session_ttl_s + 60):
+            return True
+        used_by = await redis.get(key)
+    except RedisError:
+        log.warning("voice token check skipped: redis unavailable")
+        return True
+    return used_by is None or used_by == stream.encode()
+
+
 @router.post("/voice-sessions", response_model=VoiceSessionOut)
 async def open_voice_session(
     body: VoiceSessionRequest,
@@ -254,8 +275,8 @@ async def open_voice_session(
     tasks: TasksDep,
 ) -> VoiceSessionOut:
     """The voice-engine presents the per-call token from the Stream's extraHeaders. The token
-    is the credential (minted by the Answer URL, 120 s, pins org and call); on success the
-    call moves to `in_progress` (`source=voice_engine`)."""
+    is the credential (minted by the Answer URL, 120 s, one stream, pins org and call); on
+    success the call moves to `in_progress` (`source=voice_engine`)."""
     vs = verify_session_token(settings, body.token)
     if vs is None:
         raise AppError("invalid_session_token", "Invalid or expired session token", 401)
@@ -263,6 +284,9 @@ async def open_voice_session(
     call = await session.get(Call, vs.call_id, with_for_update=True)
     if call is None or call.status not in ("answered", "in_progress"):
         raise AppError("call_not_live", "The call is not live", 409)
+    if not await _use_token(redis, settings, body):
+        log.warning("voice session token used twice", extra={"call_id": str(call.id)})
+        raise AppError("session_token_used", "This session token was already used", 409)
     if body.stream_id and not call.stream_id:
         call.stream_id = body.stream_id
     await apply_transition(
@@ -283,7 +307,10 @@ async def open_voice_session(
     # Little credit left: a shorter call (the agent says goodbye in time).
     max_s = talk_limit_s(call, int(config.get("max_call_duration_s") or 300))
     config = {**config, "max_call_duration_s": max_s}
-    agent = agent.model_copy(update={"system_prompt": system, "config": config})
+    about = await call_reason(session, call)
+    agent = agent.model_copy(
+        update={"system_prompt": system, "config": config, "about_call": about}
+    )
     version = await session.get(AgentVersion, call.agent_version_id)
     out = VoiceSessionOut(
         call_id=call.id,

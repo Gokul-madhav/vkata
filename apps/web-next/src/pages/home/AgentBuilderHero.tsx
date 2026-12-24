@@ -19,14 +19,15 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useSearchParams } from "react-router";
 
-import type { LanguageCode } from "../../api/agents";
+import { LANGUAGE_LABELS, type LanguageCode } from "../../api/agents";
 import type { BuildMode } from "../../api/agentBuilder";
 import { useAuth } from "../../auth/AuthProvider";
-import { cn } from "../../components/kit";
+import { cn, ConfirmDialog } from "../../components/kit";
 import { useDictation } from "../../lib/dictation";
+import { firstName } from "../../lib/names";
 import { loadBrief, saveBrief, speechLang } from "./builderBrief";
 
-const LANGS: LanguageCode[] = ["en-IN", "te-IN", "hi-IN", "ta-IN", "kn-IN", "ml-IN"];
+const LANGS = Object.keys(LANGUAGE_LABELS) as LanguageCode[];
 
 interface Template {
   key: string;
@@ -101,10 +102,11 @@ export function AgentBuilderHero({ first }: { first: boolean }) {
   const [natural, setNatural] = useState(saved?.natural_spoken ?? true);
   const [mode, setMode] = useState<BuildMode>("bulk");
   const [focused, setFocused] = useState(false);
+  const [asking, setAsking] = useState<Template | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const id = useId();
   const dictation = useDictation(speechLang(i18n.language), (text) => setBrief((b) => (b ? `${b} ${text}` : text)));
-  const firstName = me?.user.full_name.split(" ")[0] ?? "";
+  const person = firstName(me?.user.full_name);
   const ready = brief.trim().length >= 3;
   const [examples] = useState(() => TEMPLATES.map((tp) => t(`builder.templates.${tp.key}.brief`)));
   const hint = useTypingHint(examples, !brief && !focused);
@@ -130,20 +132,32 @@ export function AgentBuilderHero({ first }: { first: boolean }) {
     navigate("/agents/build");
   };
 
-  const title = firstName
-    ? t(first ? "builder.hero.titleFirstName" : "builder.hero.titleName", { name: firstName })
+  const title = person
+    ? t(first ? "builder.hero.titleFirstName" : "builder.hero.titleName", { name: person })
     : t(first ? "builder.hero.titleFirst" : "builder.hero.title");
 
-  const pick = (tp: Template) => {
+  const fill = (tp: Template) => {
+    setAsking(null);
     setBrief(t(`builder.templates.${tp.key}.brief`));
     setLanguage(tp.language);
     box.current?.focus();
     box.current?.scrollIntoView({ behavior: "smooth", block: "center" });
   };
+  // Another template may go at once; the person's own words only when they say so.
+  const pick = (tp: Template) => (brief.trim() && !examples.includes(brief) ? setAsking(tp) : fill(tp));
   const pill = "inline-flex h-10 items-center gap-2 rounded-full border border-white/15 bg-white/[0.06] px-3.5 text-sm text-white/85 hover:bg-white/10";
 
   return (
     <section aria-labelledby={`${id}-title`}>
+      <ConfirmDialog
+        open={asking !== null}
+        onClose={() => setAsking(null)}
+        onConfirm={() => asking && fill(asking)}
+        title={t("builder.templates.replaceTitle")}
+        confirmLabel={t("builder.templates.replace")}
+      >
+        {t("builder.templates.replaceBody")}
+      </ConfirmDialog>
       <div data-tour="hero" className={cn("vk-hero rounded-[20px] text-white ring-1 ring-white/10 shadow-pop", first ? "p-5 sm:p-8" : "p-5 sm:p-6")}>
         <h2 id={`${id}-title`} className={cn("font-semibold", first ? "text-2xl sm:text-[28px]" : "text-xl")}>
           {title}

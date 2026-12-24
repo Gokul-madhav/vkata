@@ -1,10 +1,10 @@
-"""Every Sarvam bulbul:v4-flash voice (222), from
-docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/voices, read 2026-12-19.
+"""Every Sarvam bulbul:v4-flash voice (261), from
+docs.sarvam.ai/api-reference/text-to-speech/convert, read 2026-12-24.
 
 A voice id is `<name>_<language>_<style>`. The language is what Sarvam made the voice for; the
 text's language is sent separately, so any voice may speak any language, but not all sound
-equally good outside their own ("audition cross-language use", says Sarvam). Sarvam's docs have
-no voice of its own for Malayalam.
+equally good outside their own ("audition cross-language use", says Sarvam). Odia voices carry
+the tag "or", while the language itself is sent as "od-IN".
 """
 
 from __future__ import annotations
@@ -19,6 +19,16 @@ _VOICES: dict[str, dict[str, str]] = {
         "kavitha": "conversation narration",
         "pooja": "conversation",
         "tarun": "narration",
+        "bindu": "customer",
+        "srinath": "customer",
+        "sravani": "companion",
+        "charan": "companion",
+        "lavanya": "narration",
+        "mounika": "narration",
+        "raviteja": "narration",
+        "venkat": "narration",
+        "chiranjeevi": "stories",
+        "harika": "stories_dramatic",
     },
     "hi": {
         "ritu": "conversation customer customer_warm customer_utility banking insurance medical "
@@ -118,8 +128,31 @@ _VOICES: dict[str, dict[str, str]] = {
         "chaitra": "conversation narration",
         "chetan": "conversation",
         "suchitra": "narration",
+        "darshan": "customer",
+        "sahana": "customer",
+        "spoorthi": "customer",
+        "manjunath": "ivr",
+        "yashas": "sales",
+        "hamsa": "narration",
+        "prajwal": "narration",
     },
-    "ta": {"gokul": "narration", "vijay": "narration", "aravind": "ads suspense"},
+    "ta": {
+        "nila": "customer",
+        "thenmozhi": "customer",
+        "arun": "customer",
+        "ilango": "customer",
+        "gokul": "narration",
+        "vijay": "narration",
+        "meenakshi": "narration",
+        "senthil": "documentary",
+        "aravind": "ads suspense",
+    },
+    "ml": {
+        "nimisha": "companion",
+        "anagha": "companion",
+        "midhun": "companion",
+        "sreejith": "customer",
+    },
     "mr": {
         "ishita": "conversational",
         "nilesh": "conversation",
@@ -133,6 +166,20 @@ _VOICES: dict[str, dict[str, str]] = {
     "pa": {"anand": "conversation customer", "jaspal": "banking", "harpreet": "narration"},
     "gu": {"pooja": "conversational customer", "bhavik": "conversation"},
     "bn": {"arnab": "conversation", "roopa": "conversational", "bimal": "suspense"},
+    "or": {
+        "ipsita": "customer",
+        "snigdha": "customer",
+        "subhashree": "customer",
+        "ashis": "customer",
+        "manas": "customer",
+        "rashmita": "companion",
+        "niranjan": "companion",
+        "jyotirmayee": "edtech",
+        "debasish": "narration",
+        "prasanta": "documentary",
+        "barsha": "stories",
+        "soumya": "stories",
+    },
 }
 
 # Sarvam does not publish gender: set from the name, to confirm by listening. The rest are male.
@@ -141,22 +188,36 @@ _FEMALE = frozenset(
         "aarti",
         "aditi",
         "amelia",
+        "anagha",
         "aparna",
+        "barsha",
+        "bindu",
         "chaitra",
         "chandrika",
         "chhavi",
+        "hamsa",
+        "harika",
+        "ipsita",
         "ishita",
+        "jyotirmayee",
         "kavitha",
         "kavya",
+        "lavanya",
+        "meenakshi",
+        "mounika",
         "mrunal",
         "neha",
+        "nila",
+        "nimisha",
         "nupur",
         "payal",
         "pooja",
         "priya",
+        "rashmita",
         "ritu",
         "roopa",
         "rupali",
+        "sahana",
         "sanchita",
         "sarika",
         "shabana",
@@ -165,11 +226,17 @@ _FEMALE = frozenset(
         "shreya",
         "shruti",
         "simran",
+        "snigdha",
         "sophia",
+        "soumya",
+        "spoorthi",
+        "sravani",
+        "subhashree",
         "suchitra",
         "suhani",
         "suman",
         "tanya",
+        "thenmozhi",
         "vandana",
         "zarina",
     ]
@@ -180,19 +247,41 @@ _CATEGORY: dict[str, VoiceCategory] = dict.fromkeys(
     "conversation",
 )
 _CATEGORY |= dict.fromkeys(
-    ("customer", "assistant", "kyc", "banking", "insurance", "medical", "numbers"), "service"
+    ("customer", "assistant", "kyc", "banking", "insurance", "medical", "numbers", "ivr"), "service"
 )
 _CATEGORY |= dict.fromkeys(("sales", "recovery", "ecomm", "market", "automobile"), "calling")
 _CATEGORY |= dict.fromkeys(
     ("narration", "documentary", "news", "audiobook", "edtech", "stories"), "narration"
 )  # every other style (ads, social, kids, devotional, sports...) is "media"
 
-_STYLE_LABEL = {"recovery": "payment reminder", "kyc": "KYC", "ecomm": "online shopping"}
+_STYLE_LABEL = {
+    "recovery": "payment reminder",
+    "kyc": "KYC",
+    "ivr": "phone menu",
+    "ecomm": "online shopping",
+}
 
 # Voice id -> the languages it is recommended for (the picker shows these first).
 RECOMMENDED: dict[str, list[str]] = {
-    "kavitha_te_conversation": ["te-IN", "ta-IN", "ml-IN"],
-    "pooja_te_conversation": ["te-IN", "ta-IN", "ml-IN"],
+    "kavitha_te_conversation": ["te-IN"],
+    "pooja_te_conversation": ["te-IN"],
+    "nila_ta_customer": ["ta-IN"],
+    "thenmozhi_ta_customer": ["ta-IN"],
+    "arun_ta_customer": ["ta-IN"],
+    "nimisha_ml_companion": ["ml-IN"],
+    "anagha_ml_companion": ["ml-IN"],
+    "sreejith_ml_customer": ["ml-IN"],
+    "roopa_bn_conversational": ["bn-IN"],
+    "arnab_bn_conversation": ["bn-IN"],
+    "ishita_mr_conversational": ["mr-IN"],
+    "nilesh_mr_conversation": ["mr-IN"],
+    "pooja_gu_conversational": ["gu-IN"],
+    "bhavik_gu_conversation": ["gu-IN"],
+    "anand_pa_conversation": ["pa-IN"],
+    "anand_pa_customer": ["pa-IN"],
+    "ipsita_or_customer": ["od-IN"],
+    "snigdha_or_customer": ["od-IN"],
+    "ashis_or_customer": ["od-IN"],
     "chaitra_kn_conversation": ["kn-IN"],
     "chetan_kn_conversation": ["kn-IN"],
     "ritu_hi_conversation": ["hi-IN"],
@@ -208,10 +297,15 @@ RECOMMENDED: dict[str, list[str]] = {
 }
 
 
+# The tag in a voice id -> our language code, where it is not simply "<tag>-IN".
+_TAG_LANGUAGE = {"enhi": "hi-IN", "or": "od-IN"}
+
+
 def voice_library() -> dict[str, dict[str, object]]:
     """Voice id -> what the voice picker shows."""
     out: dict[str, dict[str, object]] = {}
     for tag, names in _VOICES.items():
+        language = _TAG_LANGUAGE.get(tag, f"{tag}-IN")
         for name, styles in names.items():
             for style in styles.split():
                 voice_id = f"{name}_{tag}_{style}"
@@ -219,11 +313,11 @@ def voice_library() -> dict[str, dict[str, object]]:
                 out[voice_id] = {
                     "name": name.capitalize(),
                     "style": f"Hinglish {label}" if tag == "enhi" else label,
-                    "native": "hi-IN" if tag == "enhi" else f"{tag}-IN",
+                    "native": language,
                     "gender": "female" if name in _FEMALE else "male",
                     "category": _CATEGORY.get(style.split("_")[0], "media"),
                     # Sarvam: Hinglish (enhi) voices are for mixed Hindi and English.
-                    "made_for": ["hi-IN", "en-IN"] if tag == "enhi" else [f"{tag}-IN"],
+                    "made_for": ["hi-IN", "en-IN"] if tag == "enhi" else [language],
                     "recommended_for": RECOMMENDED.get(voice_id, []),
                 }
     return out

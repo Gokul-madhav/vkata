@@ -30,7 +30,7 @@ from app.modules.conversations.models import FollowUpTask, TurnMetric
 from app.modules.members.roles import Role
 from app.tests import test_voice_internal as vi
 from app.tests.conftest import Factory
-from app.tests.phase4 import API, Org, as_role, campaign, ready_org
+from app.tests.phase4 import API, Org, as_role, campaign, contact, ready_org
 from app.tests.test_voice_internal import live_call, svc
 
 pytestmark = pytest.mark.usefixtures("clean")
@@ -154,6 +154,31 @@ async def fixture_calls(
     return org, camp, ids
 
 
+async def test_a_silent_call_is_no_conversation_and_both_pages_show_one_answer_rate(
+    client: httpx.AsyncClient, factory: Factory, engine: AsyncEngine
+) -> None:
+    org, _, ids = await fixture_calls(client, factory, engine)
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE call_analytics SET outcome = 'no_speech' WHERE call_id = :c"),
+            {"c": ids[0]},
+        )
+        # Somebody rang the business: answered, but not a call we dialled.
+        await conn.execute(
+            text("UPDATE calls SET direction = 'inbound', dispatched_at = NULL WHERE id = :c"),
+            {"c": ids[4]},
+        )
+    a = (await client.get(f"{API}/analytics/summary", headers=org.h)).json()
+    v = (await client.get(f"{API}/calls/views", headers=org.h)).json()
+    assert a["totals"]["answered"] == v["answered"] == 3
+    assert a["totals"]["successful"] == 2  # the silent one is not a conversation
+    assert a["totals"]["answer_rate"] == v["answer_rate"] == 0.4  # 2 of the 5 we dialled
+    assert a["outcomes"]["no_speech"] == 1
+    assert sum(p["successful"] for p in a["trend"]["points"]) == 2
+    r = await client.get(f"{API}/calls", params={"outcome": "no_speech"}, headers=org.h)
+    assert [c["id"] for c in r.json()["items"]] == [str(ids[0])]
+
+
 async def test_analytics_numbers_match_the_fixture_exactly(
     client: httpx.AsyncClient, factory: Factory, engine: AsyncEngine
 ) -> None:
@@ -248,6 +273,15 @@ async def test_call_history_filters_sorts_and_pages(
     bad = await client.get(f"{API}/calls?sort=password", headers=org.h)
     assert bad.status_code == 422
 
+    # A queued call waits for its turn: it is not live.
+    async with engine.begin() as conn:
+        for call_id, status in ((ids[0], "queued"), (ids[1], "ringing")):
+            await conn.execute(
+                text("UPDATE calls SET status = :s WHERE id = :i"), {"s": status, "i": call_id}
+            )
+    live = (await client.get(f"{API}/calls?view=live", headers=org.h)).json()
+    assert [i["id"] for i in live["items"]] == [str(ids[1])]
+
     detail = (await client.get(f"{API}/calls/{ids[0]}", headers=org.h)).json()
     assert detail["campaign"]["name"] == camp["name"]
     assert (detail["agent"]["name"], detail["agent"]["version_no"]) == ("Asha", 1)
@@ -263,6 +297,7 @@ async def test_followups_assign_and_permissions(
     assert overdue["total"] == 1
     task = overdue["items"][0]
     assert task["to_masked"].endswith("0000")
+    assert task["phone"].endswith("0000") and "*" not in task["phone"]  # to call them back
 
     agent_h = await as_role(factory, org, Role.AGENT)
     me = (await client.get(f"{API}/auth/me", headers=agent_h)).json()
@@ -286,11 +321,44 @@ async def test_followups_assign_and_permissions(
     assert r.json()["error"]["code"] == "not_a_member"
     viewer = await as_role(factory, org, Role.VIEWER)
     assert (await client.patch(url, json={"status": "done"}, headers=viewer)).status_code == 403
+    seen = (await client.get(f"{API}/followups", headers=viewer)).json()["items"]
+    assert all(i["phone"] is None for i in seen)  # a viewer makes no calls
     r = await client.post(
         f"{url}/callback", json={"at": datetime.now(UTC).isoformat()}, headers=org.h
     )
     # The fixture call has a campaign but no campaign contact: not an automatic callback.
     assert r.json()["error"]["code"] == "callback_needs_campaign"
+
+
+async def test_a_followup_is_added_by_hand_from_a_call_and_a_contact(
+    client: httpx.AsyncClient, factory: Factory, engine: AsyncEngine
+) -> None:
+    org, _, ids = await fixture_calls(client, factory, engine)
+    person = await contact(client, org, "+919876512345")
+    url, agent = f"{API}/followups", await as_role(factory, org, Role.AGENT)
+    due = (datetime.now(UTC) + timedelta(days=1)).isoformat()
+    body = {"contact_id": person["id"], "details": " Send the price list ", "due_at": due}
+    r = await client.post(url, json=body, headers=agent)
+    assert r.status_code == 201, r.text
+    f = r.json()
+    assert (f["kind"], f["status"], f["details"], f["source"]) == (
+        "callback", "open", "Send the price list", "manual",
+    )  # fmt: skip
+    assert f["phone"] == "+919876512345" and f["due_at"] and f["call_id"] is None
+    r = await client.post(
+        url, json={"call_id": str(ids[0]), "kind": "send_information"}, headers=agent
+    )
+    assert r.status_code == 201 and r.json()["call_id"] == str(ids[0]) and r.json()["phone"]
+    listed = (await client.get(url, headers=org.h)).json()
+    assert listed["total"] == 4
+
+    viewer = await as_role(factory, org, Role.VIEWER)
+    assert (await client.post(url, json=body, headers=viewer)).status_code == 403
+    assert (await client.post(url, json={"details": "x"}, headers=agent)).status_code == 422
+    other = await ready_org(client, factory)
+    assert (await client.post(url, json=body, headers=other.h)).status_code == 404
+    r = await client.post(url, json={"call_id": str(ids[0])}, headers=other.h)
+    assert r.status_code == 404
 
 
 async def test_callback_goes_back_through_the_campaign_dispatcher(

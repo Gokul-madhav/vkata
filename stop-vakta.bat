@@ -8,7 +8,7 @@ echo Stopping the ngrok tunnel (if running)...
 taskkill /IM ngrok.exe /F >nul 2>&1
 
 echo Stopping all services...
-docker compose --profile tools down
+docker compose --profile tools --profile legacy down
 if not %errorlevel%==0 (
   echo Docker did not respond. Is Docker Desktop running?
   pause

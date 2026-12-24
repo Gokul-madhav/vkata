@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "react-router";
 
@@ -39,6 +39,10 @@ import {
   Timeline,
 } from "../../components/kit";
 import { dateTime } from "../../lib/format";
+import { humanize } from "../../api/calls";
+import { readableReason } from "../../lib/callFailure";
+import { useBlockedLabel } from "../calls/CallProblem";
+import { AddFollowUp, PhoneLink } from "../followups/AddFollowUp";
 import { contactStatusPill } from "./contactLabels";
 import { PURPOSES } from "./ContactsPage";
 
@@ -109,11 +113,11 @@ function Details({ c, canEdit }: { c: Contact; canEdit: boolean }) {
       <DetailList
         layout="rows"
         items={[
-          { label: t("contacts.phone"), value: c.phone_e164 ?? "—" },
+          { label: t("contacts.phone"), value: c.phone_e164 ? <PhoneLink phone={c.phone_e164} /> : "—" },
           { label: t("contact.email"), value: c.email ?? "—" },
           { label: t("contact.language"), value: t(`languages.${c.language}`, { defaultValue: c.language }) },
           { label: t("contact.timezone"), value: c.timezone },
-          { label: t("contact.source"), value: c.source },
+          { label: t("contact.source"), value: t(`contact.addedBy.${c.source}`, { defaultValue: humanize(c.source) }) },
           { label: t("contact.added"), value: dateTime(c.created_at) },
           ...Object.entries(c.custom_fields).map(([k, v]) => ({ label: k, value: String(v) })),
           {
@@ -159,7 +163,7 @@ function ConsentRow({ c, contactId, canEdit }: { c: Consent; contactId: string; 
             source: t(`contact.sources.${c.source}`, { defaultValue: c.source }),
             captured: dateTime(c.captured_at),
             expires: dateTime(c.expires_at),
-            evidence: c.evidence_ref,
+            evidence: c.evidence_ref.replace(/^import [0-9a-f-]{36}: /, ""),
           })}
         </p>
       </div>
@@ -180,6 +184,9 @@ function AddConsent({ contactId, onDone }: { contactId: string; onDone: () => vo
   const [evidence, setEvidence] = useState("");
   const [capturedAt, setCapturedAt] = useState("");
   const [dlt, setDlt] = useState(false);
+  // The button that opened this form is gone: go on in the form, not at the top of the page.
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => form.current?.querySelector<HTMLElement>("[role=combobox], input")?.focus(), []);
   const add = useMutation({
     mutationFn: () =>
       addConsent(contactId, {
@@ -196,6 +203,7 @@ function AddConsent({ contactId, onDone }: { contactId: string; onDone: () => vo
   });
   return (
     <form
+      ref={form}
       aria-label={t("contact.recordConsent")}
       className="mb-3 flex flex-col gap-4 rounded-card border border-line bg-surface-2/40 p-4"
       onSubmit={(e) => {
@@ -254,11 +262,10 @@ function DangerZone({ c, isAdmin }: { c: Contact; isAdmin: boolean }) {
   const refresh = useInvalidate(c.id);
   const navigate = useNavigate();
   const [confirm, setConfirm] = useState<Danger | null>(null);
-  const opt = useMutation({ mutationFn: () => optOut(c.id), onSuccess: refresh });
+  const opt = useMutation({ mutationFn: () => optOut(c.id), onSuccess: () => { setConfirm(null); refresh(); } });
   const del = useMutation({ mutationFn: () => deleteContact(c.id), onSuccess: () => void navigate("/contacts") });
   const erase = useMutation({ mutationFn: () => eraseContact(c.id), onSuccess: () => void navigate("/contacts") });
   const run = { opt_out: opt, delete: del, erase } as const;
-  const error = opt.error ?? del.error ?? erase.error;
   return (
     <Card title={t("contact.danger")}>
       <div className="flex flex-col gap-3">
@@ -280,12 +287,13 @@ function DangerZone({ c, isAdmin }: { c: Contact; isAdmin: boolean }) {
             </Button>
           )}
         </div>
-        <Notice tone="bad" lines={error ? errorLines(error) : []} />
       </div>
       <ConfirmDialog
         open={confirm !== null}
         onClose={() => setConfirm(null)}
         onConfirm={() => confirm && run[confirm].mutate()}
+        busy={opt.isPending || del.isPending || erase.isPending}
+        error={confirm && run[confirm].error}
         title={confirm ? t(`contact.confirm.${confirm}.title`) : ""}
         confirmLabel={confirm ? t(`contact.confirm.${confirm}.button`) : ""}
         danger
@@ -296,8 +304,12 @@ function DangerZone({ c, isAdmin }: { c: Contact; isAdmin: boolean }) {
   );
 }
 
+/** The phone steps between dialling and the result: on the call page, not in a person's history. */
+const CALL_STEP = /^Call (queued|validating|initiating|ringing|answered|in progress)$/i;
+
 function History({ id }: { id: string }) {
   const { t } = useTranslation();
+  const blockedLabel = useBlockedLabel();
   const timeline = useQuery({ queryKey: ["contact-timeline", id], queryFn: () => contactTimeline(id) });
   return (
     <Card title={t("contact.timeline")}>
@@ -309,14 +321,14 @@ function History({ id }: { id: string }) {
         <p className="text-sm text-muted">{t("contact.nothingYet")}</p>
       ) : (
         <Timeline
-          items={[...timeline.data].reverse().map((item, i) => ({
+          items={timeline.data.filter((item) => !CALL_STEP.test(item.title)).reverse().map((item, i) => ({
             key: `${item.at}-${i}`,
             title: item.title,
             meta: [
               dateTime(item.at),
-              typeof item.detail.reason === "string" && item.detail.reason ? item.detail.reason : null,
+              typeof item.detail.reason === "string" ? readableReason(item.detail.reason) : null,
               Array.isArray(item.detail.blocked_reasons) && item.detail.blocked_reasons.length > 0
-                ? t("contact.blockedBy", { reasons: (item.detail.blocked_reasons as string[]).join(", ") })
+                ? t("contact.blockedBy", { reasons: (item.detail.blocked_reasons as string[]).map(blockedLabel).join(" ") })
                 : null,
             ]
               .filter(Boolean)
@@ -334,14 +346,33 @@ export function ContactPage() {
   const { org } = useAuth();
   const canEdit = org ? atLeast(org.role, "manager") : false;
   const isAdmin = org ? atLeast(org.role, "admin") : false;
+  const canFollowUp = org ? atLeast(org.role, "agent") : false;
   const [adding, setAdding] = useState(false);
+  const [added, setAdded] = useState(false); // the form was open: focus goes back to its button
+  const doneAdding = () => {
+    setAdding(false);
+    setAdded(true);
+  };
+  const [followUp, setFollowUp] = useState(false);
   const contact = useQuery({ queryKey: ["contact", contactId], queryFn: () => getContact(contactId) });
   if (contact.isPending) return <LoadingBlock rows={6} />;
   if (contact.isError) return <ErrorState page error={contact.error} onRetry={() => void contact.refetch()} />;
   const c = contact.data;
   return (
     <>
-      <PageHeader title={c.name || c.phone_e164 || t("contacts.contact")} subtitle={c.name ? (c.phone_e164 ?? undefined) : undefined} />
+      <PageHeader
+        title={c.name || c.phone_e164 || t("contacts.contact")}
+        subtitle={c.name ? (c.phone_e164 ?? undefined) : undefined}
+        actions={
+          canFollowUp &&
+          c.status !== "erased" && (
+            <Button variant="secondary" onClick={() => setFollowUp(true)}>
+              {t("followups.add")}
+            </Button>
+          )
+        }
+      />
+      {followUp && <AddFollowUp from={{ contact_id: c.id }} onClose={() => setFollowUp(false)} />}
       <div className="mb-4">{contactStatusPill(c, t)}</div>
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="flex min-w-0 flex-col gap-6">
@@ -351,14 +382,14 @@ export function ContactPage() {
               canEdit &&
               c.status === "active" &&
               !adding && (
-                <Button size="sm" variant="secondary" onClick={() => setAdding(true)}>
+                <Button size="sm" variant="secondary" autoFocus={added} onClick={() => setAdding(true)}>
                   {t("contact.recordConsent")}
                 </Button>
               )
             }
           >
             <p className="mb-3 text-sm text-muted">{t("contact.consentHelp")}</p>
-            {adding && <AddConsent contactId={c.id} onDone={() => setAdding(false)} />}
+            {adding && <AddConsent contactId={c.id} onDone={doneAdding} />}
             {c.consents.length === 0 ? (
               <EmptyState title={t("contact.noConsent")} />
             ) : (

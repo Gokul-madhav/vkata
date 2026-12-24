@@ -5,6 +5,7 @@ import { Link } from "react-router";
 
 import { getAnalytics, type AnalyticsSummary, type GroupStats } from "../../api/analytics";
 import { filterQuery } from "../../api/calls";
+import { useAuth } from "../../auth/AuthProvider";
 import { BarList, Card, ChartCard, ErrorState, LoadingBlock, PageHeader, SegmentedControl, StatTile, TrendChart } from "../../components/kit";
 import { formatPeriod } from "../../lib/analyticsView";
 import { useCallFilters } from "../../lib/callFilters";
@@ -32,6 +33,7 @@ export function KpiRow({ a }: { a: AnalyticsSummary }) {
   const digits = perCall !== null && perCall < 1 ? 4 : 2;
   const onlyInr = a.cost.currencies.length === 1 && a.cost.currencies[0] === "INR";
   const cost = perCall === null ? "—" : onlyInr ? `₹${perCall.toFixed(digits)}` : `${perCall.toFixed(digits)} ${a.cost.currencies.join("/")}`.trim();
+  const admin = Boolean(useAuth().me?.platform_admin);
   const sec = (ms: number | null) => (ms !== null ? `${(ms / 1000).toFixed(2)} s` : "—");
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
@@ -40,7 +42,7 @@ export function KpiRow({ a }: { a: AnalyticsSummary }) {
       <StatTile label={t("analytics.completed")} value={x.successful} note={t("analytics.failedLine", { failed: x.failed, noAnswer: x.no_answer, busy: x.busy })} />
       <StatTile label={t("overview.avgTalk")} value={seconds(x.avg_duration_s)} />
       <StatTile label={t("overview.minutes")} value={x.total_minutes} note={t("analytics.billed")} />
-      <StatTile label={t("analytics.latency")} value={sec(a.latency.p50_ms)} note={t("analytics.latencyNote", { p95: sec(a.latency.p95_ms), turns: a.latency.turns })} />
+      <StatTile label={t("analytics.latency")} value={sec(a.latency.p50_ms)} note={admin ? t("analytics.latencyNote", { p95: sec(a.latency.p95_ms), turns: a.latency.turns }) : t("analytics.latencyPlain")} />
       <StatTile label={t("analytics.costPerCall")} value={cost} note={t("analytics.withCost", { count: a.cost.calls_with_cost })} />
       <StatTile label={t("analytics.satisfaction")} value={a.satisfaction.average ?? "—"} note={t("analytics.estimate", { count: a.satisfaction.calls })} />
     </div>
@@ -59,18 +61,18 @@ function GroupTable({ title, rows, linkBase, filterKey }: { title: string; rows:
             <caption className="sr-only">{title}</caption>
             <thead className="bg-surface-2 text-left text-xs text-muted">
               <tr>
-                <th scope="col" className="px-4 py-2.5 font-medium">{t("analytics.name")}</th>
-                <th scope="col" className="px-4 py-2.5 text-right font-medium">{t("analytics.calls")}</th>
-                <th scope="col" className="px-4 py-2.5 text-right font-medium">{t("overview.answerRate")}</th>
-                <th scope="col" className="px-4 py-2.5 text-right font-medium">{t("analytics.completed")}</th>
-                <th scope="col" className="px-4 py-2.5 text-right font-medium" title={t("analytics.positiveHint")}>{t("analytics.positive")}</th>
-                <th scope="col" className="px-4 py-2.5 text-right font-medium">{t("overview.avgTalk")}</th>
+                <th scope="col" className="px-3 py-2.5 font-medium">{t("analytics.name")}</th>
+                <th scope="col" className="px-3 py-2.5 text-right font-medium">{t("analytics.calls")}</th>
+                <th scope="col" className="px-3 py-2.5 text-right font-medium">{t("overview.answerRate")}</th>
+                <th scope="col" className="px-3 py-2.5 text-right font-medium">{t("analytics.completed")}</th>
+                <th scope="col" className="px-3 py-2.5 text-right font-medium" title={t("analytics.positiveHint")}>{t("analytics.positive")}</th>
+                <th scope="col" className="px-3 py-2.5 text-right font-medium">{t("overview.avgTalk")}</th>
               </tr>
             </thead>
             <tbody className="tabular-nums">
               {rows.map((g) => (
                 <tr key={g.id ?? "none"} className="border-t border-line">
-                  <td className="px-4 py-2.5">
+                  <td className="px-3 py-2.5">
                     {g.id ? (
                       <>
                         <Link to={`/calls${filterQuery({ [filterKey]: g.id })}`} className="hover:underline" title={t("analytics.openCalls")}>
@@ -84,11 +86,11 @@ function GroupTable({ title, rows, linkBase, filterKey }: { title: string; rows:
                       g.name
                     )}
                   </td>
-                  <td className="px-4 text-right">{g.calls}</td>
-                  <td className="px-4 text-right">{pct(g.answer_rate)}</td>
-                  <td className="px-4 text-right">{g.successful}</td>
-                  <td className="px-4 text-right">{g.positive}</td>
-                  <td className="px-4 text-right">{seconds(g.avg_duration_s)}</td>
+                  <td className="px-3 text-right">{g.calls}</td>
+                  <td className="px-3 text-right">{pct(g.answer_rate)}</td>
+                  <td className="px-3 text-right">{g.successful}</td>
+                  <td className="px-3 text-right">{g.positive}</td>
+                  <td className="px-3 text-right">{seconds(g.avg_duration_s)}</td>
                 </tr>
               ))}
             </tbody>

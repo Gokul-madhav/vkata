@@ -1,4 +1,5 @@
 import { humanize } from "../api/calls";
+import { LOCALE } from "./format";
 
 export function ordered(dist: Record<string, number>, order?: string[]) {
   const keys = order ? [...order.filter((k) => k in dist), ...Object.keys(dist).filter((k) => !order.includes(k))] : Object.keys(dist).sort((a, b) => (dist[b] ?? 0) - (dist[a] ?? 0));
@@ -13,8 +14,8 @@ export const TREND_SERIES = [
 export function formatPeriod(bucket: string) {
   return (p: string) => {
     const d = new Date(`${p}T00:00:00`);
-    if (bucket === "month") return d.toLocaleDateString(undefined, { month: "short", year: "numeric" });
-    return d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+    if (bucket === "month") return d.toLocaleDateString(LOCALE, { month: "short", year: "numeric" });
+    return d.toLocaleDateString(LOCALE, { day: "numeric", month: "short" });
   };
 }
 

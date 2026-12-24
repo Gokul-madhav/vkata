@@ -33,6 +33,7 @@ Outcome = Literal[
     "no_answer",
     "busy",
     "failed",
+    "no_speech",
     "other",
 ]
 ObjectionType = Literal["price", "timing", "trust", "competitor", "product_fit", "other"]
@@ -55,7 +56,8 @@ CONVERSATION_OUTCOMES = (
     "meeting_scheduled",
     "other",
 )
-OUTCOMES = (*CONVERSATION_OUTCOMES[:4], "no_answer", "busy", "failed", "other")
+NO_SPEECH = "no_speech"  # picked up, but the person said nothing: decided by rule
+OUTCOMES = (*CONVERSATION_OUTCOMES[:4], "no_answer", "busy", "failed", NO_SPEECH, "other")
 OBJECTION_TYPES = ("price", "timing", "trust", "competitor", "product_fit", "other")
 
 _Strict = ConfigDict(extra="forbid")
@@ -114,6 +116,7 @@ class Summary(BaseModel):
     customer_requirements: list[str] = Field(default_factory=list, max_length=10)
     key_points: list[str] = Field(default_factory=list, max_length=10)
     next_steps: list[str] = Field(default_factory=list, max_length=10)
+    call_back_at: str = Field(default="", max_length=100)  # v3: "today at 6 PM"
 
 
 class CallAnalysisResult(BaseModel):
@@ -206,8 +209,18 @@ OUTPUT_SCHEMA: dict[str, Any] = {
                 "customer_requirements": _strings("What the person wants, in English."),
                 "key_points": _strings("Facts from the call, in English."),
                 "next_steps": _strings("Agreed next steps, in English."),
+                "call_back_at": {
+                    "type": "string",
+                    "description": 'The time they asked to be called at, or "".',
+                },
             },
-            "required": ["short", "customer_requirements", "key_points", "next_steps"],
+            "required": [
+                "short",
+                "customer_requirements",
+                "key_points",
+                "next_steps",
+                "call_back_at",
+            ],
             "additionalProperties": False,
         },
     },

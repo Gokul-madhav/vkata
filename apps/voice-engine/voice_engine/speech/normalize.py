@@ -9,7 +9,9 @@ Telugu script = Telugu, English letters only = English):
 - Hindi / Telugu, numbers in English (default, SPEECH_NUMBERS_IN_ENGLISH): Indian callers say
   numbers in English inside Hindi or Telugu ("five thousand రూపాయలు", "ten thirty కి"), so
   amounts, times, dates, phone numbers and plain numbers get the English words above, while the
-  word for the unit stays native ("₹5000" -> "five thousand రూపాయలు", "10%" -> "ten శాతం").
+  word for the unit stays native ("₹5000" -> "five thousand రూపాయలు"). But a number up to 100
+  right before a native word is said natively ("3 గంటలకు" -> "మూడు గంటలకు", never "three
+  గంటలకు"; "10%" -> "10 శాతం"): digits are left for Sarvam, odd forms are in numbers_native.py.
   A digit glued to a Telugu/Hindi suffix ("5వ", "3रा") is left for Sarvam to read natively.
 - Hindi / Telugu, numbers native (SPEECH_NUMBERS_IN_ENGLISH=false): digits stay digits and
   Sarvam reads them in the voice's language ("ఒకటి రెండు"); only symbols get the native word
@@ -40,15 +42,23 @@ from voice_engine.speech.numbers_en import (
     ordinal_words,
     year_words,
 )
+from voice_engine.speech.numbers_native import NATIVE_MAX, native_numbers
 
 ENGLISH, HINDI, TELUGU = "en-IN", "hi-IN", "te-IN"
 TAMIL, KANNADA, MALAYALAM = "ta-IN", "kn-IN", "ml-IN"
+BENGALI, MARATHI, GUJARATI = "bn-IN", "mr-IN", "gu-IN"
+PUNJABI, ODIA = "pa-IN", "od-IN"
 RUPEES = {
     HINDI: "रुपये",
     TELUGU: "రూపాయలు",
     TAMIL: "ரூபாய்",
     KANNADA: "ರೂಪಾಯಿ",
     MALAYALAM: "രൂപ",
+    BENGALI: "টাকা",
+    MARATHI: "रुपये",
+    GUJARATI: "રૂપિયા",
+    PUNJABI: "ਰੁਪਏ",
+    ODIA: "ଟଙ୍କା",
 }
 PERCENT = {
     HINDI: "प्रतिशत",
@@ -56,6 +66,11 @@ PERCENT = {
     TAMIL: "சதவீதம்",
     KANNADA: "ಶೇಕಡಾ",
     MALAYALAM: "ശതമാനം",
+    BENGALI: "শতাংশ",
+    MARATHI: "टक्के",
+    GUJARATI: "ટકા",
+    PUNJABI: "ਪ੍ਰਤੀਸ਼ਤ",
+    ODIA: "ପ୍ରତିଶତ",
 }
 # Unicode block of each Indian script we speak. Order breaks ties: a reply with as many Telugu
 # as Devanagari letters is Telugu (Hindi first only when it has more).
@@ -64,8 +79,14 @@ SCRIPTS: tuple[tuple[str, int, int], ...] = (
     (KANNADA, 0x0C80, 0x0CFF),
     (TAMIL, 0x0B80, 0x0BFF),
     (MALAYALAM, 0x0D00, 0x0D7F),
-    (HINDI, 0x0900, 0x097F),
+    (HINDI, 0x0900, 0x097F),  # Marathi too: the caller of script_counts tells them apart
+    (BENGALI, 0x0980, 0x09FF),
+    (PUNJABI, 0x0A00, 0x0A7F),
+    (GUJARATI, 0x0A80, 0x0AFF),
+    (ODIA, 0x0B00, 0x0B7F),
 )
+# Languages that end a sentence with a danda.
+DANDA = frozenset({HINDI, BENGALI, PUNJABI, ODIA})
 
 
 def script_counts(text: str) -> tuple[dict[str, int], int]:
@@ -139,12 +160,13 @@ def strip_placeholders(text: str) -> str:
 
 def script_language(text: str, default: str) -> str:
     """The language of the Indian script with most letters (Devanagari = Hindi, Telugu, Tamil,
-    Kannada, Malayalam), English if only English letters, else `default` (the voice's current
-    language: digits and symbols alone say nothing)."""
+    Kannada, Malayalam...), English if only English letters, else `default` (the voice's current
+    language: digits and symbols alone say nothing). Devanagari is Marathi while the voice
+    speaks Marathi."""
     counts, latin = script_counts(text)
     best = max(counts, key=lambda lang: counts[lang])
     if counts[best]:
-        return best
+        return MARATHI if best == HINDI and default == MARATHI else best
     if latin:
         return ENGLISH
     return default
@@ -250,6 +272,8 @@ NUMBER = re.compile(
     rf"(?<![{_NOT_NUM_EDGE}.,/:+-])(\d{{1,3}}(?:,\d{{2,3}})+|\d+)(\.\d+)?"
     rf"(?![{_NOT_NUM_EDGE}/:]|[.,]\d)"
 )
+# The next word is in an Indian script (Devanagari to Malayalam).
+_NATIVE_WORD_NEXT = re.compile(r"\s+[\u0900-\u0D7F]")
 _YEAR_CUE = re.compile(
     r"\b(?:in|since|year|of|by|until|till|from|to|before|after|during)\s*$", re.IGNORECASE
 )
@@ -336,9 +360,16 @@ class Normalizer:
         native = RUPEES.get(self.language, "rupees")
         if self.num_en:  # "five thousand రూపాయలు", "two lakh रुपये"
             scale_word = _SCALE_WORDS.get((scale or "").lower())
+            if not scale_word and self._small(amount):
+                return f"{amount} {native}"  # "50 రూపాయలు", read natively
             words = decimal_to_words(amount)
             return f"{words} {scale_word} {native}" if scale_word else f"{words} {native}"
         return f"{amount}{f' {scale}' if scale else ''} {native}"
+
+    @staticmethod
+    def _small(number: str) -> bool:
+        """A whole number that is said natively beside a native word."""
+        return number.isdigit() and int(number) <= NATIVE_MAX
 
     def _dollars(self, m: re.Match[str]) -> str:
         if not self.num_en:
@@ -348,7 +379,8 @@ class Normalizer:
     def _percent(self, m: re.Match[str]) -> str:
         if self.english:
             return f"{decimal_to_words(m.group(1))} percent"
-        number = decimal_to_words(m.group(1)) if self.num_en else m.group(1)
+        english = self.num_en and not self._small(m.group(1))
+        number = decimal_to_words(m.group(1)) if english else m.group(1)
         return f"{number} {PERCENT.get(self.language, 'percent')}"
 
     # ---- dates and times (as English words when numbers are spoken in English)
@@ -450,6 +482,9 @@ class Normalizer:
         if len(plain) > 1 and plain.startswith("0"):
             return digits_to_words(plain) + (f" point {digits_to_words(frac[1:])}" if frac else "")
         value = int(plain)
+        native_next = not self.english and _NATIVE_WORD_NEXT.match(m.string, m.end())
+        if native_next and self._small(whole + frac):
+            return m.group(0)  # "3 గంటలకు": Sarvam reads "మూడు గంటలకు"
         if value >= MAX_WORDS:
             return digits_to_words(plain)
         if not frac and "," not in whole and 1100 <= value <= 2099:
@@ -477,6 +512,8 @@ class Normalizer:
         return text
 
     def run(self, text: str) -> str:
+        if self.num_en and not self.english:
+            text = native_numbers(text, self.language, self._sub)
         text = self._sub(CURRENCY_PREFIX, self._rupees, text)
         text = self._sub(CURRENCY_SUFFIX, self._rupees, text)
         text = self._sub(DOLLARS, self._dollars, text)

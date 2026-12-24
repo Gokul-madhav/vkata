@@ -154,14 +154,19 @@ class InternalApiClient:
         return data
 
     async def test_retrieve(
-        self, organization_id: uuid.UUID, agent_id: uuid.UUID, query: str, k: int = 4
+        self,
+        organization_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        query: str,
+        also: str = "",
+        k: int = 4,
     ) -> list[dict[str, Any]]:
         try:
             data = await self._call(
                 "POST",
                 f"/internal/v1/agents/{agent_id}/test-retrieve",
                 organization_id,
-                {"query": query, "k": k},
+                {"query": query, "also": also, "k": k},
             )
         except ApiClientError:
             return []

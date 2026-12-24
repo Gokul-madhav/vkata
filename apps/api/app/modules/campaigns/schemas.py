@@ -157,7 +157,39 @@ class CampaignSummary(BaseModel):
     created_at: datetime
 
 
+class Waiting(BaseModel):
+    """People who wait for the same reason: outside calling hours, a second try later, called
+    minutes ago, on another call, all lines busy, no credits, or simply next."""
+
+    why: Literal["hours", "retry", "recent", "on_call", "lines", "credits", "next"]
+    people: int
+    at: datetime | None  # the first of them can be called from here, when known
+
+
+Result = Literal[
+    "opted_out",
+    "booked",
+    "interested",
+    "callback",
+    "not_interested",
+    "talked",
+    "silent",
+    "not_reached",
+    "skipped",
+    "waiting",
+]
+
+
+class Overview(BaseModel):
+    """What came of the people of a campaign, every person once."""
+
+    reached: int
+    counts: dict[Result, int]
+
+
 class CampaignOut(CampaignSummary):
+    results: Overview | None = None  # as below; from the same moment as `progress`
+    waiting: list[Waiting] = Field(default_factory=list)  # filled when one campaign is opened
     description: str
     agent_version_id: uuid.UUID
     phone_number_id: uuid.UUID | None
@@ -205,6 +237,12 @@ class Preflight(BaseModel):
     blocked: dict[str, int]  # reason code -> number of contacts
     temporary: list[str]  # reason codes that clear by themselves (time of day/week)
     window: dict[str, str]  # effective window, HH:MM
+    # What starting it means, for the question before the start.
+    will_call: int  # people, whatever the time is now ("up to": the rest is not checked here)
+    called_last_day: int  # of those checked, rung by this business in the last 24 hours
+    credits_left: float
+    credits_max: float  # everybody answers and talks for as long as the agent may
+    credits_usual: float | None  # going by this agent's own calls; None = too few calls yet
 
 
 class LaunchResult(BaseModel):

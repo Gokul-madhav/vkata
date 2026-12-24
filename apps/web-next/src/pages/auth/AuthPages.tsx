@@ -7,16 +7,20 @@ import { forgotPassword, resetPassword, verifyEmail } from "../../api/auth";
 import { errorLines } from "../../api/client";
 import { acceptInvitation, createOrg, previewInvitation } from "../../api/orgs";
 import { useAuth } from "../../auth/AuthProvider";
-import { clearInviteToken, PASSWORD_MIN, safeNext, stashedInviteToken, stashInviteToken, tokenFromHash, withNext } from "../../auth/links";
+import { clearInviteToken, clearVerifyToken, PASSWORD_MIN, safeNext, stashedInviteToken, stashInviteToken, stashVerifyToken, stashedVerifyToken, tokenFromHash, withNext } from "../../auth/links";
 import { Button, Field, Input, LoadingBlock, Notice, Select, Wordmark } from "../../components/kit";
 import { TIME_ZONES } from "../../lib/timezones";
 import { AgreeLine } from "../legal/AgreeLine";
+import { useInvitedEmail } from "./invited";
 
 const link = "font-medium text-accent hover:underline";
 
 /** Centred card used by every signed-out screen. */
 export function AuthShell({ title, subtitle, children, footer }: { title: string; subtitle?: ReactNode; children: ReactNode; footer?: ReactNode }) {
   const { t } = useTranslation();
+  useEffect(() => {
+    document.title = `${title} · Vakta`;
+  }, [title]);
   return (
     <main className="grid min-h-dvh place-items-center bg-bg px-4 py-10">
       <div className="w-full max-w-sm">
@@ -42,7 +46,7 @@ export function LoginPage() {
   const { login } = useAuth();
   const [params] = useSearchParams();
   const next = params.get("next");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(useInvitedEmail());
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
@@ -95,18 +99,21 @@ export function RegisterPage() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const next = params.get("next");
-  const [form, setForm] = useState<RegisterForm>({ full_name: "", email: "", password: "", organization_name: "" });
+  // Came from an invitation: the account joins that business, it does not get one of its own.
+  const invite = next === "/invite" ? stashedInviteToken() : null;
+  const [form, setForm] = useState<RegisterForm>({ full_name: "", email: useInvitedEmail(), password: "", organization_name: "" });
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
   const set = (k: keyof RegisterForm) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const short = form.password.length > 0 && form.password.length < PASSWORD_MIN;
-  const complete = form.full_name.trim() && form.email.trim() && form.password.length >= PASSWORD_MIN && form.organization_name.trim().length >= 2;
+  const complete = form.full_name.trim() && form.email.trim() && form.password.length >= PASSWORD_MIN && (invite || form.organization_name.trim().length >= 2);
   async function submit(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
     setErrors([]);
     try {
-      await register(form);
+      const { organization_name, ...person } = form;
+      await register(invite ? { ...person, invite_token: invite } : { ...person, organization_name });
       navigate(safeNext(next), { replace: true });
     } catch (err) {
       setErrors(errorLines(err));
@@ -116,7 +123,7 @@ export function RegisterPage() {
   return (
     <AuthShell
       title={t("auth.registerTitle")}
-      subtitle={t("auth.registerSubtitle")}
+      subtitle={invite ? t("auth.inviteSubtitle") : t("auth.registerSubtitle")}
       footer={
         <span>
           {t("auth.haveAccount")}{" "}
@@ -137,9 +144,11 @@ export function RegisterPage() {
         >
           {(p) => <Input {...p} type="password" autoComplete="new-password" required value={form.password} onChange={set("password")} />}
         </Field>
-        <Field label={t("org.orgName")} hint={t("auth.orgHint")}>
-          {(p) => <Input {...p} autoComplete="organization" required value={form.organization_name} onChange={set("organization_name")} />}
-        </Field>
+        {!invite && (
+          <Field label={t("org.orgName")} hint={t("auth.orgHint")}>
+            {(p) => <Input {...p} autoComplete="organization" required value={form.organization_name} onChange={set("organization_name")} />}
+          </Field>
+        )}
         <Button type="submit" disabled={busy || !complete}>
           {busy ? t("auth.creating") : t("auth.createAccount")}
         </Button>
@@ -263,10 +272,13 @@ export function VerifyEmailPage() {
   const { t } = useTranslation();
   const { hash } = useLocation();
   const { status, reload } = useAuth();
-  const token = tokenFromHash(hash);
+  const navigate = useNavigate();
+  // From the email link, or from before the sign-in detour.
+  const [token] = useState(() => tokenFromHash(hash) ?? stashedVerifyToken());
   const [state, setState] = useState<VerifyState>({ kind: "working" });
+  const signedIn = status === "authenticated";
   useEffect(() => {
-    if (!token) return;
+    if (!token || !signedIn) return;
     let cancelled = false;
     verifyEmail(token)
       .then(() => {
@@ -274,19 +286,39 @@ export function VerifyEmailPage() {
       })
       .catch((e: unknown) => {
         if (!cancelled) setState({ kind: "error", message: errorLines(e)[0] ?? "" });
-      });
+      })
+      .finally(clearVerifyToken);
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }, [token, signedIn]);
   // Once verified, refresh the signed-in user so the "verify your email" banner disappears.
   useEffect(() => {
     if (state.kind === "done" && status === "authenticated") void reload();
   }, [state.kind, status, reload]);
   return (
-    <AuthShell title={t("auth.verifyTitle")}>
+    <AuthShell
+      title={t("auth.verifyTitle")}
+      footer={
+        <Link to={status === "authenticated" ? "/" : "/login"} className={link}>
+          {status === "authenticated" ? t("notFound.back") : t("auth.backToSignIn")}
+        </Link>
+      }
+    >
       {!token ? (
         <Notice tone="bad" title={t("auth.incomplete")} lines={[t("auth.openAgain")]} />
+      ) : status === "anonymous" ? (
+        <Notice tone="info" title={t("auth.verifySignIn")} lines={[t("auth.verifyNotYou")]}>
+          <Button
+            size="sm"
+            onClick={() => {
+              stashVerifyToken(token);
+              navigate(withNext("/login", "/verify-email"));
+            }}
+          >
+            {t("login.submit")}
+          </Button>
+        </Notice>
       ) : state.kind === "working" ? (
         <Notice tone="info" lines={[t("auth.confirming")]} />
       ) : state.kind === "done" ? (
@@ -328,7 +360,7 @@ export function AcceptInvitePage() {
   }
   function detour(path: "/login" | "/register") {
     if (token) stashInviteToken(token);
-    navigate(withNext(path, "/invite"));
+    navigate(withNext(path, "/invite"), { state: { email: preview.data?.email } });
   }
   const inv = preview.data;
   const wrongAccount = inv && me && me.user.email.toLowerCase() !== inv.email.toLowerCase();
@@ -336,11 +368,9 @@ export function AcceptInvitePage() {
     <AuthShell
       title={t("auth.joinTitle")}
       footer={
-        status === "authenticated" && (
-          <Link to="/" className={link}>
-            {t("auth.notNow")}
-          </Link>
-        )
+        <Link to={status === "authenticated" ? "/" : "/login"} className={link}>
+          {status === "authenticated" ? t("auth.notNow") : t("auth.backToSignIn")}
+        </Link>
       }
     >
       {!token ? (
