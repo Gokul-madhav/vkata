@@ -92,6 +92,18 @@ async def _analyse(
             await s.commit()
             log.warning("analysis failed", extra={"call_id": call_id, "error": str(e)})
             return "failed"
+        except Exception:
+            # A fault of our own: the lease brings the call back, but not for ever (each try
+            # may cost a model request).
+            if attempt < settings.analysis_max_attempts:
+                raise
+            log.exception("analysis crashed on the last try", extra={"call_id": call_id})
+            await s.rollback()
+            await set_tenant(s, org_id=org)
+            await failed(s, cid, "Something went wrong while analysing this call.")
+            await dequeue(s, cid)
+            await s.commit()
+            return "failed"
         if what == "not_ended":
             return what  # stays queued; claimed again after the lease
         await dequeue(s, cid)

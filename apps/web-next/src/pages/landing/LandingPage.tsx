@@ -356,7 +356,7 @@ function Hero({ cta }: { cta: string }) {
             Every call <span className="lp-grad">answered.</span>
           </h1>
           <p className="mt-6 max-w-xl text-lg text-[var(--lp-muted)]" data-reveal style={delay(160)}>
-            Vakta builds a friendly voice agent for your business in a minute. It calls new leads in about 5 minutes, can answer your phone day and night, and speaks six Indian languages.
+            Vakta builds a friendly voice agent for your business in a minute. It calls new leads in about 5 minutes, can answer your phone day and night, and speaks English and 10 Indian languages.
           </p>
           <div className="mt-8 flex flex-wrap gap-3" data-reveal style={delay(240)}>
             <Link to={cta} className="lp-btn lp-btn-main">

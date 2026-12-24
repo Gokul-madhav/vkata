@@ -6,6 +6,7 @@ import { Link } from "react-router";
 import { getCampaignResults, PERSON_RESULTS, type Campaign, type PersonResult } from "../../api/campaigns";
 import { Button, Card, ErrorState, LoadingBlock, Notice, StatusPill, cn, type Tone } from "../../components/kit";
 import { pct } from "../../lib/format";
+import { callWho } from "../../lib/labels";
 import { FailedLine } from "../calls/CallProblem";
 
 const PAGE = 25;
@@ -80,8 +81,8 @@ export function CampaignResults({ c, live }: { c: Campaign; live: boolean }) {
         <ul className="divide-y divide-line border-y border-line">
           {r.items.map((p) => (
             <li key={p.contact_id} className="flex flex-wrap items-start gap-x-3 gap-y-1 py-3 text-sm">
-              <span className="min-w-0 flex-1">
-                <span className="font-medium">{p.name || p.to_masked}</span>
+              <span className="min-w-0 flex-1 max-sm:basis-full">
+                <span className="font-medium">{callWho({ to_masked: p.to_masked, contact_name: p.name }, t)}</span>
                 {p.name && <span className="ml-2 text-xs text-muted tabular-nums">{p.to_masked}</span>}
                 {(p.status === "failed" || p.summary) && (
                   <span className="mt-0.5 line-clamp-2 block text-muted">
@@ -95,7 +96,7 @@ export function CampaignResults({ c, live }: { c: Campaign; live: boolean }) {
               </span>
               <StatusPill tone={TONES[p.result] ?? "neutral"}>{t(`campaign.result.${p.result}`)}</StatusPill>
               {p.call_id && (
-                <Link to={`/calls/${p.call_id}`} className="font-medium text-accent hover:underline" aria-label={t("campaign.result.callOf", { name: p.name || p.to_masked })}>
+                <Link to={`/calls/${p.call_id}`} className="font-medium text-accent hover:underline" aria-label={t("campaign.result.callOf", { name: callWho({ to_masked: p.to_masked, contact_name: p.name }, t) })}>
                   {t("campaign.result.call")}
                 </Link>
               )}

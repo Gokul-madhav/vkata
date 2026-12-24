@@ -42,7 +42,7 @@ from voice_engine.speech.numbers_en import (
     ordinal_words,
     year_words,
 )
-from voice_engine.speech.numbers_native import NATIVE_MAX, native_numbers
+from voice_engine.speech.numbers_native import NATIVE_MAX, TO, native_numbers
 
 ENGLISH, HINDI, TELUGU = "en-IN", "hi-IN", "te-IN"
 TAMIL, KANNADA, MALAYALAM = "ta-IN", "kn-IN", "ml-IN"
@@ -184,6 +184,26 @@ CURRENCY_SUFFIX = re.compile(
     rf"(?<![{_NOT_NUM_EDGE}.,])({_AMOUNT}){_SCALE}"
     r"(?:\s?/-|\s?(?i:rs)\b(?:\.(?=\s+[a-z\d]))?)"
 )
+# Ranges, joined before the rules for one amount see them: "₹45-50 lakhs" is "forty-five to fifty
+# lakh rupees", not "forty-five rupees" and then "50 lakhs".
+_DASH = r"\s?[-\u2013]\s?"
+_MARK = r"₹|\b(?i:rs)\.?|\bINR|\$"
+_ANY_SCALE = (
+    r"\s?(?:(?:lakhs?|crores?|thousand|k|L|Cr|cr)\b|లక్ష|కోట్ల|కోటి|వేల|लाख|करोड़|करोड़|हज़ार|हज़ार|हजार)"
+)
+MONEY_RANGE = re.compile(
+    rf"({_MARK})\s?({_AMOUNT})({_ANY_SCALE}\w*)?{_DASH}({_MARK})?\s?({_AMOUNT})"
+    rf"(?![\d%:/-]|[.,]\d)({_ANY_SCALE})?"
+)
+PERCENT_RANGE = re.compile(
+    rf"(?<![{_NOT_NUM_EDGE}.,-])(\d+(?:\.\d+)?)\s?%?{_DASH}(?=\d+(?:\.\d+)?\s?%)"
+)
+_AMPM = r"[AaPp]\.?\s?[Mm]\b\.?"
+TIME_RANGE = re.compile(
+    rf"(?<![{_NOT_NUM_EDGE}:.,-])(?:(\d{{1,2}}(?:[:.][0-5]\d)?(?:\s?{_AMPM})?){_DASH}"
+    rf"(?=\d{{1,2}}(?:[:.][0-5]\d)?\s?{_AMPM})"
+    rf"|(\d{{1,2}}:[0-5]\d){_DASH}(?=\d{{1,2}}:[0-5]\d(?![\w:])))"
+)
 DOLLARS = re.compile(rf"\$\s?({_AMOUNT}){_SCALE}")
 _SCALE_WORDS = {
     "k": "thousand",
@@ -233,6 +253,7 @@ _MONTH = (
 )
 _ORD = r"(?:st|nd|rd|th)?"
 DATE_DAY_MONTH = re.compile(rf"\b(\d{{1,2}}){_ORD}(?:\s+of)?\s+{_MONTH}(?:,?\s+(\d{{4}})\b)?")
+DATE_RANGE = re.compile(rf"(?<![\w/.,-])(\d{{1,2}}){_ORD}{_DASH}(?=\d{{1,2}}{_ORD}\s+{_MONTH})")
 DATE_MONTH_DAY = re.compile(rf"\b{_MONTH}\s+(\d{{1,2}}){_ORD}\b(?:,?\s+(\d{{4}})\b)?")
 DATE_NUMERIC = re.compile(r"(?<![\w/.-])(\d{1,2})([/.-])(\d{1,2})\2(\d{4}|\d{2})(?![\w/-]|\.\d)")
 DATE_ISO = re.compile(r"(?<![\w/-])(\d{4})-(\d{2})-(\d{2})(?![\w/-])")
@@ -383,6 +404,23 @@ class Normalizer:
         number = decimal_to_words(m.group(1)) if english else m.group(1)
         return f"{number} {PERCENT.get(self.language, 'percent')}"
 
+    # ---- ranges
+
+    def _money_range(self, m: re.Match[str]) -> str:
+        mark, low, low_scale, mark_2, high, high_scale = m.groups()
+        rising = float(high.replace(",", "")) > float(low.replace(",", ""))
+        if not (mark_2 or high_scale or rising):
+            return m.group(0)  # "₹500 - 2 visits" is no range
+        to = TO.get(self.language, "to")
+        return f"{low}{low_scale or ''} {to} {mark_2 or mark}{high}{high_scale or ''}"
+
+    def _ranges(self, text: str) -> str:
+        text = self._sub(MONEY_RANGE, self._money_range, text)
+        to = TO.get(self.language, "to")
+        text = self._sub(PERCENT_RANGE, lambda m: f"{m.group(1)} {to} ", text)
+        text = self._sub(TIME_RANGE, lambda m: f"{m.group(1) or m.group(2)} to ", text)
+        return self._sub(DATE_RANGE, lambda m: f"{m.group(1)} to ", text)
+
     # ---- dates and times (as English words when numbers are spoken in English)
 
     @staticmethod
@@ -512,6 +550,8 @@ class Normalizer:
         return text
 
     def run(self, text: str) -> str:
+        if self.num_en:
+            text = self._ranges(text)
         if self.num_en and not self.english:
             text = native_numbers(text, self.language, self._sub)
         text = self._sub(CURRENCY_PREFIX, self._rupees, text)

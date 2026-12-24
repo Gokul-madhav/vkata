@@ -500,7 +500,7 @@ async def page_lead(
         )
     except AppError as e:
         msg = (
-            "Please enter a valid Indian mobile number."
+            e.message
             if e.code == "invalid_phone"
             else "Please tick the box to agree to the call."
             if e.code == "consent_missing"

@@ -58,6 +58,8 @@ class CallControl:
         self._dead_air: asyncio.Task[None] | None = None
         self._holding = False
         self._reply_started = False
+        # The call ends while the caller still waits for a reply: the LLM may hang.
+        self.reply_missing = False
         self._timers: list[asyncio.Task[None]] = []
 
     @property
@@ -93,6 +95,7 @@ class CallControl:
         if self.ending:
             return False
         self.end_reason = reason
+        self.reply_missing = self.reply_missing or self._dead_air is not None
         self._cancel_dead_air()
         log.info("ending call", extra={"reason": reason})
         await self.actions.say_and_end(text or "", reason)
@@ -175,6 +178,7 @@ class CallControl:
             await self.actions.say(self.phrases.holding)
         else:
             log.warning("dead air again: ending")
+            self.reply_missing = True
             await self.end("technical", self.phrases.technical_goodbye)
 
     async def on_fatal_error(self) -> None:

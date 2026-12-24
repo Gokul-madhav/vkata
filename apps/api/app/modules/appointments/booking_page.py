@@ -445,12 +445,14 @@ async def book(  # noqa: PLR0917  (one per dependency)
         await _count_visit(redis, settings, ip, org.id)
     except AppError as e:
         return await again(e.message, 429)
+    phone, wrong = "", "Please enter your name and a valid Indian mobile number."
     try:
         phone = normalize_in(form.get("phone", ""))
-    except InvalidPhone:
-        phone = ""
+    except InvalidPhone as e:
+        if form.get("phone") and form.get("name"):
+            wrong = str(e)
     if not (phone and form.get("name")):
-        return await again("Please enter your name and a valid Indian mobile number.", 422)
+        return await again(wrong, 422)
     business, cfg = org.name, service.settings_of(org)
     booked, text, new = await _book(session, org, form, phone, request)
     if booked is None:

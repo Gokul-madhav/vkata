@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import Request
+from pydantic import ValidationError
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -271,8 +272,9 @@ async def update_campaign(
     }
     try:
         valid = CampaignCreate.model_validate(merged)
-    except ValueError as e:
-        raise AppError("invalid_campaign", str(e), 422) from e
+    except ValidationError as e:
+        said = [x["msg"].removeprefix("Value error, ") for x in e.errors()]
+        raise AppError("invalid_campaign", ". ".join(dict.fromkeys(said)), 422) from e
     c.content_category = valid.content_category
     c.weekdays = valid.weekdays
     c.retry_on = list(valid.retry_on)

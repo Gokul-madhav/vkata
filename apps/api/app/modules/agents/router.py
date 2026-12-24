@@ -249,7 +249,11 @@ async def voice_test_session(
         draft = service.config_of(agent)
         config = draft.model_dump(mode="json")
         system, version_no = build_system_prompt(agent.name, draft), None
-        problems = [p for p in publish_problems(agent.name, draft) if "voice" in p.lower()]
+        problems = [
+            p
+            for p in publish_problems(agent.name, draft)
+            if "voice" in p.lower() or "language" in p.lower()
+        ]
         if problems:
             raise AppError("not_ready", " ".join(problems), 422)
     # A test has no contact: {{name}} becomes a sample name, as a real caller would hear it.

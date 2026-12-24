@@ -23,6 +23,24 @@ class InvalidPhone(ValueError):
     """The value is not a valid Indian phone number (message is user-facing)."""
 
 
+def _why_not_valid(value: str) -> str:
+    """What is wrong with a number that is not a valid Indian one, for the person who typed it."""
+    digits = _DIGITS.sub("", value)
+    own = digits
+    if digits.startswith("91") and len(digits) >= 12:
+        own = digits[2:]
+    elif digits.startswith("0"):
+        own = digits[1:]
+    if len(own) != 10:
+        prefix = digits[: len(digits) - len(own)]
+        after = f" after the {'+91' if prefix == '91' else prefix}" if prefix else ""
+        many = "digit" if len(own) == 1 else "digits"
+        return f"This number has {len(own)} {many}{after}. An Indian mobile number has 10."
+    if own[0] not in "6789":
+        return "Not a valid Indian phone number. A mobile number starts with 6, 7, 8 or 9."
+    return "Not a valid Indian phone number. Check the digits."
+
+
 def normalize_in(raw: str) -> str:
     """Parse a contact's number (any common Indian format) to E.164, or raise InvalidPhone."""
     value = (raw or "").strip()
@@ -33,11 +51,12 @@ def normalize_in(raw: str) -> str:
     try:
         parsed = phonenumbers.parse(value, "IN")
     except NumberParseException as e:
-        raise InvalidPhone("Not a phone number.") from e
+        only_number = _DIGITS.search(value) is None and not value.startswith("+")
+        raise InvalidPhone(_why_not_valid(value) if only_number else "Not a phone number.") from e
     if parsed.country_code != 91:
         raise InvalidPhone("Only Indian (+91) numbers can be called.")
     if not phonenumbers.is_valid_number(parsed):
-        raise InvalidPhone("Not a valid Indian phone number.")
+        raise InvalidPhone(_why_not_valid(value))
     kind = phonenumbers.number_type(parsed)
     if kind not in (
         PhoneNumberType.MOBILE,

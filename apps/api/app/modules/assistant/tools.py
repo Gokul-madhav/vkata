@@ -262,7 +262,7 @@ async def _agent(session: AsyncSession, ctx: OrgContext, agent_id: Any) -> Agent
 
 async def _campaign(session: AsyncSession, ctx: OrgContext, campaign_id: Any) -> Campaign:
     c = await session.get(Campaign, _uuid(campaign_id, "campaign_id"))
-    if c is None or c.organization_id != ctx.organization_id:
+    if c is None or c.organization_id != ctx.organization_id or c.deleted_at is not None:
         raise ToolFailed("No such campaign in this organisation.")
     return c
 
@@ -433,7 +433,7 @@ async def _campaigns(session: AsyncSession, ctx: OrgContext) -> Any:
     rows = await session.execute(
         select(Campaign, Agent.name)
         .join(Agent, Agent.id == Campaign.agent_id)
-        .where(Campaign.organization_id == ctx.organization_id)
+        .where(Campaign.organization_id == ctx.organization_id, Campaign.deleted_at.is_(None))
         .order_by(Campaign.created_at.desc())
         .limit(30)
     )

@@ -6,6 +6,7 @@ import asyncio
 import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Request, Response, UploadFile
 from pydantic import BaseModel, ConfigDict
@@ -264,9 +265,13 @@ async def error_report(
         data = await asyncio.to_thread(storage.get_bytes, imp.error_report_s3_key)
     except StorageError as e:
         raise _gone() from e
-    stem = imp.filename.rsplit(".", 1)[0].replace('"', "")[:80] or "contacts"
+    stem = imp.filename.rsplit(".", 1)[0][:80] or "contacts"
     return Response(
         content=data,
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{stem}-errors.csv"'},
+        # Headers are Latin-1: a name in Telugu or Hindi goes in the UTF-8 form (RFC 6266).
+        headers={
+            "Content-Disposition": 'attachment; filename="contacts-errors.csv"; '
+            f"filename*=UTF-8''{quote(stem, safe='')}-errors.csv"
+        },
     )

@@ -51,7 +51,9 @@ function Readiness({ c }: { c: Campaign }) {
   if (check.isPending) return <LoadingBlock rows={3} />;
   if (check.isError) return <ErrorState error={check.error} onRetry={() => void check.refetch()} />;
   const p = check.data;
-  const blocked = Object.entries(p.blocked).sort((a, b) => b[1] - a[1]);
+  // Outside calling hours: these people wait and are called later, they are not skipped.
+  const waits = [...p.campaign_reasons.map((r) => r.code), ...Object.keys(p.blocked)].some((code) => p.temporary.includes(code));
+  const blocked = Object.entries(p.blocked).filter(([code]) => !p.temporary.includes(code)).sort((a, b) => b[1] - a[1]);
   return (
     <Card title={t("campaign.beforeStart")}>
       <div className="flex flex-col gap-3">
@@ -68,7 +70,7 @@ function Readiness({ c }: { c: Campaign }) {
         ) : (
           <Notice tone="bad" title={t("campaign.cannotStart")} lines={p.campaign_reasons.filter((r) => !p.temporary.includes(r.code)).map((r) => r.message)} />
         )}
-        {p.campaign_reasons.some((r) => p.temporary.includes(r.code)) && <Notice tone="warn" lines={[t("campaign.outsideHours", { start: clockTime(p.window.start) })]} />}
+        {waits && <Notice tone="warn" lines={[t("campaign.outsideHours", { start: clockTime(p.window.start) })]} />}
         {blocked.length > 0 && (
           <div>
             <p className="text-sm font-medium">{t("campaign.skipped")}</p>

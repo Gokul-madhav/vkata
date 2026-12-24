@@ -22,7 +22,7 @@ from app.modules.campaigns.dispatcher import dispatch_once, handle_provider_even
 from app.modules.telephony.base import ProviderCallStatus
 from app.modules.telephony.fake import FakeProvider
 from app.modules.telephony.plivo.events import provider_time
-from app.modules.telephony.processing import end_time
+from app.modules.telephony.processing import end_time, process_webhook
 from app.modules.telephony.reconcile import reconcile_once
 from app.modules.telephony.repair import RepairStats, stale_recordings_and_orphans
 from app.tests.conftest import Factory
@@ -266,6 +266,64 @@ async def test_a_lost_call_is_not_billed_as_talk_time(
         call.billed_duration_s = 60
         await s.flush()
         assert await s.scalar(select(billed_seconds()).where(Call.id == call_id)) == 0
+
+
+async def test_days_until_we_noticed_the_end_are_not_talk_time(
+    pclient: httpx.AsyncClient,  # noqa: F811
+    factory: Factory,
+    engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    psettings: ApiSettings,  # noqa: F811
+) -> None:
+    """The app was off for 11 days; the provider only says that the call is over."""
+    org, call_id, _ = await dialled_call(pclient, factory, app_engine, psettings)
+    await _move(app_engine, org, call_id, "answered", "in_progress")
+    async with engine.begin() as conn:
+        await conn.execute(text("UPDATE calls SET provider_call_id = 'p-1'"))
+    ended = ProviderCallStatus(state="ended", target_status="completed", answered=True)
+    sm = create_sessionmaker(app_engine)
+    late = calling_hours() + timedelta(days=11)
+    done = await reconcile_once(sm, psettings, FakeProvider(statuses={"p-1": ended}), now=late)
+    assert done.settled == 1
+    call = await call_row(app_engine, org, call_id)
+    assert (call.status, call.duration_s) == ("completed", None)
+
+    async with sm() as s:  # saved by an old version: not counted in the business's credits
+        await set_tenant(s, org_id=org.id)
+        row = await s.get(Call, call_id)
+        assert row is not None
+        for seconds, counted in ((940_453, 0), (1_900, 1_900)):
+            row.duration_s = seconds
+            await s.flush()
+            assert await s.scalar(select(billed_seconds()).where(Call.id == call_id)) == counted
+
+
+async def test_a_hangup_handled_days_late_ends_when_the_news_came(
+    pclient: httpx.AsyncClient,  # noqa: F811
+    factory: Factory,
+    engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    psettings: ApiSettings,  # noqa: F811
+) -> None:
+    org, call_id, _ = await dialled_call(pclient, factory, app_engine, psettings)
+    await _move(app_engine, org, call_id, "answered", "in_progress")
+    body = {"CallUUID": "plivo-uuid-1", "CallStatus": "completed", "AnswerTime": "x"}
+    await callback(pclient, psettings, "hangup", org.id, call_id, body)
+    t0 = calling_hours()
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE call_webhook_events SET received_at = :at WHERE event_type = 'hangup'"),
+            {"at": t0 + timedelta(seconds=90)},
+        )
+        event_id = await conn.scalar(
+            text("SELECT id FROM call_webhook_events WHERE event_type = 'hangup'")
+        )
+    async with create_sessionmaker(app_engine)() as s:
+        await set_tenant(s, org_id=org.id)
+        await process_webhook(s, psettings, event_id, now=t0 + timedelta(days=11))
+        await s.commit()
+    call = await call_row(app_engine, org, call_id)
+    assert (call.status, call.duration_s) == ("completed", 90)
 
 
 async def test_silence_because_our_voice_never_connected_is_free(

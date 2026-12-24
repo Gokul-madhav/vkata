@@ -17,6 +17,7 @@ import asyncio
 import hashlib
 import hmac
 import ipaddress
+import re
 import secrets
 import socket
 from urllib.parse import urlsplit, urlunsplit
@@ -52,9 +53,16 @@ class UnsafeUrl(ValueError):
 def check_url_shape(url: str, *, allow_private: bool) -> str:
     """Shape rules at save time: https (http only for local receivers), a host, no
     credentials in the URL."""
-    parts = urlsplit(url.strip())
+    try:
+        parts = urlsplit(url.strip())
+        _ = parts.port  # raises when it is not a number up to 65535
+        (parts.hostname or "").encode("idna")  # raises on empty or too long parts
+    except ValueError as e:
+        raise UnsafeUrl("This web address is not valid. Check it for typing mistakes.") from e
     if parts.scheme not in ("https", "http") or not parts.hostname:
         raise UnsafeUrl("Use a full https:// URL.")
+    if re.search(r"\s", parts.hostname) or "\n" in url.strip():
+        raise UnsafeUrl("This web address is not valid. Check it for typing mistakes.")
     if parts.scheme == "http" and not allow_private:
         raise UnsafeUrl("Use https://. Plain http is allowed only for local testing.")
     if parts.username or parts.password:

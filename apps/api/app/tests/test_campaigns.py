@@ -849,6 +849,7 @@ async def test_campaign_crud_duplicate_and_live_edit_rules(
         f"{API}/campaigns/{c['id']}", json={"window_start": "22:00"}, headers=org.h
     )
     assert r.status_code == 422  # merged window would end before it starts
+    assert r.json()["error"]["message"] == "The calling window must start before it ends"
     await client.post(f"{API}/campaigns/{c['id']}/start", headers=org.h)
     r = await client.patch(f"{API}/campaigns/{c['id']}", json={"max_attempts": 1}, headers=org.h)
     assert r.status_code == 409 and r.json()["error"]["details"]["fields"] == ["max_attempts"]

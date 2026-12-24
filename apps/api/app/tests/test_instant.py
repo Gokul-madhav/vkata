@@ -255,6 +255,10 @@ async def test_page_form_creates_a_lead(
     r = await client.post(f"/p/{slug}/lead", data={"name": "Asha", "phone": mobile(6)})
     assert r.status_code == 422 and "tick the box" in r.text
     r = await client.post(
+        f"/p/{slug}/lead", data={"name": "Asha", "phone": "98765432101", "consent": "yes"}
+    )
+    assert r.status_code == 422 and "This number has 11 digits." in r.text
+    r = await client.post(
         f"/p/{slug}/lead", data={"name": "Asha", "phone": mobile(6), "consent": "yes"}
     )
     assert r.status_code == 200 and "Thank you" in r.text
@@ -926,3 +930,12 @@ def test_the_hint_under_best_time_fits_every_choice_and_is_small() -> None:
     size = re.search(r"\.hint\{font-size:([\d.]+)px", css)
     consent = re.search(r"\.consent\{[^}]*font-size:([\d.]+)px", css)
     assert size and consent and float(size[1]) <= float(consent[1])
+
+
+def test_a_short_number_gets_the_clear_phone_message() -> None:
+    from app.common.phones import InvalidPhone, normalize_in  # noqa: PLC0415
+    from app.modules.instant.schemas import TestLeadIn  # noqa: PLC0415
+
+    typed = TestLeadIn(phone="98765", consent=True).phone  # not stopped by a technical message
+    with pytest.raises(InvalidPhone, match="This number has 5 digits"):
+        normalize_in(typed)

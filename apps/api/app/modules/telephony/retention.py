@@ -23,13 +23,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.common.storage import ObjectStorage
 from app.database.tenant import set_tenant
+from app.modules.analysis.service import TOO_OLD
 from app.modules.calls.models import Call, Recording
 from app.modules.conversations.models import TranscriptSegment
 from app.modules.organizations.models import Organization
 from app.modules.telephony.base import TelephonyProvider
 
 log = logging.getLogger(__name__)
-REMOVED = "[deleted: too old]"
+REMOVED = TOO_OLD
 BATCH = 200  # recordings per business and pass
 
 

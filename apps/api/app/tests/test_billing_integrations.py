@@ -376,7 +376,9 @@ async def test_endpoint_secret_shown_once_and_urls_checked(
     assert secret not in stored  # encrypted at rest
 
     for bad in ("http://hooks.example.com/x", "https://localhost/x", "https://10.1.2.3/x",
-                "https://user:pw@hooks.example.com/x", "ftp://hooks.example.com"):  # fmt: skip
+                "https://user:pw@hooks.example.com/x", "ftp://hooks.example.com",
+                "https://[abc", "https://example.com:99999/x", "https://example..com/",
+                "https://exa mple.com/", f"https://{'a' * 70}.example.com/"):  # fmt: skip
         r = await client.post(
             f"{API}/webhooks/endpoints",
             json={"url": bad, "events": ["call.completed"]},
@@ -405,6 +407,28 @@ async def test_url_safety_at_send_time() -> None:
     assert check_url_shape("http://localhost:9000/hook", allow_private=True)
     with pytest.raises(UnsafeUrl):  # an IP literal resolves to itself: no network needed
         await check_resolves_public("https://127.0.0.1/hook", allow_private=False)
+
+
+async def test_an_address_nobody_can_send_to_fails_once(
+    client: httpx.AsyncClient,
+    factory: Factory,
+    engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    settings: ApiSettings,
+) -> None:
+    """Saved before such addresses were refused: it was tried again every two minutes for ever,
+    and the log showed no reason."""
+    org = await ready_org(client, factory)
+    ep = await _endpoint(client, org)
+    async with engine.begin() as conn:
+        await conn.execute(text("UPDATE webhook_endpoints SET url = 'https://1.1.1.1:99999/x'"))
+    r = await client.post(f"{API}/webhooks/endpoints/{ep['id']}/test", headers=org.h)
+    assert r.status_code == 202
+    async with Receiver().client() as http:
+        now = datetime.now(UTC) + timedelta(seconds=1)
+        assert await _deliver_due(app_engine, settings, http, now) == ["failed"]
+    log = (await client.get(f"{API}/webhooks/deliveries", headers=org.h)).json()["items"][0]
+    assert log["last_error"] == "The web address is not valid."
 
 
 class Receiver:

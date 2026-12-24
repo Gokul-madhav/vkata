@@ -96,11 +96,13 @@ async def _send_webhook(
         address = await check_resolves_public(
             endpoint.url, allow_private=settings.webhook_allow_private_urls
         )
+        url, host, extensions = pinned(endpoint.url, address)
     except UnsafeUrl as e:
         raise _Failed(str(e), retryable=False) from e
     except OSError as e:
         raise _Failed("The host name did not resolve.") from e
-    url, host, extensions = pinned(endpoint.url, address)
+    except ValueError as e:  # an address nobody can send to: trying again never helps
+        raise _Failed("The web address is not valid.", retryable=False) from e
     ts = int(time.time())
     secret = decrypt(settings, endpoint.secret_encrypted)
     headers = {

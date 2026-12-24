@@ -252,7 +252,8 @@ async def process_webhook(  # noqa: PLR0912  (one branch per callback kind)
             target,
             settings,
             hangup_cause=event.hangup_cause,
-            occurred_at=end_time(call, event.ended_at, when),
+            # Without the provider's end time: when the news came, not when we got to it.
+            occurred_at=end_time(call, event.ended_at, min(when, row.received_at)),
             reason=event.hangup_cause or "",
         )
         _enrich(call, event)  # the provider's talk time wins over our own clock

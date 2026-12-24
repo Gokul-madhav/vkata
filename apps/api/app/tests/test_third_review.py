@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -83,7 +84,9 @@ def test_consent_dates_the_indian_way(text: str) -> None:
     (row,) = validate_rows(["Phone", "When"], [["9876500001", text]], mapping)
     day = 9 if text.startswith("9/") else 29
     assert not row.errors
-    assert row.values["consent_captured_at"] == datetime(2026, 11, day, tzinfo=UTC)
+    assert row.values["consent_captured_at"] == datetime(
+        2026, 11, day, tzinfo=ZoneInfo("Asia/Kolkata")
+    )
     (row,) = validate_rows(["Phone", "When"], [["9876500001", "31/02/2026"]], mapping)
     assert row.errors and "29-11-2026" in row.errors[0]
 

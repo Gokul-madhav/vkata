@@ -2,8 +2,8 @@ import { useTranslation } from "react-i18next";
 import { Navigate, Outlet, useLocation, useSearchParams } from "react-router";
 
 import { atLeast, type Role } from "../api/auth";
-import { ButtonLink, EmptyState } from "../components/kit";
-import { useAuth } from "./AuthProvider";
+import { ButtonLink, EmptyState, ErrorPage, errorKind } from "../components/kit";
+import { signedInBefore, useAuth } from "./AuthProvider";
 import { safeNext, withNext } from "./links";
 
 function FullPageLoading() {
@@ -20,12 +20,16 @@ function FullPageLoading() {
 
 /** Signed-in users only; others go to /login and come back afterwards. */
 export function RequireAuth() {
-  const { status } = useAuth();
+  const { status, loadError } = useAuth();
   const location = useLocation();
   if (status === "loading") return <FullPageLoading />;
   if (status === "anonymous") {
+    const bare = location.pathname === "/" && !location.search;
+    // The session may be fine: don't ask someone to sign in again because the connection dropped.
+    if (loadError && (!bare || signedInBefore()))
+      return <ErrorPage kind={errorKind(loadError) ?? "server"} onRetry={() => window.location.reload()} />;
     // A first-time visitor at the bare address sees the landing page, not a login form.
-    if (location.pathname === "/" && !location.search) return <Navigate to="/welcome" replace />;
+    if (bare) return <Navigate to="/welcome" replace />;
     return (
       <Navigate
         to={withNext("/login", location.pathname + location.search)}

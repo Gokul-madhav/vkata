@@ -205,6 +205,8 @@ def test_the_note_names_the_question_just_asked() -> None:
     assert not is_caller_text(note)  # still one line in brackets: never taken for the caller
     assert "You just asked" not in reply_note("en-IN", "Thanks, have a great day!")
     assert last_question("सही है। आपका budget कितना है?") == "आपका budget कितना है?"
+    assert last_question("Nice. Is 4.5 lakh okay?") == "Is 4.5 lakh okay?"
+    assert last_question("Sure. Shall we say 7 a.m.?") == "Shall we say 7 a.m.?"
 
 
 def test_the_note_never_laughs_at_an_annoyed_caller() -> None:

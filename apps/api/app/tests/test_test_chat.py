@@ -234,3 +234,51 @@ async def test_routing_chat_sends_gpt_models_to_openai() -> None:
     r2 = await chat.reply(model="claude-haiku-5-5", system="s", turns=turns, max_tokens=50)
     assert (r1.text, r2.text) == ("from gpt", "from claude")
     assert gpt.requests[0]["model"] == "gpt-5.4-mini"
+
+
+async def test_the_language_comes_from_the_caller_not_from_the_knowledge(
+    client: httpx.AsyncClient,
+    factory: Factory,
+    chat: FakeChat,
+    app_engine: AsyncEngine,
+    storage: ObjectStorage,
+    embedder: FakeEmbeddings,
+    settings: ApiSettings,
+) -> None:
+    h, org, agent = await setup_agent(client, factory, languages=["te-IN", "hi-IN", "en-IN"])
+    faq = await client.post(
+        f"/api/v1/agents/{agent}/knowledge/faqs",
+        json={
+            "question": "What is the 2BHK price?",
+            "answer": "यह फ्लैट अस्सी लाख का है। आपको क्या चाहिए?",
+        },
+        headers=h,
+    )
+    await process_document(
+        create_sessionmaker(app_engine),
+        storage,
+        embedder,
+        settings,
+        organization_id=org,
+        document_id=uuid.UUID(faq.json()["id"]),
+    )
+    url = f"/api/v1/agents/{agent}/test/chat"
+    chat.replies += ["2BHK price", "Eighty lakh."]
+    r = await client.post(url, json=say("What is the 2BHK price?"), headers=h)
+    assert r.status_code == 200 and r.json()["retrieved"][0]["used"]
+    turns: list[ChatTurn] = chat.requests[-1]["turns"]  # type: ignore[assignment]
+    last = turns[-1].content
+    assert "अस्सी" in last and "(Reply in English." in last and "Reply in Hindi" not in last
+
+
+async def test_a_draft_without_a_language_does_not_crash(
+    client: httpx.AsyncClient, factory: Factory, chat: FakeChat
+) -> None:
+    h, _, agent = await setup_agent(client, factory, languages=[], voices={})
+    url = f"/api/v1/agents/{agent}"
+    assert (await client.get(f"{url}/prompt", headers=h)).status_code == 200
+    chat.replies.append("Hello!")
+    r = await client.post(f"{url}/test/chat", json=say("Hi"), headers=h)
+    assert r.status_code == 200, r.text
+    r = await client.post(f"{url}/test/voice-session", json={}, headers=h)
+    assert r.status_code == 422 and "language" in r.json()["error"]["message"]

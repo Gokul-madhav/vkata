@@ -216,7 +216,7 @@ LANGUAGE_STYLE = {
 
 
 def _language_rules(config: AgentConfig) -> str:
-    names = [LANGUAGES[code] for code in config.languages]
+    names = [LANGUAGES[code] for code in config.languages or ["en-IN"]]  # a draft may have none
     first, others = names[0], names[1:]
     lines = [f"Start the call in {first}."]
     if others:

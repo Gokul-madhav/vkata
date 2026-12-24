@@ -122,7 +122,7 @@ class EditPageIn(BaseModel):
 class TestLeadIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(default="", max_length=120)
-    phone: str = Field(min_length=6, max_length=32)
+    phone: str = Field(max_length=32)  # normalize_in says what is wrong with it
     consent: bool
 
 

@@ -24,7 +24,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from decimal import ROUND_UP, Decimal
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import Date, case, cast, delete, func, or_, select
+from sqlalchemy import Date, and_, case, cast, delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
@@ -46,6 +46,7 @@ INACTIVE = ("cancelled",)
 PULSE_S = 30  # phone calls are billed in 30 s steps
 MIN_CALL_S = 60  # less credit than this: no call is started
 GOODBYE_S = 10
+LONGEST_CALL_S = 7200  # far above the longest an agent may talk (30 min) and a transfer
 
 # Metrics derived from `calls` (the rest come from usage_records as they are).
 CALL_MINUTES = "call_minutes"
@@ -182,7 +183,14 @@ def billed_seconds() -> ColumnElement[int]:
         func.coalesce(Call.end_reason, "").in_(("vendor_credits", "technical")),
         func.coalesce(Call.error["no_charge"].astext, "") == "true",
     )
-    return case((our_fault, 0), else_=func.coalesce(Call.billed_duration_s, Call.duration_s, 0))
+    # No call lasts this long: an old version counted the days until a lost call was noticed.
+    unmeasured = and_(
+        Call.billed_duration_s.is_(None), func.coalesce(Call.duration_s, 0) > LONGEST_CALL_S
+    )
+    return case(
+        (or_(our_fault, unmeasured), 0),
+        else_=func.coalesce(Call.billed_duration_s, Call.duration_s, 0),
+    )
 
 
 async def minutes_used(

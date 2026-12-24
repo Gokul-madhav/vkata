@@ -250,6 +250,7 @@ async def test_customer_books_from_the_link(client: httpx.AsyncClient, factory: 
     form = {"day": d, "time": "10:30", "name": "<b>Sita</b>", "phone": "98480 22338"}
     r = await client.post(page, data={**form, "phone": "12"})
     assert r.status_code == 422 and "&lt;b&gt;Sita" in r.text and "<b>Sita" not in r.text
+    assert "This number has 2 digits." in r.text
     assert (await client.post(page, data={**form, "name": ""})).status_code == 422
     for bad in ({"day": "x"}, {"day": day(-1)}, {"day": day(80)}, {"time": "10:17"}, {"time": ""}):
         r = await client.post(page, data={**form, **bad})

@@ -86,7 +86,7 @@ async def reconcile_once(
     return stats
 
 
-async def _reconcile_call(  # noqa: PLR0911, PLR0912, PLR0917  (one branch per case above)
+async def _reconcile_call(  # noqa: PLR0911, PLR0912, PLR0915, PLR0917  (one branch per case above)
     sessionmaker: async_sessionmaker[AsyncSession],
     settings: ApiSettings,
     provider: TelephonyProvider,
@@ -152,6 +152,10 @@ async def _reconcile_call(  # noqa: PLR0911, PLR0912, PLR0917  (one branch per c
                 source="reconciler",
                 reason="provider reports the call ended",
             )
+            if at == now:
+                # The provider gave no usable end time: how long ago it ended is not known, and
+                # the time until we looked is not talk time (its own duration, if any, counts).
+                call.duration_s = None
             _apply_details(call, status)
             stats.settled += 1
         elif status.state == "live":

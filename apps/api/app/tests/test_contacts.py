@@ -43,6 +43,31 @@ def test_invalid_or_foreign_numbers_are_rejected(raw: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("raw", "why"),
+    [
+        ("98765432101", "This number has 11 digits. An Indian mobile number has 10."),
+        ("987654321", "This number has 9 digits. An Indian mobile number has 10."),
+        ("9" * 25, "This number has 25 digits. An Indian mobile number has 10."),
+        (
+            "+91 98765 432101",
+            "This number has 11 digits after the +91. An Indian mobile number has 10.",
+        ),
+        ("098765432101", "This number has 11 digits after the 0. An Indian mobile number has 10."),
+        (
+            "5555555555",
+            "Not a valid Indian phone number. A mobile number starts with 6, 7, 8 or 9.",
+        ),
+        ("abc", "Not a phone number."),
+        ("+14155550123", "Only Indian (+91) numbers can be called."),
+    ],
+)
+def test_the_error_says_what_is_wrong_with_the_number(raw: str, why: str) -> None:
+    with pytest.raises(InvalidPhone) as e:
+        normalize_in(raw)
+    assert str(e.value) == why
+
+
+@pytest.mark.parametrize(
     ("raw", "series"),
     [
         ("1401234567", "140"),

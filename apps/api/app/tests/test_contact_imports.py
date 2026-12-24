@@ -84,7 +84,7 @@ async def test_preview_reports_every_row_problem_without_writing(
     assert body["counts"] == {"total": 7, "create": 2, "update": 0, "skip": 2, "error": 3}
     problems = {row["row"]: row["errors"] for row in body["rows"] if row["errors"]}
     assert problems[3] == ["Email address is not valid"]
-    assert problems[4] == ["Not a valid Indian phone number."]
+    assert problems[4] == ["This number has 5 digits. An Indian mobile number has 10."]
     assert problems[5] == ["Same number as row 2"]
     assert problems[6] == ["Already a contact (skipped)"]
     assert problems[7] == ["On the suppression list (opted out or erased)"]
@@ -184,6 +184,48 @@ async def test_import_job_creates_contacts_consent_and_an_error_report(
             await conn.execute(text("SELECT count(*) FROM contact_consent_records"))
         ).scalar_one()
     assert contacts == 3 and consents == 2
+
+
+async def test_import_says_what_it_left_out(
+    client: httpx.AsyncClient,
+    factory: Factory,
+    app_engine: AsyncEngine,
+    storage: ObjectStorage,
+    settings: ApiSettings,
+) -> None:
+    """A consent that is too old, and more tags than fit; the file has a Telugu name."""
+    org = await prepared(client, factory)
+    tags = ";".join(f"t{n:02d}" for n in range(20))
+    data = f"phone,tags,when\n98765 00031,a,2010-12-01\n98765 00032,{tags},\n"
+    r = await client.post(
+        f"{API}/contact-imports",
+        files={"file": ("సంప్రదింపులు.csv", data.encode(), "text/csv")},
+        headers=org.h,
+    )
+    url = f"{API}/contact-imports/{r.json()['id']}"
+    fields = {"phone": "phone", "tags": "tags", "consent_captured_at": "when"}
+    options = {
+        "mapping": {"fields": fields},
+        "tags": ["diwali"],
+        "consent": {"purpose": "service", "source": "web_form", "evidence_ref": "site form"},
+    }
+    await client.post(f"{url}/confirm", json=options, headers=org.h)
+    status = await run_import(
+        create_sessionmaker(app_engine),
+        storage,
+        settings,
+        organization_id=org.id,
+        import_id=r.json()["id"],
+    )
+    assert status == "completed"
+    done = (await client.get(url, headers=org.h)).json()
+    assert done["rows_created"] == 2 and done["has_error_report"] is True
+    people = (await client.get(f"{API}/contacts?tag=diwali", headers=org.h)).json()["items"]
+    assert sorted(len(p["tags"]) for p in people) == [2, 20]
+    r = await client.get(f"{url}/errors.csv", headers=org.h)
+    assert r.status_code == 200 and "filename*=UTF-8''%E0%B0" in r.headers["content-disposition"]
+    report = r.content.decode("utf-8-sig")
+    assert "the consent has already expired" in report and "Left out: t19" in report
 
 
 def test_error_report_neutralises_formulas() -> None:

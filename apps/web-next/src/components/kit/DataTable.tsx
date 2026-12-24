@@ -156,7 +156,7 @@ export function DataTable<T>({
     <div className="min-w-0">
       {hasToolbar && (
         <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line p-4">
-          <div className="flex min-w-0 flex-1 flex-wrap items-end gap-3">{toolbar}</div>
+          <div className={cn("flex min-w-0 flex-1 flex-wrap items-end gap-3", Boolean(toolbar) && "max-sm:basis-full")}>{toolbar}</div>
           <div className="flex gap-2">
             {exportName && (
               <Button

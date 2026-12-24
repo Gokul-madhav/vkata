@@ -232,6 +232,24 @@ async def test_ended_call_is_queued_analysed_and_corrected(
     assert (await vclient.get(f"{API}/analysis/dataset", headers=agent)).status_code == 403
 
 
+async def test_a_call_without_its_text_keeps_the_analysis_it_has(
+    vclient: httpx.AsyncClient,
+    factory: Factory,
+    engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    vsettings: ApiSettings,
+) -> None:
+    """Old texts are deleted after some days: the model must not judge "[deleted: too old]"."""
+    org, call_id = await ended_call(vclient, factory, app_engine, vsettings, TRANSCRIPT)
+    await analyse(app_engine, vsettings, org, call_id, FakeAnalyzer(replies=[good_reply()]))
+    async with engine.begin() as conn:
+        await conn.execute(text("UPDATE call_transcript_segments SET text = '[deleted: too old]'"))
+    r = await vclient.post(f"{API}/calls/{call_id}/analysis/rerun", headers=org.h)
+    assert (r.status_code, r.json()["error"]["code"]) == (409, "transcript_deleted")
+    a = (await vclient.get(f"{API}/calls/{call_id}/analysis", headers=org.h)).json()
+    assert a["status"] == "done"
+
+
 async def test_correcting_to_callback_requested_adds_the_followup_once(
     vclient: httpx.AsyncClient,
     factory: Factory,

@@ -68,6 +68,7 @@ TELEPHONY_OUTCOMES = {
 }
 LEASE_S = 300
 ERASED = "[erased]"
+TOO_OLD = "[deleted: too old]"  # telephony/retention.py
 
 # Correctable fields: name -> allowed values (None = free value, checked in `_check_value`).
 CORRECTABLE: dict[str, tuple[str, ...] | None] = {
@@ -135,6 +136,15 @@ async def claim(
             out.append((r.organization_id, r.call_id, r.attempts))
         await s.commit()
     return out
+
+
+async def transcript_deleted(session: AsyncSession, call_id: uuid.UUID) -> bool:
+    found = await session.scalar(
+        select(TranscriptSegment.id)
+        .where(TranscriptSegment.call_id == call_id, TranscriptSegment.text.in_((ERASED, TOO_OLD)))
+        .limit(1)
+    )
+    return found is not None
 
 
 async def dequeue(session: AsyncSession, call_id: uuid.UUID) -> None:

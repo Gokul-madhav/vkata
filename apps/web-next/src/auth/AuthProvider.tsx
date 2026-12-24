@@ -34,6 +34,8 @@ type Status = "loading" | "anonymous" | "authenticated";
 
 interface AuthValue {
   status: Status;
+  /** Why we could not find out who is signed in (no connection, or the server is down). */
+  loadError: unknown;
   me: Me | null;
   /** The selected organization (null when the user belongs to none). */
   org: Membership | null;
@@ -56,6 +58,7 @@ function pickOrg(me: Me, preferred: string | null): Membership | null {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<Status>("loading");
+  const [loadError, setLoadError] = useState<unknown>(null);
   const [me, setMe] = useState<Me | null>(null);
   const [orgId, setOrgId] = useState<string | null>(readStoredOrg);
 
@@ -68,6 +71,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     storeOrg(chosen?.organization_id ?? null);
     setOrgId(chosen?.organization_id ?? null);
     setMe(next);
+    setLoadError(null);
     setStatus("authenticated");
   }, []);
 
@@ -90,8 +94,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const next = await authApi.getMe();
         if (!cancelled) applyMe(next, readStoredOrg());
       })
-      .catch(() => {
-        if (!cancelled) setStatus("anonymous");
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setLoadError(error);
+        setStatus("anonymous");
       });
     return () => {
       cancelled = true;
@@ -103,6 +109,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AuthValue>(
     () => ({
       status,
+      loadError,
       me,
       org,
       selectOrg: (id) => {
@@ -138,7 +145,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         applyMe(await authApi.getMe(), selectOrganizationId ?? orgId);
       },
     }),
-    [status, me, org, orgId, applyMe, signOutLocally, queryClient],
+    [status, loadError, me, org, orgId, applyMe, signOutLocally, queryClient],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -269,3 +269,35 @@ async def test_a_short_english_answer_gets_the_english_voice_when_english_was_as
         ],
     )
     assert changes == expected
+
+
+async def test_a_telugu_answer_that_starts_in_english_is_telugu_from_its_first_word() -> None:
+    """The greeting was in English, the caller spoke Telugu: "Great choice!" is no English reply."""
+    changes: list[str] = []
+    switcher = VoiceLanguageSwitcher(
+        languages=ALL,
+        initial="en-IN",
+        make_update=lambda _lang: SarvamTTSService.Settings(),
+        on_change=changes.append,
+        wanted=lambda: "te-IN",
+    )
+    down, _ = await run_test(
+        switcher,
+        frames_to_send=[
+            LLMFullResponseStartFrame(),
+            LLMTextFrame("Haha! Great choice! "),
+            LLMTextFrame("ఎప్పుడు వస్తారు?"),
+            LLMFullResponseEndFrame(),
+        ],
+    )
+    kinds = [type(f) for f in down if isinstance(f, TTSUpdateSettingsFrame | LLMTextFrame)]
+    assert kinds == [TTSUpdateSettingsFrame, LLMTextFrame, LLMTextFrame]
+    assert changes == ["te-IN"]
+
+
+async def test_a_later_short_word_does_not_change_what_was_heard_before() -> None:
+    guide = ReplyLanguageGuide(("te-IN", "en-IN"), "en-IN")
+    said = "Kukatpally branch appointment"  # the words don't tell; the speech recognition does
+    for text, language in ((said, Language.TE_IN), ("appointment", Language.EN_IN)):
+        await run_test(guide, frames_to_send=[TranscriptionFrame(text, "caller", "now", language)])
+    assert _notes(guide.annotate(_talk(said, "appointment"))) == ["(Reply in Telugu.)"] * 2

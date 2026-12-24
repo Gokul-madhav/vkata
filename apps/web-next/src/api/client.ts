@@ -85,24 +85,29 @@ interface TokenResponse {
 let refreshInFlight: Promise<boolean> | null = null;
 
 async function doRefresh(): Promise<boolean> {
+  const requestId = newRequestId();
+  let res: Response;
   try {
-    const res = await fetch(`${API_BASE_URL}/api/v1/auth/refresh`, {
+    res = await fetch(`${API_BASE_URL}/api/v1/auth/refresh`, {
       method: "POST",
       credentials: "include",
-      headers: { Accept: "application/json", "X-Request-ID": newRequestId() },
+      headers: { Accept: "application/json", "X-Request-ID": requestId },
     });
-    if (!res.ok) {
-      accessToken = null;
-      return false;
-    }
-    accessToken = ((await res.json()) as TokenResponse).access_token;
-    return true;
   } catch {
-    return false; // network error: keep state, the caller shows the error
+    throw new ApiError(0, "network_error", "Cannot reach the API. Is it running?", requestId);
   }
+  // The server is restarting or busy: that says nothing about the session, so keep it.
+  if (res.status >= 500 || res.status === 429) throw await toError(res, requestId);
+  if (!res.ok) {
+    accessToken = null;
+    return false;
+  }
+  accessToken = ((await res.json()) as TokenResponse).access_token;
+  return true;
 }
 
-/** Get a new access token from the refresh cookie. Returns whether the user is signed in. */
+/** Get a new access token from the refresh cookie. Returns whether the user is signed in; throws
+ * when the server can't be asked (no connection, or it is down). */
 export function refreshAccessToken(): Promise<boolean> {
   refreshInFlight ??= (async () => {
     try {
@@ -239,7 +244,9 @@ export function errorLines(error: unknown): string[] {
       if (x.type === "value_error" && x.msg) return x.msg;
       const name = x.loc?.filter((p) => typeof p === "string" && p !== "body").at(-1) as string | undefined;
       const field = name && `${name.charAt(0).toUpperCase()}${name.slice(1).replaceAll("_", " ")}`;
-      return field ? `${field}: ${x.msg ?? "invalid"}` : (x.msg ?? "Invalid value");
+      // "String should have at least 6 characters" -> "must have at least 6 characters"
+      const msg = x.msg?.replace(/^(?:String|Input|List) should /, "must ");
+      return field ? `${field}: ${msg ?? "invalid"}` : (msg ?? "Invalid value");
     });
   }
   return [error.message];

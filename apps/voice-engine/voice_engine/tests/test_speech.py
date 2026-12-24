@@ -100,6 +100,16 @@ def test_indian_number_words() -> None:
         ("Founded in 1998.", "Founded in nineteen ninety-eight."),
         ("Over 25,000 customers.", "Over twenty-five thousand customers."),
         ("The 2nd floor.", "The second floor."),
+        # Ranges: one price from-to, never "forty-five rupees" and then "50 lakhs".
+        ("Flats are ₹45-50 lakhs.", "Flats are forty-five to fifty lakh rupees."),
+        ("About ₹2.5-3 crore.", "About two point five to three crore rupees."),
+        ("It is ₹500 - ₹800.", "It is five hundred to eight hundred rupees."),
+        ("₹1,000-1,500 a visit", "one thousand to one thousand five hundred rupees a visit"),
+        ("₹500 - 2 visits", "five hundred rupees - two visits"),
+        ("Save 5-10% today.", "Save five to ten percent today."),
+        ("Come at 6-7 PM.", "Come at six to seven PM."),
+        ("Open 10 AM - 6:30 PM.", "Open ten AM to six thirty PM."),
+        ("From 10-12 Dec.", "From ten to twelfth December."),
     ],
 )
 def test_english_normalization(text: str, expected: str) -> None:
@@ -219,6 +229,9 @@ def test_hindi_and_telugu_say_numbers_in_english_by_default() -> None:
         ("te-IN", "1 గంటకు రండి", "ఒంటి గంటకు రండి"),
         ("te-IN", "4 మంది వస్తారా?", "నలుగురు వస్తారా?"),
         ("te-IN", "2-3 రోజులు", "2 నుంచి 3 రోజులు"),
+        ("te-IN", "₹45-50 లక్షలు", "45 నుంచి 50 లక్షలు"),
+        ("te-IN", "₹500-800 మధ్య", "five hundred నుంచి eight hundred రూపాయలు మధ్య"),
+        ("hi-IN", "5-10% छूट", "5 से 10 प्रतिशत छूट"),
         ("hi-IN", "कल three बजे", "कल 3 बजे"),
         ("hi-IN", "कल 3:30 बजे", "कल साढ़े तीन बजे"),
         ("hi-IN", "1.5 करोड़", "डेढ़ करोड़"),

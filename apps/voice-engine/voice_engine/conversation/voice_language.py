@@ -100,9 +100,10 @@ class VoiceLanguageSwitcher(FrameProcessor):
         self._text = ""
 
     def _detect(self, *, final: bool) -> str | None:
-        # Told to answer in English: then a short English reply is English, not a borrowed word.
+        # The language it was told to answer in decides what a few English words mean: a short
+        # English reply, or only the start ("Great choice!") of a Telugu one.
         wanted = self._wanted() if self._wanted is not None else None
-        current = "en-IN" if wanted == "en-IN" else self.current
+        current = wanted or self.current
         return detect_language(
             self._text, self._languages, final=final, current=current, wanted=wanted
         )

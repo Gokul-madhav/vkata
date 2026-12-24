@@ -195,3 +195,12 @@ def test_fixed_lines_are_spoken_in_their_own_voice(language: str) -> None:
 )
 def test_money_and_percent(text: str, language: str, spoken: str) -> None:
     assert SpeechPreparer(SpeechConfig(), None, language).prepare(text).text == spoken
+
+
+@pytest.mark.parametrize(
+    "laugh",
+    ["Haha,", "Ha ha!", "హహ,", "हाहा,", "ஹாஹா,", "ಹಹ,", "ഹഹ,", "হাহা,", "હાહા,", "ਹਾਹਾ,", "ହାହା,"],
+)
+def test_a_written_laugh_reaches_the_voice_as_written(laugh: str) -> None:
+    text = f"{laugh} okay."
+    assert SpeechPreparer(SpeechConfig(), None).prepare(text).text == text

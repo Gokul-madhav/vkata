@@ -54,7 +54,9 @@ class ReplyLanguageGuide(FrameProcessor):
         await self.push_frame(frame, direction)
 
     def _heard_in(self, text: str) -> str | None:
-        return next((self._heard[said] for said in reversed(self._heard) if said in text), None)
+        # The longest match: a word heard later must not change the note of an older message.
+        said = max((s for s in self._heard if s in text), key=len, default=None)
+        return self._heard[said] if said else None
 
     def annotate(self, messages: list[Any]) -> list[Any]:
         """A copy of the messages with the reply language on every caller message."""

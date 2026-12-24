@@ -299,7 +299,8 @@ STYLE = (
     "they are annoyed, scolding or busy, never laugh or praise: a short sorry and help. If "
     "they want to stop, only a kind goodbye."
 )
-_QUESTION_ASKED = re.compile(r"[^.!?।\n]*\?")
+# A full stop inside "4.5 lakh" or "7 a.m." does not end the sentence.
+_QUESTION_ASKED = re.compile(r"(?:[^.!?।\n]|\.(?!\s))*\?")
 
 
 def last_question(agent_said: str) -> str:

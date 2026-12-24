@@ -4,7 +4,7 @@ export const STEPS = [
   {
     tag: "Build",
     title: "Describe your business. Get a voice agent.",
-    body: "Tell Vakta what you sell, who you call and what a good call sounds like. In about a minute you get an agent with a script, answers to common questions and the right tone, in any of six Indian languages.",
+    body: "Tell Vakta what you sell, who you call and what a good call sounds like. In about a minute you get an agent with a script, answers to common questions and the right tone, in English or any of 10 Indian languages.",
   },
   {
     tag: "Test",

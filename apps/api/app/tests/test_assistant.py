@@ -6,7 +6,7 @@ import httpx
 
 from app.modules.assistant.llm import AssistantError, FakeAssistant
 from app.tests.conftest import Factory
-from app.tests.phase4 import API, ready_org
+from app.tests.phase4 import API, campaign, ready_org
 
 
 def ask(text: str, page: str = "/") -> dict[str, object]:
@@ -69,6 +69,22 @@ async def test_changes_are_only_offered_and_other_orgs_are_hidden(
     assert [x.get("is_error", False) for x in results] == [False, True, True, True]
     assert "No such agent" in results[1]["content"]
     assert all(str(other.agent_id) not in str(x["content"]) for x in results)
+
+
+async def test_deleted_campaigns_are_not_offered(
+    client: httpx.AsyncClient, factory: Factory, assistant: FakeAssistant
+) -> None:
+    org = await ready_org(client, factory)
+    gone = await campaign(client, org, name="Old offer")
+    r = await client.delete(f"{API}/campaigns/{gone['id']}", headers=org.h)
+    assert r.status_code == 204
+    assistant.turns += [
+        [("list_campaigns", {}), ("navigate", {"page": "campaign", "campaign_id": gone["id"]})],
+        "There are no campaigns.",
+    ]
+    r = await client.post(f"{API}/assistant/chat", json=ask("my campaigns?"), headers=org.h)
+    assert r.status_code == 200 and r.json()["actions"] == []
+    assert "Old offer" not in str(assistant.requests[1]["messages"][-1])
 
 
 async def test_bad_input_and_model_errors(

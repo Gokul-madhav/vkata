@@ -32,6 +32,9 @@ from pipecat.frames.frames import (
     EndFrame,
     EndWorkerFrame,
     Frame,
+    FunctionCallResultProperties,
+    InterruptionFrame,
+    LLMFullResponseStartFrame,
     LLMMessagesAppendFrame,
     LLMRunFrame,
     LLMTextFrame,
@@ -178,6 +181,7 @@ class _BotSpeechObserver(BaseObserver):
         on_reply_text: Callable[[], Any],
     ) -> None:
         super().__init__()
+        self.reply_has_text = False  # the LLM's latest reply (one answer to one request)
         self._on_started = on_started
         self._on_stopped = on_stopped
         self._on_reply_text = on_reply_text
@@ -186,14 +190,24 @@ class _BotSpeechObserver(BaseObserver):
     async def on_push_frame(self, data: FramePushed) -> None:
         frame = data.frame
         if isinstance(frame, LLMTextFrame):
+            if frame.text.strip():
+                self.reply_has_text = True
             self._on_reply_text()  # idempotent per turn
             return
-        if not isinstance(frame, BotStartedSpeakingFrame | BotStoppedSpeakingFrame):
+        if not isinstance(
+            frame, LLMFullResponseStartFrame | BotStartedSpeakingFrame | BotStoppedSpeakingFrame
+        ):
             return
         if frame.id in self._seen:
             return
         self._seen.add(frame.id)
-        if isinstance(frame, BotStartedSpeakingFrame):
+        if frame.broadcast_sibling_id is not None:
+            # The transport sends one copy each way: count it once, or the holding line would
+            # pass for the real reply and a call that never gets one would not end.
+            self._seen.add(frame.broadcast_sibling_id)
+        if isinstance(frame, LLMFullResponseStartFrame):
+            self.reply_has_text = False
+        elif isinstance(frame, BotStartedSpeakingFrame):
             self._on_started()
         else:
             await self._on_stopped()
@@ -330,11 +344,15 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
 
     class Actions:
         async def say(self, text: str) -> None:
-            await queue(fixed_speech(text))
+            # Straight to the voice: from the start of the pipeline it would wait behind an LLM
+            # that hangs, which is just when "one moment" is needed.
+            await speech_steps[0].queue_frame(fixed_speech(text))
 
         async def say_and_end(self, text: str, reason: str) -> None:
             frames: list[Frame] = [fixed_speech(text, interruptible=False)] if text else []
             await to_browser({"type": "ending", "reason": reason})
+            if control.reply_missing:
+                frames.insert(0, InterruptionFrame())  # let go of an LLM that hangs
             await queue(*frames, EndFrame())
 
         async def nudge(self, note: str) -> None:
@@ -465,7 +483,10 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
             return
         control.mark_ending("transferred")
         await to_browser({"type": "ending", "reason": "transferred"})
-        await params.result_callback({"transferred": True, "note": "Say nothing more."})
+        await params.result_callback(
+            {"transferred": True, "note": "Say nothing more."},
+            properties=FunctionCallResultProperties(run_llm=False),
+        )
         await queue(fixed_speech(control.phrases.transferring, interruptible=False), EndFrame())
 
     async def end_call(params: FunctionCallParams) -> None:
@@ -473,7 +494,12 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
         reason = "opt_out" if opted_out else str(params.arguments.get("reason") or "completed")
         control.mark_ending(reason)
         await to_browser({"type": "ending", "reason": reason})
-        await params.result_callback({"status": "ending"})
+        # The goodbye came with this call: asking the LLM again would say a second one. Without
+        # any words it is asked once more, so the caller is not cut off in silence.
+        await params.result_callback(
+            {"status": "ending"},
+            properties=FunctionCallResultProperties(run_llm=not speech.reply_has_text),
+        )
         # Upstream end: queued speech (the goodbye) finishes first, then the pipeline stops.
         await params.llm.push_frame(EndWorkerFrame(), FrameDirection.UPSTREAM)
 

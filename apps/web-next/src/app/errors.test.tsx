@@ -73,6 +73,17 @@ describe("error pages", () => {
     expect(await screen.findByRole("heading", { name: "Page not found" }, { timeout: 10_000 })).toBeInTheDocument();
   });
 
+  it.each([
+    ["the connection drops", () => Promise.reject(new TypeError("Failed to fetch")), "Can't connect to Vakta"],
+    ["the server restarts", () => json(null, 502), "Something went wrong"],
+  ])("does not ask to sign in again when %s", async (_why, refresh, title) => {
+    mockApi({ "POST /api/v1/auth/refresh": refresh });
+    const { router } = renderApp("/calls");
+    expect(await screen.findByRole("heading", { name: title })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/calls");
+  });
+
   it("shows the plan limit and a link to billing on a 402", () => {
     const error = new ApiError(402, "plan_limit_agents", "Your plan allows 2 agents.", "r1");
     render(<RouterProvider router={createMemoryRouter([{ path: "/", element: <ErrorState page error={error} /> }])} />);
@@ -92,6 +103,8 @@ describe("error pages", () => {
   it("never shows a raw field name for a mistake in a form", () => {
     const invalid = (loc: unknown[], msg: string, type: string) => new ApiError(422, "validation_error", "Request is invalid", null, [{ loc, msg, type }]);
     expect(errorLines(invalid(["body", "phone"], "Not a valid Indian phone number", "value_error"))).toEqual(["Not a valid Indian phone number"]);
+    const short = invalid(["body", "phone"], "String should have at least 6 characters", "string_too_short");
+    expect(errorLines(short)).toEqual(["Phone: must have at least 6 characters"]);
     expect(errorLines(invalid(["body", "hours", 2, "slot_minutes"], "Field required", "missing"))).toEqual(["Slot minutes: Field required"]);
   });
 });

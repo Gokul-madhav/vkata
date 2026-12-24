@@ -39,7 +39,7 @@ _HI_HALF = {1: "डेढ़", 2: "ढाई"} | {
 }
 _HALVES = {TELUGU: _TE_HALF, HINDI: _HI_HALF}
 _TE_PEOPLE = {2: "ఇద్దరు", 3: "ముగ్గురు", 4: "నలుగురు", 5: "ఐదుగురు"}
-_TO = {TELUGU: "నుంచి", HINDI: "से"}
+TO = {TELUGU: "నుంచి", HINDI: "से"}
 
 # Starts of the words that count something (endings vary: గంట, గంటలు, గంటలకు).
 _SCALES = {TELUGU: "కోట్ల|కోటి|లక్ష|వేల|వేయి|వంద", HINDI: "करोड़|करोड़|लाख|हज़ार|हज़ार|हजार|सौ"}
@@ -123,4 +123,4 @@ def native_numbers(text: str, language: str, sub: Sub) -> str:
         text = sub(_HI_CLOCK, _hi_clock, text)
     halves = _HALVES[language]
     text = sub(patterns["half"], lambda m: halves.get(int(m.group(1)), m.group(0)), text)
-    return sub(_RANGE, lambda m: f"{m.group(1)} {_TO[language]} {m.group(2)}", text)
+    return sub(_RANGE, lambda m: f"{m.group(1)} {TO[language]} {m.group(2)}", text)

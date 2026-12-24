@@ -509,7 +509,7 @@ async def test_chat(
     used_ids = {c.chunk_id for c in used}
 
     turns = _turns(config.greeting, asked)
-    turns = _say_which_language(turns, config.languages)
+    turns = _say_which_language(turns, config.languages or ["en-IN"])
     block = knowledge_block([KnowledgeSnippet(c.document_title, c.content) for c in used])
     if block:
         turns[-1] = ChatTurn("user", f"{block}\n\n{turns[-1].content}")

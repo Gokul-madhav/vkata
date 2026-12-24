@@ -29,6 +29,7 @@ from app.modules.analysis.service import (
     ai_value,
     corrections_for,
     requeue,
+    transcript_deleted,
 )
 from app.modules.audit import actions
 from app.modules.audit.service import record
@@ -205,6 +206,13 @@ async def rerun_analysis(
     call = await _call(session, ctx, call_id)
     if call.ended_at is None:
         raise AppError("call_not_ended", "The call hasn't ended yet.", 409)
+    if await transcript_deleted(session, call.id):
+        # The analysis we have is the only thing left of the talk: don't overwrite it.
+        raise AppError(
+            "transcript_deleted",
+            "The text of this call was deleted, so it can't be analysed again.",
+            409,
+        )
     row = await _analysis(session, call)
     if row is not None:
         row.status = "pending"

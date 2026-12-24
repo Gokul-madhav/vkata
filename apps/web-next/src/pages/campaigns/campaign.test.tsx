@@ -29,6 +29,17 @@ function open(campaign: object, more: Parameters<typeof mockApi>[0] = {}) {
 const posts = (mock: ReturnType<typeof mockApi>, end: string) => mock.mock.calls.filter(([url, init]) => init?.method === "POST" && String(url).endsWith(end));
 
 describe("starting and stopping a campaign", () => {
+  it("says people wait for calling hours, not that they will be skipped", async () => {
+    const facts = { ...FACTS, callable_now: 0, blocked: { outside_calling_window: 2, no_consent: 1 }, temporary: ["not_a_calling_day", "outside_calling_window"] };
+    open(DRAFT, {
+      "GET /api/v1/campaigns/c1/preflight": () => json(facts),
+      "GET /api/v1/compliance/reference": () => json({ reasons: { outside_calling_window: "Outside the allowed calling hours.", no_consent: "No consent." } }),
+    });
+    expect(await screen.findByText(/Outside calling hours right now\. Calls wait until/, {}, LAZY)).toBeInTheDocument();
+    expect(await screen.findByText("No consent.")).toBeInTheDocument();
+    expect(screen.queryByText("Outside the allowed calling hours.")).not.toBeInTheDocument();
+  });
+
   it("says why people wait, and from when", async () => {
     open({
       ...DRAFT, status: "running", progress: { ...DRAFT.progress, total: 6, queued: 6 },
@@ -36,6 +47,14 @@ describe("starting and stopping a campaign", () => {
     });
     expect(await screen.findByText(/5 people: it is outside calling hours\. From .*\d/, {}, LAZY)).toBeInTheDocument();
     expect(screen.getByText("1 person: all lines are busy; they are called as lines free up.")).toBeInTheDocument();
+  });
+
+  it("names a person whose data was erased", async () => {
+    const person = { contact_id: "p1", name: "", to_masked: "", result: "silent", call_id: "k1", summary: "Nobody spoke." };
+    const counts = { ...Object.fromEntries(PERSON_RESULTS.map((r) => [r, 0])), silent: 1 };
+    const done = { ...DRAFT, status: "completed", progress: { ...DRAFT.progress, total: 1, done: 1 } };
+    open(done, { "GET /api/v1/campaigns/c1/results": () => json({ reached: 0, counts, items: [person], total: 1, page: 1, page_size: 25 }) });
+    expect(await screen.findByText("Deleted contact")).toBeInTheDocument();
   });
 
   it("shows what came of every person, and doesn't call a campaign a success when nobody spoke", async () => {

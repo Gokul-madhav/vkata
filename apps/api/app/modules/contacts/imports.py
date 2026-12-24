@@ -19,6 +19,7 @@ from collections.abc import Container, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy import select, update
@@ -33,6 +34,7 @@ from app.modules.audit.service import record
 from app.modules.contacts.models import ConsentRecord, Contact, ContactImport
 from app.modules.contacts.schemas import (
     FIELD_KEY_RE,
+    MAX_TAGS,
     ConsentSource,
     Evidence,
     Purpose,
@@ -50,6 +52,7 @@ from app.modules.contacts.service import (
 
 log = logging.getLogger(__name__)
 
+INDIA = ZoneInfo("Asia/Kolkata")  # a date in a file is a day in India
 TARGETS = ("phone", "name", "email", "language", "timezone", "tags", "consent_captured_at")
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _LANG = re.compile(r"^[a-z]{2}-IN$")
@@ -334,7 +337,7 @@ def _check_optional(row: Row, get: dict[str, str]) -> None:  # noqa: PLR0912  (o
         except ValueError:
             row.errors.append("Consent date must be like 29-11-2026, 29/11/2026 or 2026-11-29")
         else:
-            row.values["consent_captured_at"] = at if at.tzinfo else at.replace(tzinfo=UTC)
+            row.values["consent_captured_at"] = at if at.tzinfo else at.replace(tzinfo=INDIA)
 
 
 def _date(text: str) -> datetime:
@@ -509,7 +512,7 @@ async def run_import(
     report = error_report(columns, raw, rows, erased)
     counts = summarise(rows)
     report_key = None
-    if counts["error"] or counts["skip"]:
+    if any(r.errors for r in rows):  # also a contact made without its (too old) consent
         report_key = f"orgs/{organization_id}/contact-imports/{import_id}/errors.csv"
         await asyncio.to_thread(storage.put_bytes, report_key, report, "text/csv; charset=utf-8")
     return await _finish(
@@ -584,7 +587,12 @@ async def _apply_batch(
 
     current_tags = await tags_for(session, [c.id for c, _ in touched])
     for contact, r in touched:
-        wanted = clean_tags([*current_tags.get(contact.id, []), *r.tags, *options.tags])
+        # All three lists are clean already. When they are too many together, the row's go first.
+        have = current_tags.get(contact.id, [])
+        both = list(dict.fromkeys([*have, *options.tags, *r.tags]))
+        wanted, left_out = both[:MAX_TAGS], both[MAX_TAGS:]
+        if left_out:
+            r.errors.append(f"At most {MAX_TAGS} tags per contact. Left out: {', '.join(left_out)}")
         if wanted != current_tags.get(contact.id, []):
             await set_tags(session, organization_id, contact.id, wanted)
 
