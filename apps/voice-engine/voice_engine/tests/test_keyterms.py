@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from voice_engine.conversation.keyterms import MAX_TERMS, stt_keyterms
+from voice_engine.conversation.keyterms import MAX_TERMS, WHO_IS_CALLING, stt_keyterms
 
 INFO = (
     "Real estate projects in Kokapet, Gachibowli, Kukatpally, KPHB, Nagole and Ameerpet.\n"
@@ -29,6 +29,6 @@ def test_capture_choices_come_first_and_the_list_is_bounded() -> None:
         "business_info": "We build in " + ", ".join(f"Place{i}" for i in range(80)),
     }
     terms = stt_keyterms(cfg)
-    assert terms[:2] == ["Ameerpet", "Nagole"]
+    assert terms[len(WHO_IS_CALLING) :][:2] == ["Ameerpet", "Nagole"]
     assert len(terms) == MAX_TERMS
-    assert stt_keyterms({}) == []
+    assert stt_keyterms({}) == list(WHO_IS_CALLING)

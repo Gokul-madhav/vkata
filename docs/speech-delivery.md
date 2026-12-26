@@ -121,7 +121,9 @@ repeat with `TTS_MIN_CHUNK_SIZE=50` (the old Sarvam buffer) to compare.
 | `TTS_MAX_AGGREGATION_WAIT_MS` | `400` | `phrase` and `first_phrase` mode: send waiting text after this long (0 = off) |
 | `TTS_STOP_TIMEOUT_S` | `8` | how long Sarvam may go quiet mid-reply before the reply counts as done (Pipecat default 3 s ended long replies early) |
 | `TTS_AUDIO_BUFFER_LIMIT` | `60` | Most seconds of audio one reply may hold |
+| `TTS_SENTENCE_PAUSE_MS` | `200` | Extra silence between two sentences of a reply (0 = off). Added by the AudioGuard where Bulbul v4 flash starts a new piece of text (it opens each with digital silence), never inside a word |
 | `TTS_BARGE_IN_ENABLED` | `true` | The caller can interrupt the agent |
+| `LINE_FREEZE_S` | `1.0` | No audio from the caller for this long is logged as `line froze`. The `session finished` log line has `line_freezes`, `line_gap_max_ms` and `program_stall_max_ms` (a big stall = our program was stuck; a small one = the network) |
 
 Existing agents need no change: the defaults keep sentence-based delivery and barge-in.
 

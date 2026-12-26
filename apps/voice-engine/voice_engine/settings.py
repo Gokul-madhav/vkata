@@ -104,8 +104,16 @@ class VoiceSettings(BaseServiceSettings):
     # Most seconds of agent audio one reply may hold before extra audio is dropped (memory
     # bound per call; a normal reply is well under 30 s).
     tts_audio_buffer_limit: float = Field(default=60.0, ge=5.0, le=600.0)
+    # Extra silence between two sentences of a reply (Bulbul v4 flash leaves only ~0.15 s, which
+    # sounds like reading). 0 = off.
+    tts_sentence_pause_ms: int = Field(default=200, ge=0, le=1000)
     # The caller may talk over the agent (stops its audio). Off = the agent always finishes.
     tts_barge_in_enabled: bool = True
+
+    # ---- line health (delivery/line_monitor.py) ----
+    # No sound from the caller's side for this long is logged as a frozen line (Plivo sends
+    # audio all the time, also when the caller is silent).
+    line_freeze_s: float = Field(default=1.0, ge=0.2, le=10.0)
 
     # ---- browser voice test (agent console) ----
     browser_test_enabled: bool = True

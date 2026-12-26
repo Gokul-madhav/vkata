@@ -3,6 +3,8 @@ project names, options), taken from the agent's own config and sent to Sarvam as
 
 Sarvam saaras:v4 takes at most 50 key terms of up to 64 characters, set when the
 connection opens. Sources, in order:
+0. words any caller may use to ask who is calling ("Is this AI?", "which ad?"): on a real call
+   (2026-12-26) they were misheard, so the agent's answers made no sense;
 1. the choices of the agent's capture fields (e.g. "Kokapet", "3 BHK");
 2. names in the business info: capitalised or all-caps Latin words that are not the first
    word of a sentence or of a "Q:"/"A:" line ("projects in Kokapet, KPHB and Ameerpet").
@@ -15,6 +17,7 @@ from typing import Any
 
 MAX_TERMS = 50
 MAX_TERM_CHARS = 64
+WHO_IS_CALLING = ("AI", "robot", "human", "ad")
 _WORD = re.compile(r"[A-Za-z][A-Za-z0-9&'-]*")
 # A sentence starts at the beginning of the text or a line, after . ! ? : or an opening bracket.
 _STARTS = re.compile(r"(?:^|[.!?:(\n])\s*$")
@@ -40,7 +43,7 @@ def stt_keyterms(config: dict[str, Any]) -> list[str]:
     terms.extend(_names(str(config.get("business_info") or "")))
     out: list[str] = []
     seen: set[str] = set()
-    for raw in terms:
+    for raw in (*WHO_IS_CALLING, *terms):
         term = " ".join(raw.split())[:MAX_TERM_CHARS]
         if term and term.lower() not in seen:
             seen.add(term.lower())

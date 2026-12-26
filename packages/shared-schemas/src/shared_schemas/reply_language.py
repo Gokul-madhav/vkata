@@ -293,10 +293,12 @@ def is_caller_text(text: str) -> bool:
 
 # Said beside every caller message: rules far above are forgotten during a call, this is not.
 STYLE = (
-    "One or two short, correct sentences, warm and calm. Don't list or ask again what you already "
-    "listed or asked. If they just made a choice, first a short compliment on their taste in new "
-    "words, with no claim about the place or product. If they clearly joked, laugh a little. If "
-    "they are annoyed, scolding or busy, never laugh or praise: a short sorry and help. If "
+    "One or two short, correct sentences, at most about 20 words, warm and calm. If their words "
+    "make no sense here, don't say you understood: ask them to say it again. Don't list or ask "
+    "again what you already listed or asked. If they just made a choice, first a short compliment "
+    "on their taste in new words, with no claim about the place or product. If they clearly joked, "
+    "laugh a little. If they are annoyed, scolding or busy, never laugh or praise: a short sorry "
+    "and help. If "
     "they want to stop, only a kind goodbye."
 )
 # A full stop inside "4.5 lakh" or "7 a.m." does not end the sentence.

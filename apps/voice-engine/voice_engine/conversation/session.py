@@ -107,6 +107,7 @@ from voice_engine.conversation.tools import (
 from voice_engine.conversation.vendor_errors import credits_exhausted
 from voice_engine.conversation.voice_language import VoiceLanguageSwitcher
 from voice_engine.delivery.audio_guard import AudioGuard
+from voice_engine.delivery.line_monitor import LineMonitor
 from voice_engine.delivery.timing import SpeechTimingObserver
 from voice_engine.settings import VoiceSettings
 from voice_engine.speech import build_preparer
@@ -243,7 +244,11 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
     # Speech preparation (voice_engine/speech): LLM text -> TTS-ready text, TTS side only.
     preparer = build_preparer(settings, agent.language)
     # Streaming delivery (voice_engine/delivery): last audio check before the line, and timing.
-    audio_guard = AudioGuard(max_reply_s=settings.tts_audio_buffer_limit)
+    audio_guard = AudioGuard(
+        max_reply_s=settings.tts_audio_buffer_limit,
+        sentence_pause_ms=settings.tts_sentence_pause_ms,
+    )
+    line = LineMonitor(freeze_s=settings.line_freeze_s)
     speech_timing = SpeechTimingObserver(audio_guard=audio_guard)
     tts = build_tts(
         agent,
@@ -322,6 +327,7 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
     pipeline = Pipeline(
         [
             transport.input(),
+            line,
             *hearing_steps,
             user_agg,
             llm,
@@ -673,6 +679,7 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
         await control.end("shutdown", control.phrases.shutdown_goodbye)
 
     background += [asyncio.create_task(flush_loop()), asyncio.create_task(watch_shutdown())]
+    background.append(asyncio.create_task(line.watch_program()))
     try:
         await runner.run()
     finally:
@@ -705,6 +712,7 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
                 "tts_generations": tts_activity.generations,
                 **(preparer.stats.summary() if preparer else {}),
                 **audio_guard.stats.summary(),
+                **line.summary(),
                 **speech_timing.summary(),
             },
         )
