@@ -240,6 +240,24 @@ async def test_concurrent_calls_never_share_audio_state() -> None:
     assert sum(isinstance(f, TTSAudioRawFrame) for f in out_b) == 2  # b never saw a's barge-in
 
 
+async def test_the_silence_before_a_reply_is_cut_and_the_words_are_not() -> None:
+    guard = AudioGuard(trim_start=True)
+    silent, sound = b"\x00\x00" * 800, b"\x00\x08" * 800  # 100 ms each
+    frames = [silent, silent[:800] + sound, silent + sound]
+    out = await guard_run(guard, [TTSAudioRawFrame(a, 8000, 1, context_id="r") for a in frames])
+    sent = b"".join(f.audio for f in out if isinstance(f, TTSAudioRawFrame))
+    # 20 ms of each silent start is kept; later pauses are untouched.
+    assert sent == silent[:640] + sound + silent + sound
+    assert guard.stats.trimmed_ms == 110
+
+
+async def test_only_so_much_silence_is_cut() -> None:
+    guard = AudioGuard(trim_start=True)
+    frames = [TTSAudioRawFrame(b"\x00\x00" * 8000, 8000, 1, context_id="r")]
+    out = await guard_run(guard, list(frames))
+    assert sum(len(f.audio) for f in out if isinstance(f, TTSAudioRawFrame)) == 600 * 16
+
+
 # ---------- timing ----------
 
 

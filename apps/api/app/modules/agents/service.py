@@ -432,7 +432,9 @@ def _say_which_language(turns: list[ChatTurn], languages: Sequence[str]) -> list
     for turn in turns:
         if turn.role == "user" and is_caller_text(turn.content):
             current = reply_language(turn.content, languages, current)
-            out.append(ChatTurn("user", f"{turn.content}\n{reply_note(current, said)}"))
+            out.append(
+                ChatTurn("user", f"{turn.content}\n{reply_note(current, said, turn.content)}")
+            )
         else:
             if turn.role == "assistant":
                 said = turn.content

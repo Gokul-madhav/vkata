@@ -211,3 +211,32 @@ def test_the_note_names_the_question_just_asked() -> None:
 
 def test_the_note_never_laughs_at_an_annoyed_caller() -> None:
     assert "annoyed" in reply_note("te-IN") and "never laugh" in reply_note("te-IN")
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "Are you an AI?",
+        "is this a recording?",
+        "am I talking to a robot? are you a robot",
+        "ఎవరు మీరు? AI నా?",
+        "మీరు రోబోనా?",
+        "क्या आप रोबोट हैं?",
+        "meeru AI aa?",
+    ],
+)
+def test_a_caller_who_asks_gets_an_honest_answer(said: str) -> None:
+    assert "say honestly" in reply_note("te-IN", "", said)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "నేను వెబ్సైట్లో AI ఆటోమేషన్ కోసం చూస్తున్నాను",
+        "I want an AI course",
+        "నేను రేపు కడతాను",
+        "robot project cost?",
+    ],
+)
+def test_the_word_ai_alone_changes_nothing(said: str) -> None:
+    assert reply_note("te-IN", "", said) == reply_note("te-IN")

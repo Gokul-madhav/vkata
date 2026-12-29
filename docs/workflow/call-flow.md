@@ -152,5 +152,6 @@ In the browser voice test the free times are real, but nothing is booked.
 - **Latency measured per turn** (STT, LLM first token, TTS first byte, total). On 23 Dec 2026, 21 browser test conversations (56 replies in Telugu, English and Hindi) gave a middle value of **1.30 s**, with 95% under 1.7 s. The target is 1.0 s, so it is not met yet. A real phone call adds the phone network's own delay. What keeps it short:
   - **Early reply** (`conversation/early_reply.py`, off switch `EARLY_REPLY_ENABLED=false`): the agent waits 0.3 s to be sure the caller has finished. Claude is now asked during that wait, not after it. The reply is held back until the wait is over, and thrown away if the caller goes on speaking, so nobody is cut off. It saves about 0.3 s per reply and costs a few extra AI tokens.
   - Claude reads the agent's instructions while the greeting plays (`prewarm_llm` in `conversation/providers.py`).
+  - Sarvam's silence before the first word is skipped (`TTS_TRIM_START_SILENCE`, saves 0.1 s or more). This was never part of the measured time, but the caller hears it.
   - The first words of a reply are spoken at the first comma (`TTS_AGGREGATION_MODE=first_phrase`).
 - **Privacy:** no transcript text or full phone numbers in logs.

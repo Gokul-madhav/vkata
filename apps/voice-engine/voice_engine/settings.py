@@ -109,6 +109,8 @@ class VoiceSettings(BaseServiceSettings):
     # sounds like reading). 0 = off.
     tts_sentence_pause_ms: int = Field(default=200, ge=0, le=1000)
     # The caller may talk over the agent (stops its audio). Off = the agent always finishes.
+    # Sarvam opens every reply with 0.1-0.2 s of silence: skip it, so the caller waits less.
+    tts_trim_start_silence: bool = True
     tts_barge_in_enabled: bool = True
 
     # ---- line health (delivery/line_monitor.py) ----

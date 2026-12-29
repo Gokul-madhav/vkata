@@ -82,6 +82,6 @@ class ReplyLanguageGuide(FrameProcessor):
                 out.append(message)
                 continue
             language = reply_language(text, self._languages, language, self._heard_in(text))
-            out.append({**message, "content": f"{text}\n{reply_note(language, agent_said)}"})
+            out.append({**message, "content": f"{text}\n{reply_note(language, agent_said, text)}"})
         self.current = language
         return out

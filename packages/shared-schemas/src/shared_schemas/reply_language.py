@@ -313,7 +313,35 @@ def last_question(agent_said: str) -> str:
     return " ".join(re.sub(r"[()\"]", " ", found[-1]).split())[-160:] if found else ""
 
 
-def reply_note(language: str, agent_said: str = "") -> str:
+# "Are you an AI / a robot / a recording?" in the ways callers say it. The word alone is not enough:
+# "AI course" or "robot project" may be what the business sells.
+_MACHINE = (
+    r"(?:\ba\.?i\.?\b|\b(?:ro)?bots?\b|\bmachine\b|\bcomputer\b|\brecord(?:ing|ed)\b"
+    r"|\bautomated\b|\breal (?:person|human)\b|\bhuman\b|ఏఐ|ఎఐ|రోబో\w*|బాట్|మెషిన్|మిషన్|కంప్యూటర్|రికార్డింగ్"
+    r"|एआई|ए आई|रोबोट|बॉट|मशीन|कंप्यूटर|रिकॉर्डिंग|ஏஐ|ரோபோ\w*|இயந்திரம்|ಎಐ|ರೋಬೋ\w*|എഐ|റോബോ\w*"
+    r"|এআই|রোবট|એઆઈ|રોબોટ|ਏਆਈ|ਰੋਬੋਟ|ଏଆଇ|ରୋବଟ)"
+)
+_YOU = (
+    r"(?:\b(?:you|u|this|it|meeru|miru|nuvvu|aap|tum|neenga|neevu|ningal|apni|tumhi|tame|tusi)\b"
+    r"|మీరు|నువ్వు|మీరేనా|ఇది|आप|तुम|ये|यह|तुम्ही|நீங்க\w*|இது|ನೀವು|ಇದು|നിങ്ങൾ|ഇത്|আপনি|তুমি|তમે|તમે|ਤੁਸੀਂ|ଆପଣ)"
+)
+_ASKS_IF_AI = re.compile(
+    rf"{_YOU}(?:\W+\w+){{0,3}}?\W+{_MACHINE}|{_MACHINE}(?:\W+\w+){{0,2}}?\W+{_YOU}"
+    rf"|^\W*(?:\w+\W+){{0,2}}{_MACHINE}\s*(?:\w{{1,3}})?\s*\?",
+    re.IGNORECASE,
+)
+HONEST = (
+    " They ask if you are a machine or a person: first say honestly, in one warm sentence, that "
+    "you are an AI assistant with the team, then offer to help."
+)
+
+
+def asks_if_ai(text: str) -> bool:
+    """True when the caller asks whether they are talking to an AI, a robot or a recording."""
+    return bool(_ASKS_IF_AI.search(text))
+
+
+def reply_note(language: str, agent_said: str = "", caller_said: str = "") -> str:
     """The note beside a caller message. `agent_said`: the agent's reply just before it."""
     asked = last_question(agent_said)
     again = (
@@ -322,4 +350,5 @@ def reply_note(language: str, agent_said: str = "") -> str:
         if asked
         else ""
     )
-    return f"(Reply in {NAMES[language]}. {STYLE}{again})"
+    honest = HONEST if asks_if_ai(caller_said) else ""
+    return f"(Reply in {NAMES[language]}. {STYLE}{again}{honest})"

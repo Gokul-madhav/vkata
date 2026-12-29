@@ -247,6 +247,7 @@ async def run_session(  # noqa: PLR0915  (one pipeline, wired in one place)
     audio_guard = AudioGuard(
         max_reply_s=settings.tts_audio_buffer_limit,
         sentence_pause_ms=settings.tts_sentence_pause_ms,
+        trim_start=settings.tts_trim_start_silence,
     )
     line = LineMonitor(freeze_s=settings.line_freeze_s)
     speech_timing = SpeechTimingObserver(audio_guard=audio_guard)
