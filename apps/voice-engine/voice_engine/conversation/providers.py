@@ -54,10 +54,14 @@ OPENAI_REASONING = {"gpt-5.4-mini": "none"}
 # Telugu, Tamil, Kannada and Malayalam pack many syllables into one long word. Sarvam's pace
 # speeds every syllable up evenly, so at 1.25x these words come out rushed while English and
 # Hindi still sound fine. But at Sarvam's own 1.0 the Telugu voice drags on a phone call (owner's
-# test call, 2026-12-23). So "natural" is 1.1 for these languages and half of a speed-up is
-# added on top (1.25 -> 1.23, 1.5 -> 1.35, 2.0 -> 1.6). Slowing down scales from 1.1.
+# test call, 2026-12-23), and at 1.1 some phrases are rushed: the same line came out at 5.9 to 8.0
+# syllables a second (test call and measurements, 2026-12-29). So "natural" is 1.05 for these
+# languages and half of a speed-up is added on top (1.25 -> 1.18, 2.0 -> 1.55). Slowing down
+# scales from 1.05.
 LONG_WORD_LANGUAGES = frozenset({"te-IN", "ta-IN", "kn-IN", "ml-IN"})
-LONG_WORD_BASE_PACE = 1.1
+LONG_WORD_BASE_PACE = 1.05
+# Voices that speak faster than the others by themselves (Bindu: about 20%, measured 2026-12-29).
+VOICE_BASE_PACE = {"bindu_te_customer": 0.95}
 LONG_WORD_SPEEDUP_SHARE = 0.5
 # The gap between two replies (agent talks, caller answers) is often longer than the SDK's 5 s
 # keep-alive, so nearly every turn opened a new connection to Claude first.
@@ -96,16 +100,19 @@ def build_stt(agent: AgentRuntime, settings: VoiceSettings, sample_rate: int) ->
     raise ProviderConfigError(f"unknown STT provider {choice.label}")
 
 
-def tts_pace(agent: AgentRuntime) -> float:
-    """The pace sent to Sarvam for the agent's chosen speaking speed (see LONG_WORD_LANGUAGES).
-    One pace serves the whole call, so a mixed agent that speaks any long-word language gets
-    these paces."""
+def tts_pace(agent: AgentRuntime, voice: str | None = None) -> float:
+    """The pace sent to Sarvam for the agent's chosen speaking speed (see LONG_WORD_LANGUAGES)
+    with `voice` (default: the voice the call starts with). A mixed agent that speaks any
+    long-word language gets these paces in all its languages."""
     speed = agent.speaking_speed
-    if not LONG_WORD_LANGUAGES.intersection(agent.languages):
-        return speed
+    base = VOICE_BASE_PACE.get(voice or agent.voice or "")
+    if base is None:
+        if not LONG_WORD_LANGUAGES.intersection(agent.languages):
+            return speed
+        base = LONG_WORD_BASE_PACE
     if speed <= 1.0:
-        return round(speed * LONG_WORD_BASE_PACE, 2)
-    return round(LONG_WORD_BASE_PACE + (speed - 1.0) * LONG_WORD_SPEEDUP_SHARE + 1e-9, 2)
+        return max(0.5, round(speed * base, 2))
+    return round(base + (speed - 1.0) * LONG_WORD_SPEEDUP_SHARE + 1e-9, 2)
 
 
 def build_tts(
@@ -328,4 +335,5 @@ def tts_language_update(agent: AgentRuntime, language: str) -> Any:
     delta: dict[str, Any] = {"language": SARVAM_LANGUAGE.get(language, Language.EN_IN)}
     if voice := agent.voices.get(language):
         delta["voice"] = voice
+        delta["pace"] = tts_pace(agent, voice)  # each voice has its own natural pace
     return SarvamTTSService.Settings(**delta)

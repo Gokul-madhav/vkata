@@ -22,7 +22,7 @@ from pipecat.tests.utils import run_test
 from pydantic import SecretStr
 
 from voice_engine.conversation.agent import parse_agent
-from voice_engine.conversation.providers import build_tts, tts_pace
+from voice_engine.conversation.providers import build_tts, tts_language_update, tts_pace
 from voice_engine.conversation.tools import (
     CARE_GUIDE,
     CONVERSATION_GUIDE,
@@ -494,13 +494,21 @@ def _agent_with(languages: list[str], speed: float) -> Any:
 def test_tts_pace_is_brisker_but_softened_for_telugu_only() -> None:
     assert tts_pace(_agent_with(["en-IN"], 1.25)) == 1.25
     assert tts_pace(_agent_with(["hi-IN"], 1.5)) == 1.5
-    assert tts_pace(_agent_with(["te-IN"], 1.25)) == 1.23
-    assert tts_pace(_agent_with(["te-IN"], 2.0)) == 1.6
-    assert tts_pace(_agent_with(["en-IN", "te-IN"], 1.25)) == 1.23
-    assert tts_pace(_agent_with(["te-IN"], 1.0)) == 1.1
-    assert tts_pace(_agent_with(["te-IN"], 0.8)) == 0.88
+    assert tts_pace(_agent_with(["te-IN"], 1.25)) == 1.18
+    assert tts_pace(_agent_with(["te-IN"], 2.0)) == 1.55
+    assert tts_pace(_agent_with(["en-IN", "te-IN"], 1.25)) == 1.18
+    assert tts_pace(_agent_with(["te-IN"], 1.0)) == 1.05
+    assert tts_pace(_agent_with(["te-IN"], 0.8)) == 0.84
     settings = VoiceSettings(environment="test", sarvam_api_key=SecretStr("sk-test"))
-    assert build_tts(_agent_with(["te-IN"], 1.25), settings, 8000)._settings.pace == 1.23
+    assert build_tts(_agent_with(["te-IN"], 1.25), settings, 8000)._settings.pace == 1.18
+
+
+def test_a_fast_voice_gets_its_own_pace_also_after_a_switch() -> None:
+    agent = _agent_with(["te-IN", "hi-IN"], 1.0)
+    agent.voices.update({"te-IN": "bindu_te_customer", "hi-IN": "ritu_hi_conversation"})
+    assert tts_pace(agent) == 0.95
+    assert tts_language_update(agent, "hi-IN").pace == 1.05
+    assert tts_language_update(agent, "te-IN").pace == 0.95
 
 
 async def test_sarvam_gets_prepared_text_and_the_transcript_keeps_the_original() -> None:
