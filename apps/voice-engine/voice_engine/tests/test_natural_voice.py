@@ -12,6 +12,9 @@ from voice_engine.conversation.keyterms import MAX_TERMS, stt_keyterms
 from voice_engine.conversation.tools import FACTS_GUIDE, voice_system_prompt
 from voice_engine.delivery.audio_guard import AudioGuard, starts_new_piece
 from voice_engine.delivery.line_monitor import LineMonitor
+from voice_engine.settings import VoiceSettings
+from voice_engine.speech.normalize import normalize
+from voice_engine.speech.prepare import clean_for_speech
 
 RATE = 8000
 SOUND = b"\x10\x05" * 800  # 100 ms
@@ -98,3 +101,31 @@ def test_words_for_who_is_calling_are_always_hinted() -> None:
 def test_every_call_gets_the_unclear_speech_rule() -> None:
     assert "never say you understood" in FACTS_GUIDE
     assert FACTS_GUIDE in voice_system_prompt("base", False)
+
+
+def test_an_unfilled_field_is_never_read_out() -> None:
+    text, _ = clean_for_speech("Term 1 fee ₹{{pending_amount}} pending ఉంది.")
+    assert text == "Term 1 fee pending ఉంది."
+
+
+def test_replies_are_not_cut_in_the_middle_of_a_phrase_by_time() -> None:
+    assert VoiceSettings(environment="test").tts_max_aggregation_wait_ms == 0
+
+
+def test_the_agent_reacts_like_a_person() -> None:
+    prompt = voice_system_prompt("base", False, human_like=True)
+    assert "Never say thanks for bad news" in prompt
+    assert 'never "30th December"' in prompt
+
+
+def test_dates_are_said_in_the_language_of_the_sentence() -> None:
+    def say(text: str, language: str) -> str:
+        return normalize(text, language)[0]
+
+    assert say("రేపు, అంటే 30th December న payment చేస్తారు.", "te-IN") == (
+        "రేపు, అంటే డిసెంబర్ 30 న payment చేస్తారు."
+    )
+    assert say("అయితే డిసెంబర్ 31.", "te-IN") == "అయితే డిసెంబర్ 31."
+    assert say("Dec 5 కి రండి.", "te-IN") == "డిసెంబర్ 5 కి రండి."
+    assert say("आप 30 December को आइए।", "hi-IN") == "आप 30 दिसंबर को आइए।"
+    assert say("Pay by 30th December.", "en-IN") == "Pay by thirtieth December."

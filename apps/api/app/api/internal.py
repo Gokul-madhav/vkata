@@ -296,12 +296,17 @@ async def open_voice_session(
     agent = await runtime_config(
         session, redis, settings, call.organization_id, call.agent_version_id
     )
-    # {{name}} in the greeting/prompt -> this call's contact (agents/personalize.py).
+    # {{name}} and {{any_field}} in the greeting/prompt -> this call's contact (personalize.py).
     contact = await session.get(Contact, call.contact_id) if call.contact_id else None
     system, config = agent.system_prompt, agent.config
     if call.direction == "inbound":  # the caller rang us: incoming greeting, not outgoing
         system, config = for_incoming(system, config)
-    system, config = personalize(system, config, contact.name if contact else None)
+    system, config = personalize(
+        system,
+        config,
+        contact.name if contact else None,
+        contact.custom_fields if contact else None,
+    )
     system += today_note(await load_org(session, call.organization_id))
     config = await with_platform_providers(session, config)
     # Little credit left: a shorter call (the agent says goodbye in time).

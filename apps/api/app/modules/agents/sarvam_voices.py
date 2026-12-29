@@ -263,6 +263,7 @@ _STYLE_LABEL = {
 
 # Voice id -> the languages it is recommended for (the picker shows these first).
 RECOMMENDED: dict[str, list[str]] = {
+    "bindu_te_customer": ["te-IN"],  # lower and livelier on the phone (measured 2026-12-29)
     "kavitha_te_conversation": ["te-IN"],
     "pooja_te_conversation": ["te-IN"],
     "nila_ta_customer": ["ta-IN"],

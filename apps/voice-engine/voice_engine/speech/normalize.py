@@ -239,6 +239,38 @@ MONTHS = {
     "dec": "December",
 }
 MONTH_NAMES = list(dict.fromkeys(MONTHS.values()))
+# In a Telugu or Hindi sentence a date is said in that language ("డిసెంబర్ 30", and Sarvam reads
+# the digits natively), not "thirtieth December".
+NATIVE_MONTHS = {
+    "te-IN": [
+        "జనవరి",
+        "ఫిబ్రవరి",
+        "మార్చి",
+        "ఏప్రిల్",
+        "మే",
+        "జూన్",
+        "జూలై",
+        "ఆగస్టు",
+        "సెప్టెంబర్",
+        "అక్టోబర్",
+        "నవంబర్",
+        "డిసెంబర్",
+    ],
+    "hi-IN": [
+        "जनवरी",
+        "फ़रवरी",
+        "मार्च",
+        "अप्रैल",
+        "मई",
+        "जून",
+        "जुलाई",
+        "अगस्त",
+        "सितंबर",
+        "अक्टूबर",
+        "नवंबर",
+        "दिसंबर",
+    ],
+}
 
 
 def _month_name(token: str) -> str:
@@ -549,6 +581,30 @@ class Normalizer:
             text = self._sub(pattern, expand, text)
         return text
 
+    def _native_dates(self, text: str) -> str:
+        """ "30th December" -> "డిసెంబర్ 30" (Telugu), "30 दिसंबर" (Hindi), digits kept."""
+        months = NATIVE_MONTHS[self.language]
+
+        def say(day: str, month: str) -> str:
+            name = months[MONTH_NAMES.index(_month_name(month))]
+            return f"{name} {day}" if self.language == "te-IN" else f"{day} {name}"
+
+        # With a year, or as a range, the English way below still applies.
+        text = self._sub(
+            DATE_DAY_MONTH,
+            lambda m: m.group(0) if m.group(3) else say(m.group(1), m.group(2)),
+            text,
+        )
+        text = self._sub(
+            DATE_MONTH_DAY,
+            lambda m: m.group(0) if m.group(3) else say(m.group(2), m.group(1)),
+            text,
+        )
+        names = "|".join(months)
+        return self.protected.protect(
+            re.compile(rf"(?:{names}) \d{{1,2}}(?!\d)|(?<![\d.,/-])\d{{1,2}} (?:{names})"), text
+        )
+
     def run(self, text: str) -> str:
         if self.num_en:
             text = self._ranges(text)
@@ -557,6 +613,8 @@ class Normalizer:
         text = self._sub(CURRENCY_PREFIX, self._rupees, text)
         text = self._sub(CURRENCY_SUFFIX, self._rupees, text)
         text = self._sub(DOLLARS, self._dollars, text)
+        if self.language in NATIVE_MONTHS:
+            text = self._native_dates(text)
         if self.num_en:
             text = self._sub(DATE_ISO, self._date_iso, text)
             text = self._sub(DATE_NUMERIC, self._date_numeric, text)

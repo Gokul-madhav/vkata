@@ -294,7 +294,9 @@ def is_caller_text(text: str) -> bool:
 # Said beside every caller message: rules far above are forgotten during a call, this is not.
 STYLE = (
     "One or two short, correct sentences, at most about 20 words, warm and calm. If their words "
-    "make no sense here, don't say you understood: ask them to say it again. Don't list or ask "
+    "make no sense here, don't say you understood: ask them to say it again. If they tell you a "
+    "problem, a soft kind word first: never thank them for it or say it back. Say thanks only "
+    "at the goodbye. Say dates and months in the reply's own language. Don't list or ask "
     "again what you already listed or asked. If they just made a choice, first a short compliment "
     "on their taste in new words, with no claim about the place or product. If they clearly joked, "
     "laugh a little. If they are annoyed, scolding or busy, never laugh or praise: a short sorry "

@@ -4,6 +4,11 @@ An agent's greeting (and anything else in its prompt) may say `{{name}}` (also a
 `{{lead_name}}`, `{{customer_name}}`, `{{contact_name}}`, `{{first_name}}`). At call time it
 becomes the contact's name: "హలో అండి, {{name}} గారితో మాట్లాడుతున్నానా?" -> "... Ravi గారితో ...".
 
+Any other `{{field}}` is filled from the contact's own fields (`contacts.custom_fields`, the extra
+columns of an import): `{{pending_amount}}` -> "20,000". A field this call has no value for is taken
+out of the prompt (a marker in its place gets read aloud) and listed as not known, and a greeting
+that needs it is not spoken. (Call of 2026-12-29: the agent said "pending underscore amount" aloud.)
+
 When the name is not known (no contact, or a contact without a name) a greeting that needs it
 is not spoken; the agent opens the call itself instead (the voice-engine runs the LLM when the
 greeting is empty), and the prompt says the name is unknown. Nothing ever says "{{name}}" aloud.
@@ -19,12 +24,25 @@ from typing import Any
 PLACEHOLDER = re.compile(
     r"\{\{\s*(?:name|lead_name|customer_name|contact_name|first_name)\s*\}\}", re.IGNORECASE
 )
+ANY_PLACEHOLDER = re.compile(r"(?:₹\s*)?\{\{\s*([^{}\n]{1,60}?)\s*\}\}")
 TEST_NAME = "Ravi"
 MAX_NAME = 60
+MAX_FIELD = 160
+UNKNOWN_FIELDS = (
+    "\n\n## Details this call does not have\n"
+    "You do not know: {}. Example sentences above may have a gap there. Never guess these, never "
+    'say a field name, and say the sentence naturally without them ("the fee is pending", "you '
+    "can call the school\"). If the caller asks for one, say you don't have it and the team will "
+    "tell them."
+)
 UNKNOWN_OPENING = (
     "You do not know the name of the person you are calling. Open the call yourself in one "
     "or two short sentences: greet them, say who you are and why you are calling, and check "
     "it is a good time. Never read out anything written in curly braces."
+)
+OPEN_YOURSELF = (
+    "Open the call yourself in one or two short sentences: greet them, say who you are and why "
+    "you are calling, and check it is a good time."
 )
 
 
@@ -38,10 +56,52 @@ def uses_name(text: str) -> bool:
     return bool(PLACEHOLDER.search(text or ""))
 
 
-def personalize(
-    system_prompt: str, config: dict[str, Any], name: str | None
+def _key(text: str) -> str:
+    return re.sub(r"[\s-]+", "_", text.strip().lower())
+
+
+def _fill_fields(
+    system_prompt: str, config: dict[str, Any], fields: dict[str, Any]
 ) -> tuple[str, dict[str, Any]]:
-    """(system prompt, config) for one call. Unchanged when nothing uses the name."""
+    """Every `{{field}}` that is not the name -> the contact's value, or marked as unknown."""
+    values: dict[str, str] = {}
+    for key, value in fields.items():
+        # From an import: data, so one line, bounded, and nothing that looks like markup.
+        text = " ".join(re.sub(r"[{}\[\]\"<>\\]", " ", str(value)).split())[:MAX_FIELD].strip()
+        if text:
+            values[_key(str(key))] = text
+    missing: dict[str, None] = {}  # in order, each once
+
+    def fill(m: re.Match[str]) -> str:
+        if PLACEHOLDER.fullmatch(m.group(0)):
+            return m.group(0)  # the name: personalize() below
+        value = values.get(_key(m.group(1)))
+        if value is None:
+            missing[" ".join(re.split(r"[\s_-]+", m.group(1).strip()))] = None
+            return ""
+        return value if value.startswith("₹") or not m.group(0).startswith("₹") else f"₹{value}"
+
+    greeting = str(config.get("greeting") or "")
+    filled = ANY_PLACEHOLDER.sub(fill, greeting)
+    opened = f'You then opened the call with: "{greeting}"'
+    if missing:  # the greeting needs something we don't have: the agent opens the call itself
+        filled = ""
+        system_prompt = system_prompt.replace(opened, OPEN_YOURSELF)
+    system_prompt = ANY_PLACEHOLDER.sub(fill, system_prompt)
+    if filled != greeting:
+        config = {**config, "greeting": filled}
+    note = UNKNOWN_FIELDS.format(", ".join(missing)) if missing else ""
+    return system_prompt + note, config
+
+
+def personalize(
+    system_prompt: str,
+    config: dict[str, Any],
+    name: str | None,
+    fields: dict[str, Any] | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """(system prompt, config) for one call. Unchanged when nothing uses a placeholder."""
+    system_prompt, config = _fill_fields(system_prompt, config, fields or {})
     greeting = str(config.get("greeting") or "")
     if not uses_name(greeting) and not uses_name(system_prompt):
         return system_prompt, config

@@ -99,8 +99,9 @@ class VoiceSettings(BaseServiceSettings):
     # word boundary, never inside a word.
     tts_max_chunk_size: int = Field(default=150, ge=50, le=500)
     # "phrase" mode: text waiting this long (and at least the minimum size) is sent at the
-    # next word boundary. 0 = no time limit.
-    tts_max_aggregation_wait_ms: int = Field(default=400, ge=0, le=10000)
+    # next word boundary. 0 (default) = no time limit: a cut in the middle of a phrase is heard
+    # as a break in the melody of the voice (Sarvam: "audible as a seam").
+    tts_max_aggregation_wait_ms: int = Field(default=0, ge=0, le=10000)
     # Most seconds of agent audio one reply may hold before extra audio is dropped (memory
     # bound per call; a normal reply is well under 30 s).
     tts_audio_buffer_limit: float = Field(default=60.0, ge=5.0, le=600.0)

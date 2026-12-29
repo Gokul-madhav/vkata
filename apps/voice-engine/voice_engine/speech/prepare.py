@@ -47,6 +47,9 @@ _MD_STRONG = re.compile(r"(\*\*|__)(?=\S)(.+?)(?<=\S)\1")
 _MD_EMPHASIS = re.compile(r"(?<![\w*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\w*])")
 _MD_HEADING = re.compile(r"^\s{0,3}#{1,6}\s+", re.MULTILINE)
 _MD_BULLET = re.compile(r"^\s*[-*•]\s+(?=\S)", re.MULTILINE)
+# An unfilled "{{pending_amount}}" (with its rupee sign) is never read out: Sarvam says
+# "pending underscore amount".
+_TEMPLATE_FIELD = re.compile(r"(?:₹\s*)?\{\{[^{}\n]{0,80}\}\}")
 _BRACKET_ASIDE = re.compile(r"\[[^\[\]\n]{0,80}\]")
 _SPACES = re.compile(r"[ \t\u00a0\u2009\u202f]+")
 _SPACE_BEFORE_PUNCT = re.compile(r" +([,.!?;:।])")
@@ -126,6 +129,7 @@ def clean_for_speech(text: str) -> tuple[str, int]:
     trail = " " if text[-1:].isspace() else ""
 
     text = apply(_CONTROL, "", text)
+    text = apply(_TEMPLATE_FIELD, "", text)
     text = apply(_EMOJI, "", text)
     text = apply(_MD_LINK, r"\1", text)
     text = apply(_MD_STRONG, r"\2", text)

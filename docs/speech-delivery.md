@@ -118,7 +118,7 @@ repeat with `TTS_MIN_CHUNK_SIZE=50` (the old Sarvam buffer) to compare.
 | `TTS_AGGREGATION_MODE` | `first_phrase` | `first_phrase`, `sentence`, `phrase` or `token` (section 2) |
 | `TTS_MIN_CHUNK_SIZE` | `30` | Sarvam `min_buffer_size` (30-200) and the shortest phrase |
 | `TTS_MAX_CHUNK_SIZE` | `150` | Sarvam `max_chunk_length` (50-500) and the longest piece |
-| `TTS_MAX_AGGREGATION_WAIT_MS` | `400` | `phrase` and `first_phrase` mode: send waiting text after this long (0 = off) |
+| `TTS_MAX_AGGREGATION_WAIT_MS` | `0` | `phrase` and `first_phrase` mode: send waiting text after this long (0 = off) |
 | `TTS_STOP_TIMEOUT_S` | `8` | how long Sarvam may go quiet mid-reply before the reply counts as done (Pipecat default 3 s ended long replies early) |
 | `TTS_AUDIO_BUFFER_LIMIT` | `60` | Most seconds of audio one reply may hold |
 | `TTS_SENTENCE_PAUSE_MS` | `200` | Extra silence between two sentences of a reply (0 = off). Added by the AudioGuard where Bulbul v4 flash starts a new piece of text (it opens each with digital silence), never inside a word |
