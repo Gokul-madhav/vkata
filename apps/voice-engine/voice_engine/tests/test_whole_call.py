@@ -112,6 +112,8 @@ def _call(
         with pytest.raises(WebSocketDisconnect):
             while True:
                 ws.receive_text()
+        # The line is closed before the final report is out; leaving now would cancel it.
+        _until("the end of the session", lambda: app.state.registry.active == 0)
     ends = [body["end_reason"] for kind, body in posted if kind == "completed"]
     assert len(ends) == 1
     return spoken, ends[0], llm

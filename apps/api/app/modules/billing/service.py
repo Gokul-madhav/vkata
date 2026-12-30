@@ -643,7 +643,9 @@ ADDONS = {"inbound": "Incoming calls"}
 async def lock_billing(session: AsyncSession, org_id: uuid.UUID) -> None:
     """One paid change at a time per business, until the caller commits. What this session had
     read of the subscription may be old by now: read it again."""
-    await session.get(Organization, org_id, with_for_update=True)
+    # key_share (FOR NO KEY UPDATE): a new purchase row already holds a shared lock on its
+    # business, so two at once would wait for each other for ever with a plain FOR UPDATE.
+    await session.get(Organization, org_id, with_for_update={"key_share": True})
     await session.scalar(
         select(Subscription)
         .where(Subscription.organization_id == org_id)
