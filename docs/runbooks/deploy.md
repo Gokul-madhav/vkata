@@ -19,6 +19,26 @@ For the owner. You need about half a day the first time, plus waiting for the do
 
 Make **new** keys for production. Do not reuse a key that was ever pasted in a chat.
 
+## A private test server (no company yet)
+
+You can put Vakta online for yourself before you have a company. Follow all the steps below, with these differences:
+
+- **Step 0:** leave the company details empty.
+- **Step 5:** add these two lines to the settings file, with your own phone number(s), separated by commas:
+  ```
+  ENVIRONMENT=staging
+  DIAL_ALLOWLIST=+919876543210
+  ```
+  The server then rings only these numbers, and test numbers approved in the app.
+- **Step 6:** add one more GitHub variable: `TEST_SERVER` = `true`. The GitHub environment is still called `production`.
+- Do not add live Razorpay keys. The deploy refuses them.
+
+The website can be opened by anybody who knows its address, so do not share it, and take no real customers.
+
+**Do not use "Launch instance" in the AWS console.** Step 3 makes the server, together with its disk, network, permissions, backups and alarms.
+
+**To go live later, on the same server:** fill in the company details, delete the GitHub variable `TEST_SERVER`, remove the two lines from the settings file, and deploy again.
+
 ## 0. Put the code on GitHub
 
 GitHub can only deploy what is on the branch `master`.

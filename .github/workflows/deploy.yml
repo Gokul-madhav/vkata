@@ -82,7 +82,9 @@ jobs:
             exit 1
           fi
       - name: Customers need a way to reach you
-        if: matrix.name == 'web'
+        # Not for a private test server: deploy.sh then insists on ENVIRONMENT=staging and a list
+        # of the only numbers it may ring.
+        if: matrix.name == 'web' && vars.TEST_SERVER != 'true'
         run: |
           if grep -E '^  (legalName|address|phone|email|grievanceName|courtCity): ""' apps/web-next/src/pages/legal/company.ts; then
             echo "::error::Fill in these company details in apps/web-next/src/pages/legal/company.ts: they are printed on the contact, refund and privacy pages"
@@ -171,8 +173,11 @@ jobs:
           done
       - name: Send the server its files
         if: inputs.action != 'rollback'
+        env:
+          TEST_SERVER: ${{ vars.TEST_SERVER }}
         run: |
           chmod +x scripts/prod/*.sh # files committed from Windows lose this
+          if [ "$TEST_SERVER" = true ]; then touch infra/prod/test-server; fi
           tar -czf bundle.tgz --exclude=infra/prod/test infra/prod scripts/prod
           aws s3 cp --only-show-errors bundle.tgz "s3://$BUCKET/deploy/$TAG.tgz"
       - name: Run it on the server and wait
