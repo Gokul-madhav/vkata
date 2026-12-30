@@ -89,4 +89,23 @@ order " pull " "ApiSettings()" "VoiceSettings()" pg_dump "stop beat" "localhost:
 echo 900000 >"$work/live"
 VAKTA_QUIET_WAIT=1 "$prod/deploy.sh" newer >/dev/null
 [[ "$(cat "$work/home/state/current_tag")" == newer ]] || fail "a long call blocked the deploy"
+
+# A version for a private test server is refused unless the server can only ring listed numbers and
+# takes no real payments.
+mkdir -p "$work/home/infra/prod"
+touch "$work/home/infra/prod/test-server"
+refused() {
+  if "$prod/deploy.sh" testing >"$work/out" 2>&1; then fail "a test version was installed without $1"; fi
+  grep -q "$1" "$work/out" || fail "the reason does not name $1"
+}
+echo 0 >"$work/live"
+refused ENVIRONMENT=staging
+echo ENVIRONMENT=staging >>"$work/home/.env.production"
+refused DIAL_ALLOWLIST
+echo DIAL_ALLOWLIST=+919876543210 >>"$work/home/.env.production"
+echo RAZORPAY_KEY_ID=rzp_live_x >>"$work/home/.env.production"
+refused Razorpay
+echo RAZORPAY_KEY_ID= >>"$work/home/.env.production"
+"$prod/deploy.sh" testing >/dev/null
+[[ "$(cat "$work/home/state/current_tag")" == testing ]] || fail "the test version was not installed"
 echo "all script tests passed"

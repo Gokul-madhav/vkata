@@ -32,6 +32,15 @@ for key in POSTGRES_PASSWORD APP_DB_PASSWORD REDIS_PASSWORD; do
   [[ "$(env_value "$key")" =~ ^[A-Za-z0-9_-]{24,}$ ]] ||
     die "$key must be 24 or more letters and numbers (openssl rand -hex 32)"
 done
+# A version built without the company details (GitHub variable TEST_SERVER) is for a private test
+# server only: no real customers, no real payments.
+if [[ -f "$VAKTA_HOME/infra/prod/test-server" ]]; then
+  [[ "$(env_value ENVIRONMENT)" == staging ]] ||
+    die "this is a test version: set ENVIRONMENT=staging, or fill in the company details and remove the GitHub variable TEST_SERVER"
+  [[ "$(env_value DIAL_ALLOWLIST)" =~ \+[0-9]{10,15} ]] ||
+    die "a test server needs DIAL_ALLOWLIST: the only phone numbers it may ring, such as +919876543210"
+  [[ "$(env_value RAZORPAY_KEY_ID)" != rzp_live_* ]] || die "a test server must not take real payments: remove the live Razorpay keys"
+fi
 take_lock 0
 export IMAGE_TAG="$tag"
 dc config --quiet || die "the settings file is not complete (see the line above)"
